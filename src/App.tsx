@@ -849,14 +849,16 @@ export default function App() {
    * existe, o entra a su PM/flujo real sin iniciar agentes artificialmente;
    * cierra Inicio y expande Workspace (salvo `keepTool` al abrir Flow/Entrega).
    */
-  const selectProject = (path: string | null, opts?: { keepTool?: boolean }) => {
+  // `validProjects` explícito: el llamador ya conoce un workspace más nuevo que el
+  // de este render (p. ej. el que devuelve create_project).
+  const selectProject = (path: string | null, opts?: { keepTool?: boolean; validProjects?: readonly string[] }) => {
     if (!path) {
       selectSession(null);
       return;
     }
     const entry = resolveProjectEntry({
       project: path,
-      validProjects,
+      validProjects: opts?.validProjects ?? validProjects,
       lastByProject,
       projectSessions: sessionsByProject[path] ?? [],
       hasPm: pmProjects.has(path),
@@ -1352,6 +1354,10 @@ export default function App() {
               onError={setError}
               onCi={(path) => { if (path !== project) selectProject(path, { keepTool: true }); setEntregaOrigin(null); setEntregaScope(null); setFocusCi(path); openToolInShell('entrega'); }}
               onProject={(path) => selectProject(path)}
+              onCreated={(next, path) => {
+                setWs(next);
+                selectProject(path, { validProjects: next.projects.filter((p) => !p.archived).map((p) => p.path) });
+              }}
               onSession={(path, v) => {
                 if (v === 'coach') setPm(path, true);
                 selectView(v, path, { closeInicio: true });

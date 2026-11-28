@@ -77,6 +77,7 @@ export default function Home({
   sessionsByProject,
   onWs,
   onProject,
+  onCreated,
   onSession,
   onOpenRecentSession,
   onWork,
@@ -90,6 +91,8 @@ export default function Home({
   sessionsByProject?: Record<string, Session[]>;
   onWs: (ws: Workspace) => void;
   onProject: (path: string) => void;
+  /** Proyecto recién creado: `ws` es el workspace devuelto, que ya lo incluye. */
+  onCreated?: (ws: Workspace, path: string) => void;
   onSession: (path: string, view: 'coach' | number) => void;
   onOpenRecentSession: (session: RecentSession) => void;
   onWork: (path: string, task?: number) => void;
@@ -659,8 +662,12 @@ export default function Home({
           root={ws.root ?? ''}
           onClose={() => setCreating(false)}
           onDone={(next, path) => {
-            onWs(next);
             setCreating(false);
+            if (path && onCreated) {
+              onCreated(next, path);
+              return;
+            }
+            onWs(next);
             if (path) onProject(path);
           }}
         />

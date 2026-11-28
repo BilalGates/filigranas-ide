@@ -347,7 +347,9 @@ pub fn execute_cleanup_plan(
             Ok(_) => steps.push(format!("Rama remota origin/{} eliminada", snap.branch)),
             Err(e) => {
                 // Si el remoto ya la había borrado, limpiamos la ref remota local tras verificar con ls-remote.
-                let listed = pr::run(repo, "git", &["ls-remote", "--heads", "origin", &snap.branch]);
+                // Ref exacta: un patrón corto también coincidiría con ramas como x/<rama>.
+                let exact = format!("refs/heads/{}", snap.branch);
+                let listed = pr::run(repo, "git", &["ls-remote", "origin", &exact]);
                 let still_there = listed.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(true);
                 let advanced = listed.as_ref().is_ok_and(|s| !s.trim().is_empty() && !s.contains(remote_oid.as_str()));
                 if advanced {

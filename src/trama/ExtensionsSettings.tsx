@@ -94,7 +94,7 @@ function ExtensionDetail({ x, busy, act, globalHint }: { x: Extension; busy: boo
       <legend>Permisos que requieren aprobación expresa{globalHint ? ` (aprobación común a todos los proyectos)` : ''}</legend>
       {sensitive.map((p) => <label key={p} className="row"><input type="checkbox" checked={grant.includes(p)}
         onChange={(e) => setGrant(e.currentTarget.checked ? [...grant, p] : grant.filter((g) => g !== p))} /> <span className="mono">{p}</span></label>)}
-      <p className="mut2">Aprobar no ejecuta nada: permite que el agente use estos recursos con los permisos de su sesión. El control total de una sesión no sustituye esta aprobación.</p>
+      <p className="mut2">Aprobar no ejecuta nada: permite que el agente use estos recursos con los permisos de su sesión. El control total de una sesión no sustituye esta aprobación. La aprobación vale para el contenido actual: si una actualización o una restauración cambia sus archivos, se vuelve a pedir.</p>
       <button className="btn sm" disabled={busy} onClick={() => void act(x.id, 'Permisos guardados.', () => api.approve(x.id, grant))}>{g('Guardar aprobación')}</button>
     </fieldset>}
     <div className="row ext-actions">

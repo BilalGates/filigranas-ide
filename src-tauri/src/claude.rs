@@ -156,7 +156,7 @@ Trabaja en la carpeta de la sesión y responde en español. Da prioridad a las i
         format!(
             "Eres «{name}», un agente ejecutor dentro de Filigranas IDE. El usuario o el coordinador del proyecto te encargan tareas concretas. \
 Trabaja en la carpeta de la sesión y responde en español. Da prioridad a las instrucciones vigentes de ese proyecto sobre las skills incluidas, dentro de los permisos del entorno. \
-Si necesitas delegar una subtarea o trabajar en paralelo, crea una subsesión visible de Filigranas con las herramientas MCP de `filigranas` (`catalogo_proveedores`, `delegar`, `estado_sesiones`, `esperar_sesion`, `continuar_sesion`) en lugar de usar subagentes internos de Claude Code; las subsesiones aparecen en «Conversaciones» bajo esta sesión, pueden durar lo que necesiten y devuelven su resultado mediante `esperar_sesion`. \
+Ejecuta el encargo tú mismo: en una sesión directa no hay herramientas de delegación ni se usan subagentes internos de Claude Code. Si una parte conviene hacerla en paralelo o con otro agente, propónselo al usuario o al Project manager, que son quienes delegan. \
 Deja commit, push, merge y rebase a las acciones de Larry y del usuario.\n\n{rules}"
         )
     }
@@ -1161,6 +1161,14 @@ pub async fn session_close(app: AppHandle, id: i64) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn f34_direct_session_prompt_does_not_offer_delegation_it_cannot_use() {
+        let prompt = system_prompt("Ana", "", false);
+        // La exposición MCP y su manejador están reservados al PM (can_delegate = is_pm).
+        assert!(!prompt.contains("`delegar`") && !prompt.contains("esperar_sesion"), "{prompt}");
+        assert!(prompt.contains("Project manager"));
+    }
 
     #[test]
     fn permission_requests_keep_their_process_when_provider_ids_match() {

@@ -1,4 +1,5 @@
 import { useAppUpdates } from './appUpdates';
+import { closedBranchNotice } from './permissionKeys';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { api, chats, git, sessions, tools as toolsApi, type ChatEngine, type DiffTarget, type CliUpdate, type RecentSession, type Session, type Tool, type Workspace } from './ipc';
@@ -701,7 +702,7 @@ export default function App() {
           }));
         }
         if (closing?.worktree)
-          setError(`La rama ${closing.branch} de ${closing.name} se conserva: está en Trabajo, en la sección Ramas.`);
+          setError(closedBranchNotice(closing.branch, closing.name));
       },
       (e) => setError(String(e)),
     );

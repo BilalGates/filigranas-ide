@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import { PERMISSION_KEYS } from './permissionKeys';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { chats, composer as composerApi, type Change, type ChatAttachment, type CItem, type Decision } from './ipc';
 import { acceptResult, assistMessages, canSuggest, ghostKey, isCurrent } from './composerAssist';
@@ -203,10 +204,10 @@ export function ConversationLog({ items, asks, agent, project, onDiff, workflow,
       if (e.defaultPrevented || !a || !mod(e) || e.shiftKey || !shown(log.current)) return;
       // Con el foco en un diálogo de otra herramienta, Y/N son del diálogo (F42).
       if (foreignDialogOwnsKeys(e.target, log.current)) return;
-      if (e.code === 'KeyY') {
+      if (e.code === PERMISSION_KEYS.allow.code) {
         e.preventDefault();
         a.decide(a.agent ? 'acceptForSession' : 'accept');
-      } else if (e.code === 'KeyN') {
+      } else if (e.code === PERMISSION_KEYS.decline.code) {
         e.preventDefault();
         a.decide('decline');
       }
@@ -254,9 +255,9 @@ export function ConversationLog({ items, asks, agent, project, onDiff, workflow,
             {ask.detail && <pre className="co-code">{ask.detail}</pre>}
             {ask.reason && <p className="co-text muted">{ask.reason}</p>}
             <div className="co-actions">
-              <button className="co-btn co-allow" onClick={() => ask.decide('acceptForSession')}>Permitir en esta sesión{ask.agent && <kbd aria-hidden="true">⌘Y</kbd>}</button>
-              <button className="co-btn co-secondary" onClick={() => ask.decide('accept')}>Solo esta vez{!ask.agent && <kbd aria-hidden="true">⌘Y</kbd>}</button>
-              <button className="co-btn co-secondary" aria-label="Ahora no" onClick={() => ask.decide('decline')}>Ahora no<kbd aria-hidden="true">⌘N</kbd></button>
+              <button className="co-btn co-allow" onClick={() => ask.decide('acceptForSession')}>Permitir en esta sesión{ask.agent && <kbd aria-hidden="true">{PERMISSION_KEYS.allow.label}</kbd>}</button>
+              <button className="co-btn co-secondary" onClick={() => ask.decide('accept')}>Solo esta vez{!ask.agent && <kbd aria-hidden="true">{PERMISSION_KEYS.allow.label}</kbd>}</button>
+              <button className="co-btn co-secondary" aria-label="Ahora no" onClick={() => ask.decide('decline')}>Ahora no<kbd aria-hidden="true">{PERMISSION_KEYS.decline.label}</kbd></button>
             </div>
           </div>
         ))}

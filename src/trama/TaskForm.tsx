@@ -27,7 +27,8 @@ export default function TaskForm({ project, task, all, onClose, onSaved, onSendT
         }
         setBusy(true);
         setError(null);
-        taskApi.save(project, edit).then(onSaved, (e) => { setAdvanced(true); setError(String(e)); setBusy(false); });
+        // «Sin asignar» se envía como borrado explícito para que el núcleo no conserve el agente previo (F49).
+        taskApi.save(project, { ...edit, clearAgent: edit.agent == null }).then(onSaved, (e) => { setAdvanced(true); setError(String(e)); setBusy(false); });
     };
     return (<Modal title={edit.id == null ? 'Nueva tarea' : `Editar tarea #${edit.id}`} onClose={onClose} wide>
       <form className="task-form2" onSubmit={save}>

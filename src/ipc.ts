@@ -357,6 +357,8 @@ export type TaskEdit = Partial<TaskMetadata> & {
   verification: string;
   tests: string | null;
   dependencies: number[];
+  /** «Sin asignar» explícito: borra el agente guardado (omitir `agent` lo conserva). */
+  clearAgent?: boolean;
 };
 export type TaskPhase = 'pending' | 'queued' | 'waiting_dependencies' | 'running' | 'waiting_permission' | 'verifying' | 'blocked' | 'done' | 'failed' | 'cancelled' | 'paused_quota' | 'interrupted';
 export type Task = Omit<TaskEdit, 'id'> & TaskMetadata & {

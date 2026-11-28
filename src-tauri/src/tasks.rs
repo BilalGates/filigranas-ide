@@ -76,6 +76,9 @@ pub struct Edit {
     verification: String,
     tests: Option<String>,
     dependencies: Vec<i64>,
+    /// Borrado explícito del agente («Sin asignar»). Omitir `agent` sigue conservándolo (F49).
+    #[serde(default)]
+    clear_agent: bool,
 }
 
 #[derive(Serialize)]
@@ -205,7 +208,7 @@ fn derived_phase(conn: &Connection, task: &Task) -> CmdResult<String> {
 
 pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64> {
     const MANUAL: [&str; 9] = ["backlog", "ready", "blocked", "verifying", "review", "ready_to_merge", "done", "cancelled", "failed"];
-    let Edit { metadata, id, parent_id, title, goal, criteria, priority, risk, status, verification, tests, dependencies } = input;
+    let Edit { metadata, id, parent_id, title, goal, criteria, priority, risk, status, verification, tests, dependencies, clear_agent } = input;
     let (title, goal, criteria) = (title.trim(), goal.trim(), criteria.trim());
     if title.is_empty() || goal.is_empty() || criteria.is_empty() {
         return Err("completa el título, el objetivo y los criterios".into());
@@ -257,10 +260,11 @@ pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64>
             tx.last_insert_rowid()
         }
     };
-    // Missing/null metadata preserves existing values for legacy editors.
+    // Missing/null metadata preserves existing values for legacy editors; clear_agent is
+    // the explicit «Sin asignar» of the current editor (F49).
     tx.execute("UPDATE tasks SET plan_id=coalesce(?2,plan_id),prompt=coalesce(?3,prompt),
-        agent=coalesce(?4,agent),role=coalesce(?5,role) WHERE id=?1",
-        params![id,metadata.plan_id,metadata.prompt,metadata.agent,metadata.role]).map_err(err)?;
+        agent=CASE WHEN ?6 THEN NULL ELSE coalesce(?4,agent) END,role=coalesce(?5,role) WHERE id=?1",
+        params![id,metadata.plan_id,metadata.prompt,metadata.agent,metadata.role,clear_agent && metadata.agent.is_none()]).map_err(err)?;
     tx.execute("DELETE FROM task_dependencies WHERE task_id=?1", [id]).map_err(err)?;
     for requires in dependencies {
         tx.execute("INSERT OR IGNORE INTO task_dependencies(task_id,requires_id) VALUES(?1,?2)", [id,requires]).map_err(err)?;
@@ -318,7 +322,7 @@ pub fn delegation(conn: &mut Connection, project: &str, parent: Option<i64>, tit
     let result=save(conn,project,Edit {
         metadata: Metadata {plan_id:Some(plan),prompt:Some(prompt.into()),agent:Some(agent.into()),role:Some(role.into())},
         parent_id:parent,id:None,title:title.into(),goal:goal.into(),criteria:"Validar el objetivo delegado y registrar el resultado comprobado.".into(),
-        priority:"normal".into(),risk:"normal".into(),status:"ready".into(),verification:String::new(),tests:None,dependencies:Vec::new(),
+        priority:"normal".into(),risk:"normal".into(),status:"ready".into(),verification:String::new(),tests:None,dependencies:Vec::new(),clear_agent:false,
     });
     if result.is_err() { conn.execute("DELETE FROM task_plans WHERE id=?1",[plan]).map_err(err)?; }
     result
@@ -559,7 +563,7 @@ mod tests {
         Edit {
             metadata: Metadata::default(), id: None, parent_id: None, title: title.into(), goal: "objetivo".into(), criteria: "criterio".into(),
             priority: "normal".into(), risk: "low".into(), status: "ready".into(), verification: String::new(),
-            tests: None, dependencies: Vec::new(),
+            tests: None, dependencies: Vec::new(), clear_agent: false,
         }
     }
 
@@ -618,6 +622,27 @@ mod tests {
         assert!(delegation(&mut conn,"two",Some(parent),"title","goal","prompt","codex","senior").is_err());
         assert!(delegation(&mut conn,"one",None,"title","goal","prompt","invalid","senior").is_err());
         assert_eq!(plans(&conn,"one").unwrap().len(),count);
+    }
+
+    #[test]
+    fn f49_unassigned_clears_the_agent_while_omission_keeps_it() {
+        let path = std::env::temp_dir().join(format!("f49-{}.sqlite", uuid::Uuid::new_v4()));
+        let mut conn = db::open(&path).unwrap();
+        let assigned = Metadata { agent: Some("codex".into()), ..Metadata::default() };
+        let id = save(&mut conn, "one", Edit { metadata: assigned, ..draft("Asignada") }).unwrap();
+        // Editor antiguo: omitir agent conserva codex.
+        save(&mut conn, "one", Edit { id: Some(id), ..draft("Renombrada") }).unwrap();
+        assert_eq!(list(&conn, "one").unwrap()[0].metadata.agent.as_deref(), Some("codex"));
+        // Cambiar a otro agente sigue funcionando.
+        save(&mut conn, "one", Edit { id: Some(id), metadata: Metadata { agent: Some("claude".into()), ..Metadata::default() }, ..draft("Otra") }).unwrap();
+        assert_eq!(list(&conn, "one").unwrap()[0].metadata.agent.as_deref(), Some("claude"));
+        // «Sin asignar» explícito deja agent=null y persiste tras reabrir la base.
+        save(&mut conn, "one", Edit { id: Some(id), clear_agent: true, ..draft("Sin agente") }).unwrap();
+        drop(conn);
+        let conn = db::open(&path).unwrap();
+        assert_eq!(list(&conn, "one").unwrap()[0].metadata.agent, None);
+        drop(conn);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

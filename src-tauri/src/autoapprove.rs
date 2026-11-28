@@ -252,20 +252,28 @@ fn guards_parts(rel: &Path, strict: bool) -> bool {
 fn writes_protected(cwd: &Path, cmd: &str, strict: bool) -> bool {
     let Some(t) = simple_tokens(cmd) else { return false };
     matches!(t.first().copied(), Some("mkdir" | "touch" | "cp" | "mv"))
-        && t.iter().skip(1).flat_map(|a| write_targets(a)).any(|a| guards_execution(cwd, a, strict))
+        && arg_paths(&t[1..]).into_iter().any(|a| guards_execution(cwd, a, strict))
 }
 
-/// Rutas que un argumento puede nombrar como destino: el propio argumento, el valor
-/// de `--opcion=valor` y cualquier valor pegado a una opción corta (`-t.git/hooks`,
-/// `-avt.git/hooks`). Revisar todos los sufijos de un grupo corto es conservador.
-fn write_targets(arg: &str) -> Vec<&str> {
-    if let Some(long) = arg.strip_prefix("--") {
-        return long.split_once('=').map(|(_, v)| vec![v]).unwrap_or_default();
+/// Rutas que los argumentos de una orden simple pueden nombrar: cada argumento
+/// entero, el valor de `--opcion=valor`, cualquier valor pegado a una opción corta
+/// (`-t.git/hooks`, `-avt/tmp`) y, tras `--`, todo token tal cual. Revisar de más
+/// es conservador: un nombre de opción no es una ruta protegida ni sale del proyecto.
+fn arg_paths<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut literal = false;
+    for &arg in args {
+        if literal || !arg.starts_with('-') { out.push(arg); continue; }
+        if arg == "--" { literal = true; continue; }
+        out.push(arg);
+        if let Some(long) = arg.strip_prefix("--") {
+            if let Some((_, v)) = long.split_once('=') { out.push(v); }
+        } else {
+            let short = &arg[1..];
+            out.extend(short.char_indices().skip(1).map(|(i, _)| &short[i..]));
+        }
     }
-    if let Some(short) = arg.strip_prefix('-') {
-        return short.char_indices().skip(1).map(|(i, _)| &short[i..]).collect();
-    }
-    vec![arg]
+    out
 }
 
 /// Evalúa la decisión de permisos efectiva para cualquier proveedor (Claude, Codex, ACP).
@@ -289,9 +297,8 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
                 else { ask("política de Filigranas", "El proveedor no ha informado la orden exacta; requiere una decisión humana.") };
         };
         if let Some(tokens) = simple_tokens(cmd) {
-            let outside = tokens.iter().skip(1).filter(|t| !t.starts_with('-') || t.contains('='))
-                .map(|t| t.split_once('=').map_or(*t, |(_, v)| v))
-                .any(|t| !inside(cwd, t));
+            // Mismo análisis de argumentos que para rutas protegidas (revisión de F02).
+            let outside = arg_paths(&tokens[1..]).into_iter().any(|t| !inside(cwd, t));
             if outside && mode != Mode::ReadOnly {
                 return ask("alcance del proyecto", "El comando incluye una ruta fuera del alcance autorizado.");
             }
@@ -786,7 +793,9 @@ mod tests {
         assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh .git/config")), PolicyDecision::Ask { .. }));
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh package.json")), PolicyDecision::Allow);
         // El destino también puede ir dentro de una opción (revisión de F02).
-        for cmd in ["cp --target-directory=.git/hooks src/a.sh", "cp -t.git/hooks src/a.sh", "cp -avt.git/hooks src/a.sh", "mv --target-directory=.claude src/a.sh", "cp -t .git/hooks src/a.sh"] {
+        for cmd in ["cp --target-directory=.git/hooks src/a.sh", "cp -t.git/hooks src/a.sh", "cp -avt.git/hooks src/a.sh", "mv --target-directory=.claude src/a.sh", "cp -t .git/hooks src/a.sh",
+            "cp -- src/a.sh --x/../.git/hooks/pre-commit", "mkdir -- --x/../.githooks",
+            "cp -t/tmp src/a.sh", "mv -t/tmp src/a.sh", "cp -- src/a.sh --x/../../../tmp/z", "cp --target-directory=/tmp src/a.sh"] {
             for mode in [Mode::Auto, Mode::Full] {
                 assert!(matches!(evaluate(mode, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{mode:?} {cmd}");
             }
@@ -795,6 +804,8 @@ mod tests {
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh src/b.sh")), PolicyDecision::Allow);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp -t src src/a.sh")), PolicyDecision::Allow);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp --target-directory=src src/a.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp -- src/a.sh src/c.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp -av src/a.sh src/d.sh")), PolicyDecision::Allow);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("mkdir src/nuevo")), PolicyDecision::Allow);
     }
 

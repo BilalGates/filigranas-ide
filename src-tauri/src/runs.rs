@@ -244,7 +244,8 @@ pub fn recovery(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 pub fn provider_closed(conn: &Connection, provider: &str) -> CmdResult<()> {
-    let mut stmt = conn.prepare("SELECT id FROM task_runs WHERE provider=?1 AND ended_ms IS NULL").map_err(err)?;
+    // Los intentos en cola nunca arrancaron: siguen esperando cupo, como tras un reinicio.
+    let mut stmt = conn.prepare("SELECT id FROM task_runs WHERE provider=?1 AND ended_ms IS NULL AND outcome!='queued'").map_err(err)?;
     let ids = stmt.query_map([provider], |row| row.get(0)).map_err(err)?.collect::<rusqlite::Result<Vec<i64>>>().map_err(err)?;
     drop(stmt);
     for run in ids {
@@ -630,6 +631,20 @@ mod tests {
             "no se encola un segundo intento mientras el primero sigue activo");
         finish(&conn,run,"cancelled").unwrap();
         assert_eq!(claim_queued(&conn).unwrap(),None,"tras detener no queda nada que arranque solo");
+    }
+
+    #[test]
+    fn f05_a_closed_provider_keeps_the_attempts_that_were_only_queued() {
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/a','T','g','c','normal','low','ready'),(2,'/a','U','g','c','normal','low','ready');").unwrap();
+        let (a,b)=(technical_session(&conn,"/a","a"),technical_session(&conn,"/a","b"));
+        let running=prepare(&conn,"/a",&session_scope(a),"claude",Some(a),Some(1),"p",false).unwrap();
+        let queued=prepare(&conn,"/a",&session_scope(b),"claude",Some(b),Some(2),"q",false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='queued' WHERE id=?1",[queued]).unwrap();
+        provider_closed(&conn,"claude").unwrap();
+        let outcome=|id:i64|conn.query_row("SELECT outcome FROM task_runs WHERE id=?1",[id],|r|r.get::<_,String>(0)).unwrap();
+        assert_eq!(outcome(running),"interrupted");
+        assert_eq!(outcome(queued),"queued","el encargo en cola no se pierde");
     }
 
     #[test]

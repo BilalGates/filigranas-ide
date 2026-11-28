@@ -36,6 +36,8 @@ export function usePermissionMode(id: number | null, project: string | null = nu
   const scope = storageScope ?? (id != null ? String(id) : project ? `pm:${project}` : null);
   const [mode, setModeState] = useState<PermissionMode>(() => scope == null ? 'ask' : (restricted && readMode(scope, fallbackScope) === 'full' ? 'auto' : readMode(scope, fallbackScope)));
   const [error, setError] = useState<string | null>(null);
+  // Preferencia pedida, separada del nivel efectivo que aplica el núcleo (D02).
+  const [preferred, setPreferred] = useState<PermissionMode | null>(null);
   useEffect(() => {
     if (scope == null || (id == null && !project)) return;
     let active = true;
@@ -51,21 +53,23 @@ export function usePermissionMode(id: number | null, project: string | null = nu
     loading.then((value) => {
       if (!active) return;
       const effective = (restricted && value === 'full' ? 'auto' : value) as PermissionMode;
-      // Si el núcleo mantuvo un nivel inferior, la preferencia guardada deja de pedir más.
-      if (saved != null && effective !== saved) { try { localStorage.setItem(KEY(scope), effective); } catch { /* sin almacenamiento */ } }
+      // La preferencia guardada se conserva; si un techo la limita, se muestran las dos (D02).
+      setPreferred(saved);
       setModeState(effective);
     }, (e) => { if (active) setError(String(e)); });
     return () => { active = false; };
   }, [id, project, scope, fallbackScope, restricted]);
   const setMode = useCallback((next: PermissionMode) => {
     if (scope == null || (id == null && !project)) return;
-    sessions.permissionMode(id, next, project).then(() => {
-      setModeState(next);
+    sessions.permissionMode(id, next, project).then((value) => {
+      // El núcleo puede aplicar menos de lo pedido si la sesión padre lo limita (D02).
+      setModeState((value || next) as PermissionMode);
+      setPreferred(next);
       setError(null);
       try { localStorage.setItem(KEY(scope), next); } catch { /* sin almacenamiento */ }
     }, (e) => setError(String(e)));
   }, [id, project, scope]);
-  return { mode, setMode, error };
+  return { mode, setMode, error, preferred: preferred ?? mode };
 }
 
 function useOutside(open: boolean, close: () => void) {
@@ -84,22 +88,32 @@ function useOutside(open: boolean, close: () => void) {
 }
 
 /** Chip de modo de trabajo (permisos) de la barra del compositor. */
-export function PermissionChip({ mode, onMode, disabled, restricted = false }: { mode: PermissionMode; onMode: (m: PermissionMode) => void; disabled?: boolean; restricted?: boolean }) {
+/** Texto cuando el nivel efectivo es menor que la preferencia pedida (D02). */
+export function permissionLimitNote(mode: PermissionMode, preferred?: PermissionMode): string | null {
+  if (!preferred || preferred === mode) return null;
+  const name = (id: PermissionMode) => MODES.find((m) => m.id === id)?.label ?? id;
+  return `Pediste ${name(preferred)}; se aplica ${name(mode)} por el límite de la sesión padre o del proyecto.`;
+}
+
+export function PermissionChip({ mode, onMode, disabled, restricted = false, preferred }: { mode: PermissionMode; onMode: (m: PermissionMode) => void; disabled?: boolean; restricted?: boolean; preferred?: PermissionMode }) {
   const [open, setOpen] = useState(false);
   const ref = useOutside(open, () => setOpen(false));
   const current = MODES.find((m) => m.id === mode)!;
+  const limit = permissionLimitNote(mode, preferred);
   return (
     <div className="sb-wrap" ref={ref}>
       <button type="button" className={`chip cm-trigger sb-perm is-${mode}${open ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={open} disabled={disabled}
-        aria-label={`Modo de trabajo: ${current.label}`} title={current.text} onClick={() => setOpen(!open)}>
+        aria-label={`Modo de trabajo: ${current.label}${limit ? `. ${limit}` : ''}`} title={limit ? `${current.text}\n${limit}` : current.text} onClick={() => setOpen(!open)}>
         <Icon name={current.icon} size={12} />
         <span>{current.label}</span>
+        {limit && <span className="sb-limited" aria-hidden="true">· limitado</span>}
         <svg className="cm-caret" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
           <path d="M2.5 6.2 5 3.8l2.5 2.4" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
       {open && <div className="sb-menu up" role="menu" aria-label="Modo de trabajo del modelo">
         <div className="cm-heading">Modo de trabajo</div>
+        {limit && <div className="cm-note">{limit}</div>}
         {MODES.filter((m) => !restricted || m.id !== 'full').map((m) => <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === mode} className={`sb-item is-${m.id}`}
           onClick={() => { onMode(m.id); setOpen(false); }}>
           <Icon name={m.icon} size={14} /><span className="sb-text"><b>{m.label}</b><small>{m.text}</small></span>{m.id === mode && <Icon name="check" size={13} />}

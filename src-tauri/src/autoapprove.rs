@@ -480,43 +480,77 @@ fn descendants(conn: &rusqlite::Connection, id: i64) -> CmdResult<Vec<i64>> {
 #[tauri::command]
 pub fn session_permission_mode(state: State<AppState>, id: Option<i64>, project: Option<String>, mode: String) -> CmdResult<String> {
     let parsed = Mode::parse(&mode).ok_or("nivel de permisos no válido")?;
-    match (id, project) {
-        (Some(id), maybe_project) => {
-            state.permissions.set(Scope::Session(id), parsed)?;
-            // Una subsesión ya creada nunca queda con más permisos que su padre.
-            for child in descendants(&*state.db.lock().map_err(err)?, id)? {
-                state.permissions.cap(child, parsed)?;
-            }
-            // Si es el PM de Claude del proyecto, sincroniza también el ámbito de proyecto
-            // para que las delegaciones y cambios de motor PM hereden exactamente este modo.
-            let is_pm_project = {
-                let conn = state.db.lock().map_err(err)?;
-                if crate::chat::is_pm(&conn, id).map_err(err)? {
-                    crate::db::session(&conn, id).map_err(err)?.map(|s| s.project)
-                } else {
-                    None
-                }
-            };
-            if let Some(pm_proj) = is_pm_project {
-                state.permissions.set(Scope::Project(pm_proj), parsed)?;
-            }
-            let _ = maybe_project;
-        }
-        (None, Some(project)) => {
-            let path = crate::workspace::project_path(&*state.db.lock().map_err(err)?, &project)?;
-            state.permissions.set(Scope::Project(path.clone()), parsed)?;
-            // Si existe PM Claude para este proyecto, sincroniza su sesión también.
-            let pm_claude_id = {
-                let conn = state.db.lock().map_err(err)?;
-                crate::chat::pm_id(&conn, &path).map_err(err)?
-            };
-            if let Some(pm_id) = pm_claude_id {
-                state.permissions.set(Scope::Session(pm_id), parsed)?;
-            }
-        }
+    let conn = state.db.lock().map_err(err)?;
+    let path = match (id, project) {
+        (Some(_), _) => None,
+        (None, Some(project)) => Some(crate::workspace::project_path(&conn, &project)?),
         (None, None) => return Err("falta la sesión o el proyecto".into()),
+    };
+    Ok(set_mode(&state.permissions, &conn, id, path, parsed)?.as_str().to_string())
+}
+
+/// Nivel efectivo guardado de cada sesión: sobrevive al reinicio para que el techo de
+/// una sesión padre siga limitando a sus hijas aunque la vista del padre no se monte (D02).
+pub fn migrate(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS session_permission_modes (
+        session_id INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
+}
+
+fn remember(conn: &rusqlite::Connection, session: i64, mode: Mode) -> CmdResult<()> {
+    conn.execute("INSERT INTO session_permission_modes(session_id,mode) VALUES(?1,?2)
+        ON CONFLICT(session_id) DO UPDATE SET mode=excluded.mode", rusqlite::params![session, mode.as_str()]).map_err(err)?;
+    Ok(())
+}
+
+/// Techo que impone la sesión padre: su nivel en este proceso o, tras reiniciar, el
+/// último efectivo guardado. Sin padre, no hay techo.
+fn ceiling(modes: &Modes, conn: &rusqlite::Connection, session: i64) -> CmdResult<Option<Mode>> {
+    use rusqlite::OptionalExtension;
+    let parent: Option<i64> = conn.query_row("SELECT parent_session FROM sessions WHERE id=?1", [session], |r| r.get(0))
+        .optional().map_err(err)?.flatten();
+    let Some(parent) = parent else { return Ok(None) };
+    if modes.has_session(parent) { return Ok(Some(modes.get(parent))); }
+    let saved: Option<String> = conn.query_row("SELECT mode FROM session_permission_modes WHERE session_id=?1", [parent], |r| r.get(0))
+        .optional().map_err(err)?;
+    Ok(saved.as_deref().and_then(Mode::parse))
+}
+
+fn lower(a: Mode, b: Option<Mode>) -> Mode {
+    match b { Some(b) if b.rank() < a.rank() => b, _ => a }
+}
+
+/// Fija el nivel de una sesión dentro de su techo y lo propaga como techo a sus hijas.
+fn apply_session(modes: &Modes, conn: &rusqlite::Connection, id: i64, wanted: Mode) -> CmdResult<Mode> {
+    let effective = lower(wanted, ceiling(modes, conn, id)?);
+    modes.set(Scope::Session(id), effective)?;
+    remember(conn, id, effective)?;
+    for child in descendants(conn, id)? {
+        modes.cap(child, effective)?;
+        remember(conn, child, modes.get(child))?;
     }
-    Ok(parsed.as_str().to_string())
+    Ok(effective)
+}
+
+/// Elegir un nivel (D02): una sesión hija nunca supera el techo de su padre; el PM Claude
+/// y el ámbito de su proyecto se mantienen iguales, y las hijas quedan recortadas.
+fn set_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, project_path: Option<String>, wanted: Mode) -> CmdResult<Mode> {
+    match (id, project_path) {
+        (Some(id), _) => {
+            let effective = apply_session(modes, conn, id, wanted)?;
+            if crate::chat::is_pm(conn, id).map_err(err)? {
+                if let Some(session) = crate::db::session(conn, id).map_err(err)? {
+                    modes.set(Scope::Project(session.project), effective)?;
+                }
+            }
+            Ok(effective)
+        }
+        (None, Some(path)) => {
+            modes.set(Scope::Project(path.clone()), wanted)?;
+            if let Some(pm) = crate::chat::pm_id(conn, &path).map_err(err)? { apply_session(modes, conn, pm, wanted)?; }
+            Ok(wanted)
+        }
+        (None, None) => Err("falta la sesión o el proyecto".into()),
+    }
 }
 
 /// Restaura la preferencia guardada de una vista sin elevar un nivel ya reducido (F03).
@@ -537,8 +571,11 @@ pub fn session_restore_permission_mode(state: State<AppState>, id: Option<i64>, 
 fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, project_path: Option<String>, saved: Mode) -> CmdResult<Mode> {
     match (id, project_path) {
         (Some(id), _) => {
-            let effective = modes.restore(Scope::Session(id), saved)?;
-            for child in descendants(conn, id)? { modes.cap(child, effective)?; }
+            // Tras reiniciar, el techo guardado del padre también limita la preferencia (D02).
+            let effective = lower(modes.restore(Scope::Session(id), saved)?, ceiling(modes, conn, id)?);
+            modes.set(Scope::Session(id), effective)?;
+            remember(conn, id, effective)?;
+            for child in descendants(conn, id)? { modes.cap(child, effective)?; remember(conn, child, modes.get(child))?; }
             if crate::chat::is_pm(conn, id).map_err(err)? {
                 if let Some(session) = crate::db::session(conn, id).map_err(err)? {
                     modes.restore(Scope::Project(session.project), effective)?;
@@ -552,7 +589,8 @@ fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, pro
             // Claude y sus hijos reciben el mismo nivel efectivo que el setter les daría.
             if let Some(pm) = crate::chat::pm_id(conn, &path).map_err(err)? {
                 let pm_mode = modes.restore(Scope::Session(pm), effective)?;
-                for child in descendants(conn, pm)? { modes.cap(child, pm_mode)?; }
+                remember(conn, pm, pm_mode)?;
+                for child in descendants(conn, pm)? { modes.cap(child, pm_mode)?; remember(conn, child, modes.get(child))?; }
                 // Si el PM ya estaba más reducido, el proyecto (del que heredan las
                 // delegaciones nuevas) tampoco queda por encima de él.
                 if pm_mode != effective { return modes.restore(Scope::Project(path), pm_mode); }
@@ -703,6 +741,30 @@ mod tests {
         modes.set(Scope::Session(pm), Mode::ReadOnly).unwrap();
         assert_eq!(restore_mode(&modes, &conn, None, Some(project.clone()), Mode::Full).unwrap(), Mode::ReadOnly);
         assert_eq!(modes.restore(Scope::Project(project.clone()), Mode::Full).unwrap(), Mode::ReadOnly);
+    }
+
+    #[test]
+    fn f03_parent_ceiling_survives_a_restart_and_limits_child_choices() {
+        let dir = tmp();
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        let project = dir.to_string_lossy().into_owned();
+        let parent = crate::db::create_session(&conn, &project, "claude", "p", &["Padre"]).unwrap().id;
+        let child = crate::db::create_session(&conn, &project, "claude", "c", &["Hija"]).unwrap().id;
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2", [parent, child]).unwrap();
+        let modes = Modes::default();
+        set_mode(&modes, &conn, Some(child), None, Mode::Full).unwrap();
+        // Bajar el padre recorta a la hija ya creada.
+        assert_eq!(set_mode(&modes, &conn, Some(parent), None, Mode::ReadOnly).unwrap(), Mode::ReadOnly);
+        assert_eq!(modes.get(child), Mode::ReadOnly);
+        // Tras reiniciar (núcleo vacío), la preferencia Full de la hija no supera al padre
+        // aunque la vista del padre no se haya montado todavía.
+        let restarted = Modes::default();
+        assert_eq!(restore_mode(&restarted, &conn, Some(child), None, Mode::Full).unwrap(), Mode::ReadOnly);
+        // Elegir un nivel mayor en la hija tampoco lo supera.
+        assert_eq!(set_mode(&restarted, &conn, Some(child), None, Mode::Auto).unwrap(), Mode::ReadOnly);
+        // Control: con el padre en Control total, la hija recupera su preferencia.
+        set_mode(&restarted, &conn, Some(parent), None, Mode::Full).unwrap();
+        assert_eq!(restore_mode(&Modes::default(), &conn, Some(child), None, Mode::Auto).unwrap(), Mode::Auto);
     }
 
     #[test]

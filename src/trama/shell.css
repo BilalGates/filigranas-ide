@@ -2129,3 +2129,6 @@ html[data-pane-drag], html[data-pane-drag] * { cursor: grabbing !important; user
   .eng-window-top, .eng-window-bottom { flex-wrap: wrap; gap: 4px 10px; }
 }
 .eng-stats-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* Nivel efectivo menor que la preferencia (D02). */
+.sb-perm .sb-limited { opacity: .75; font-size: 11px; }
+.sb-menu .cm-note { padding: 4px 10px 8px; font-size: 11.5px; color: var(--amber); max-width: 280px; }

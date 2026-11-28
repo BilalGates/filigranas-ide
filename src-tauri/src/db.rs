@@ -54,6 +54,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     crate::brain_links::migrate(&conn)?;
     crate::jev::migrate(&conn)?;
     crate::health::migrate(&conn)?;
+    crate::autoapprove::migrate(&conn)?;
     crate::design::migrate(&conn)?;
     crate::skills::migrate(&conn)?;
     crate::capabilities::migrate(&conn)?;

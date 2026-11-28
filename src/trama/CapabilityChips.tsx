@@ -46,22 +46,34 @@ export function CapabilityChips({ session }: { session: number }) {
 /** Entrada del menú «+»: elegir capacidades compatibles y el tipo de trabajo. */
 export function CapabilityMenu({ session, engine, onClose }: { session: number; engine: string; onClose: () => void }) {
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState<Extension[]>([]);
+  const [items, setItems] = useState<Extension[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const data = useSessionCapabilities(session);
-  useEffect(() => { if (open) extensions.list().then(setItems, () => setItems([])); }, [open]);
+  const loadCatalog = useCallback(() => {
+    setError(null);
+    extensions.list().then(setItems, (e) => { setItems(null); setError(String(e)); });
+  }, []);
+  useEffect(() => { if (open) loadCatalog(); }, [open, loadCatalog]);
   if (!open) return <button className="menu-item" type="button" onClick={() => setOpen(true)}>Capacidades…</button>;
   const requested = new Set((data?.requested ?? []).map(([id]) => id));
-  const usable = items.filter((x) => x.installed && x.enabled && x.providers[engineKey(engine)] !== 'none');
+  const usable = (items ?? []).filter((x) => x.installed && x.enabled && x.providers[engineKey(engine)] !== 'none');
+  const fail = (e: unknown) => setActionError(String(e));
+  const done = () => { setActionError(null); notify(); };
   const kind = data?.kind ?? '';
   return <div className="cap-menu" role="group" aria-label="Capacidades de la tarea">
     <label>Tipo <select className="in" value={kind} aria-label="Tipo de trabajo"
-      onChange={(e) => capabilities.setKind(session, e.currentTarget.value || null).then(notify)}>
+      onChange={(e) => capabilities.setKind(session, e.currentTarget.value || null).then(done, fail)}>
       <option value="">Automático{data?.preview.kind ? ` (${KIND_NAMES[data.preview.kind] ?? data.preview.kind})` : ''}</option>
       {TASK_KINDS.map((k) => <option key={k} value={k}>{KIND_NAMES[k]}</option>)}
     </select></label>
-    {usable.length === 0 && <p className="cap-hint">No hay extensiones instaladas y compatibles con este motor. Instálalas en Ajustes › Extensiones.</p>}
+    {/* Disponibilidad explícita: cargando, error de lectura o ninguna compatible (F18). */}
+    {error && <p className="cap-hint" role="alert">No se pudo leer el catálogo de extensiones: {error} <button type="button" className="btn sm ghost" onClick={loadCatalog}>Reintentar</button></p>}
+    {actionError && <p className="cap-hint" role="alert">No se pudo aplicar el cambio: {actionError}</p>}
+    {!error && items === null && <p className="cap-hint">Cargando extensiones…</p>}
+    {!error && items !== null && usable.length === 0 && <p className="cap-hint">No hay extensiones instaladas y compatibles con este motor. Instálalas en Ajustes › Extensiones.</p>}
     {usable.map((x) => <label key={x.id} title={x.description}>
-      <input type="checkbox" checked={requested.has(x.id)} onChange={(e) => capabilities.request(session, x.id, e.currentTarget.checked).then(notify)} />
+      <input type="checkbox" checked={requested.has(x.id)} onChange={(e) => capabilities.request(session, x.id, e.currentTarget.checked).then(done, fail)} />
       {x.name} <span className="mono cap-hint">{x.version}</span>
     </label>)}
     <p className="cap-hint">Las obligatorias y automáticas las añade Filigranas según el rol y el tipo de trabajo.</p>

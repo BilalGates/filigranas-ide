@@ -199,6 +199,14 @@ pub async fn tools_status(app: AppHandle) -> CmdResult<Vec<Tool>> {
     .map_err(err)?
 }
 
+/// Conexión observada de Claude o Codex con las mismas comprobaciones locales que el panel
+/// (versión y estado de sesión de la CLI): no envía prompts ni consume cupo (F26).
+pub fn cli_connected(id: &str) -> Option<bool> {
+    let spec = SPECS.iter().find(|s| s.id == id && matches!(id, "claude" | "codex"))?;
+    let tool = check(spec);
+    if tool.installed { tool.logged_in } else { Some(false) }
+}
+
 // Actualización de las CLI de los proveedores de IA. Cada CLI se actualiza
 // con su propia orden y se compara `--version` antes y después. No se toca
 // una CLI que el IDE tenga abierta: en Windows su ejecutable está bloqueado.

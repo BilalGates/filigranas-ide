@@ -3,7 +3,7 @@ import type { CliUpdate } from '../ipc.ts';
 
 export type NotificationLevel = 'error' | 'warning' | 'info' | 'action' | 'success';
 
-export type NotificationActionTarget = 'tools' | 'settings' | 'entrega' | 'home' | 'session';
+export type NotificationActionTarget = 'tools' | 'settings' | 'entrega' | 'home' | 'session' | 'catalog';
 
 export type NotificationAction = {
   label: string;

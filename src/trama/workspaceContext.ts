@@ -362,3 +362,30 @@ export function savePersistedContext(
     // Sin almacenamiento disponible.
   }
 }
+
+/** Límite de proyectos por consulta de `session_catalog` (mismo contrato que el backend). */
+export const CATALOG_BATCH = 128;
+
+export type CatalogBatch<S> = { sessions: S[]; pmClaude: Record<string, S>; pmCodexProjects: string[] };
+
+/**
+ * Carga el catálogo de sesiones en lotes que respetan el límite del backend y
+ * los fusiona. Si un lote falla, falla la carga completa: el llamador mantiene
+ * el catálogo como desconocido (no como vacío) y puede reintentar.
+ */
+export async function loadCatalogInBatches<S>(
+  paths: readonly string[],
+  fetchBatch: (paths: string[]) => Promise<CatalogBatch<S>>,
+  batch = CATALOG_BATCH,
+): Promise<CatalogBatch<S>> {
+  const chunks: string[][] = [];
+  for (let i = 0; i < paths.length; i += batch) chunks.push(paths.slice(i, i + batch));
+  const parts = await Promise.all(chunks.map((chunk) => fetchBatch(chunk)));
+  const merged: CatalogBatch<S> = { sessions: [], pmClaude: {}, pmCodexProjects: [] };
+  for (const part of parts) {
+    merged.sessions.push(...part.sessions);
+    Object.assign(merged.pmClaude, part.pmClaude);
+    merged.pmCodexProjects.push(...part.pmCodexProjects);
+  }
+  return merged;
+}

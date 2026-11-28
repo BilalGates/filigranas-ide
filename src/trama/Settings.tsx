@@ -4,6 +4,7 @@ import AppUpdates from '../appUpdates';
 import UsagePanel from '../Usage';
 import { composer as composerApi, jev, skills as skillsApi, tasks as taskApi, type CliUpdate, type ComposerSettings, type ComposerUsage, type JevStatus, type RuleStatus, type SkillInfo, type SkillAssignment, type SkillRole, type Session, type Tool } from '../ipc';
 import { setLightTheme, shortcut, useUi } from '../ui';
+import { permissionKeysHelp } from '../permissionKeys';
 import { useProviderQuota } from '../usageStore';
 import { Icon } from './icons';
 import { setFieldIntensity, setMotion, useMotion, type Motion } from './motion';
@@ -59,8 +60,8 @@ export default function Settings({ agentSessions, project, projectName, tools, c
           {sec === 'skills' && <SkillsSec project={project} scope={projectSkills ? project : null} />}
           {sec === 'permisos' && <>
             <h2 className="vt">Permisos</h2>
-            <p className="lead">Las operaciones críticas no se pueden relajar desde aquí: siempre piden autorización explícita en el momento.</p>
-            {[['Push a remoto', 'Revisión del destino y los commits antes de publicar'], ['Publicar PR', 'Borrador revisable y prueba explícita'], ['Merge en main', 'Revisión y prueba explícita'], ['Comandos y archivos de los agentes', 'Cada petición aparece en la conversación con Permitir o Rechazar (⌘↩ / ⌘⌫)'], ['Encargos de diseño y recuerdos de Brain', 'Se envían o guardan solo con confirmación']].map(([t, d]) => (
+            <p className="lead">Publicar, integrar y las acciones de esta lista piden siempre autorización explícita. Lo que pueden hacer los agentes por su cuenta depende del modo de permisos de cada conversación (Solo lectura, Con autorización, Automático o Full control), que se elige en su barra.</p>
+            {[['Push a remoto', 'Revisión del destino y los commits antes de publicar'], ['Publicar PR', 'Borrador revisable y prueba explícita'], ['Merge en main', 'Revisión y prueba explícita'], ['Comandos y archivos de los agentes', `Según el modo de la conversación; lo que no se aprueba solo aparece en ella como tarjeta (${permissionKeysHelp(shortcut)})`], ['Encargos de diseño y recuerdos de Brain', 'Se envían o guardan solo con confirmación']].map(([t, d]) => (
               <div key={t} className="srow"><div><div className="t">{t} {sc('g')}</div><div className="d">{d}</div></div><span className="chip"><Icon name="lock" size={11} /> fijo</span></div>
             ))}
           </>}

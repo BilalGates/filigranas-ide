@@ -6,6 +6,8 @@ type Props = {
   project: string;
   work: Work | null;
   tasks: Task[];
+  /** Error al leer las tareas: no equivale a «sin tareas» (F30). */
+  tasksError?: string | null;
   onGoPr: () => void;
 };
 
@@ -20,7 +22,7 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: 'Cancelada',
 };
 
-export function StageTasksView({ project, work, tasks, onGoPr }: Props) {
+export function StageTasksView({ project, work, tasks, tasksError = null, onGoPr }: Props) {
   const open = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled');
   const closed = tasks.filter((t) => t.status === 'done');
 
@@ -48,10 +50,14 @@ export function StageTasksView({ project, work, tasks, onGoPr }: Props) {
         <div className="ent-sec-bar">
           <Icon name="tasks" size={12} />
           <strong>Tareas del proyecto</strong>
-          <span className="ent-mono-meta mono">{open.length} abiertas · {closed.length} cerradas</span>
+          <span className="ent-mono-meta mono">
+            {tasksError && !tasks.length ? 'desconocidas' : `${open.length} abiertas · ${closed.length} cerradas${tasksError ? ' · sin actualizar' : ''}`}
+          </span>
         </div>
 
-        {open.length === 0 ? (
+        {tasksError && !tasks.length ? (
+          <p className="ent-empty-inline">No se pudieron consultar las tareas; su estado es desconocido.</p>
+        ) : open.length === 0 ? (
           <p className="ent-empty-inline">Sin tareas abiertas en este proyecto.</p>
         ) : (
           <div className="ent-list">

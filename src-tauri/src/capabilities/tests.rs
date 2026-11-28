@@ -224,6 +224,28 @@ fn unchanged_context_is_not_repeated_and_a_new_provider_session_gets_it_again() 
 }
 
 #[test]
+fn f10_context_prepared_for_a_turn_that_failed_before_delivery_is_injected_again() {
+    let f = Fixture::new();
+    let (m, bytes) = manifest("mini", &["senior"], &["implementacion"], "mandatory", "Cuerpo largo de la extensión");
+    f.install(&m, &bytes);
+    let s = f.session("claude", Role::Senior);
+    // Primer turno: el bloque se prepara, pero el arranque o la escritura fallan
+    // antes de entregarlo; el envío marca la ejecución como fallida.
+    let failed = f.open_turn(&s, "Implementa A");
+    crate::runs::finish(&f.conn, failed, "failed").unwrap();
+    let (retry, _) = f.turn(&s, "Implementa A");
+    assert!(retry.contains("Cuerpo largo") && !retry.contains("sin cambios"), "el reintento recibe el bloque completo");
+    // Control positivo: tras una entrega completada el bloque no se repite.
+    let (next, _) = f.turn(&s, "Implementa B");
+    assert!(!next.contains("Cuerpo largo") && next.contains("sin cambios"));
+    // Un reintento que falla con «sin cambios» no invalida la entrega anterior.
+    let failed = f.open_turn(&s, "Implementa C");
+    crate::runs::finish(&f.conn, failed, "failed").unwrap();
+    let (after, _) = f.turn(&s, "Implementa C");
+    assert!(after.contains("sin cambios"));
+}
+
+#[test]
 fn acp_sessions_receive_the_fundamental_policies_first() {
     let f = Fixture::new();
     let mut s = f.session("agy", Role::Senior);
@@ -487,6 +509,33 @@ fn tool_evidence_comes_from_observed_invocations() {
     // Rechazar no propone nada nuevo.
     verify(&f.conn, run, "reach", "failed", None).unwrap();
     assert_eq!(f.conn.query_row("SELECT count(*) FROM brain_inferences", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+}
+
+#[test]
+fn f21_codex_tool_notifications_reach_the_run_dispatched_under_the_thread_scope() {
+    let f = Fixture::new();
+    let s = f.session("codex", Role::Senior);
+    // Primer turno ya terminado en el mismo hilo: no recibe herramientas nuevas.
+    let old = crate::runs::prepare(&f.conn, &s.project, "thread-1", "codex", Some(s.id), None, "a", false).unwrap();
+    let tx = f.conn.unchecked_transaction().unwrap();
+    crate::runs::begin_prepared(&tx, &s.project, "thread-1", "codex", Some(s.id), None, Some(old)).unwrap();
+    tx.commit().unwrap();
+    crate::runs::finish(&f.conn, old, "completed").unwrap();
+    // Run despachado como lo hace `codex::send_prepared`: scope = id del hilo.
+    let run = crate::runs::prepare(&f.conn, &s.project, "thread-1", "codex", Some(s.id), None, "b", false).unwrap();
+    assert_eq!(crate::runs::dispatched_for_session(&f.conn, s.id).unwrap(), None, "un intento en preparación no recibe herramientas");
+    let tx = f.conn.unchecked_transaction().unwrap();
+    crate::runs::begin_prepared(&tx, &s.project, "thread-1", "codex", Some(s.id), None, Some(run)).unwrap();
+    tx.commit().unwrap();
+    let params = json!({"threadId": "thread-1", "item": {"type": "commandExecution", "command": "agent-reach read https://github.com/x/y"}});
+    let (name, detail) = codex_tool("item/started", &params).unwrap();
+    // Mismo recorrido que `tool_record` → `runs::on_active`.
+    let active = crate::runs::dispatched_for_session(&f.conn, s.id).unwrap().expect("run activo del hilo");
+    store_tool(&f.conn, active, name, &detail).unwrap();
+    let rows: Vec<(i64, String, String)> = f.conn.prepare("SELECT run_id,name,detail FROM capability_tools").unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(rows, vec![(run, "commandExecution".into(), "agent-reach read https://github.com/x/y".into())]);
+    assert!(codex_tool("item/completed", &params).is_none() && codex_tool("item/started", &json!({"item": {"type": "agentMessage"}})).is_none());
 }
 
 #[test]

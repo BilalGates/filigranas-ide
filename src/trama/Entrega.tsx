@@ -50,6 +50,10 @@ import {
   type TreeFileItem,
   type TreePerspective,
   projectFilePath,
+  LOCAL_SECTION_LABEL,
+  splitSectionResults,
+  type LocalLoadErrors,
+  type LocalSection,
 } from './entrega/entregaStore';
 import { PullRequestView } from './entrega/PullRequestView';
 import { createLatestRequestGate, prDetailForSelection } from './entrega/prIdentity';
@@ -191,6 +195,7 @@ export default function Entrega({
   const [work, setWork] = useState<WorkSession | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [autoStatus, setAutoStatus] = useState<AutomationStatus | null>(null);
+  const [loadErrors, setLoadErrors] = useState<LocalLoadErrors>({});
 
   const [diffSubMode, setDiffSubMode] = useState<'worktree' | 'unstaged' | 'staged'>('worktree');
   const [commitDetail, setCommitDetail] = useState<CommitDetail | null>(null);
@@ -212,22 +217,28 @@ export default function Entrega({
     if (!project) return;
     setLogLoading((prev) => prev || repoLog.length === 0);
     try {
-      const [inv, st, lg, runs, ws, tks, auto] = await Promise.all([
+      const [inv, st, [lg, runs, ws, tks, auto]] = await Promise.all([
         git.branchInventory(project),
         git.status(project),
-        git.log(project).catch(() => [] as LogRow[]),
-        health.list(project, null).catch(() => [] as HealthRun[]),
-        workSessions.current(project).catch(() => null),
-        taskApi.list(project).catch(() => [] as Task[]),
-        deliveryAuto.status(project).catch(() => null),
+        Promise.allSettled([
+          git.log(project),
+          health.list(project, null),
+          workSessions.current(project),
+          taskApi.list(project),
+          deliveryAuto.status(project),
+        ]),
       ]);
       setInventory(inv);
       setStatus(st);
-      setRepoLog(lg);
-      setHealthRuns(runs);
-      setWork(ws);
-      setTasks(tks);
-      setAutoStatus(auto);
+      // F30: una lectura secundaria fallida conserva el último resultado (marcado como
+      // no actualizado) y registra el error, en vez de convertirse en «sin datos».
+      const { values, errors } = splitSectionResults({ log: lg, health: runs, work: ws, tasks: tks, automation: auto });
+      if ('log' in values) setRepoLog(values.log as LogRow[]);
+      if ('health' in values) setHealthRuns(values.health as HealthRun[]);
+      if ('work' in values) setWork(values.work as WorkSession | null);
+      if ('tasks' in values) setTasks(values.tasks as Task[]);
+      if ('automation' in values) setAutoStatus(values.automation as AutomationStatus | null);
+      setLoadErrors(errors);
 
       const saved = getEntregaState(project);
       const stillExists = saved.inspectedBranch && inv.branches.some((b) => b.name === saved.inspectedBranch);
@@ -262,6 +273,11 @@ export default function Entrega({
     setRepoLog([]);
     setBranchLog([]);
     setRepoPulls(null);
+    setHealthRuns([]);
+    setWork(null);
+    setTasks([]);
+    setAutoStatus(null);
+    setLoadErrors({});
     prRequestGate.invalidate();
     setPrDetail(null);
     setPrLoading(false);
@@ -422,6 +438,7 @@ export default function Entrega({
   }, [project, ui.selectedCommit]);
 
   const allOpenFindings = useMemo(() => openFindings(healthRuns), [healthRuns]);
+  const failedSections = (Object.keys(loadErrors) as LocalSection[]).filter((k) => loadErrors[k]);
 
   // Elementos del árbol permanente según perspectiva activa (incluyendo commit seleccionado).
   const treeData = useMemo<{ items: TreeFileItem[]; localExtra: TreeFileItem[] }>(() => {
@@ -501,8 +518,9 @@ export default function Entrega({
         tasks,
         agentSessions: projectSessions,
         automation: autoStatus,
+        loadErrors,
       }),
-    [inspected, status, compare?.files.length, inspectedPr, healthRuns, allOpenFindings.length, work, tasks, projectSessions, autoStatus],
+    [inspected, status, compare?.files.length, inspectedPr, healthRuns, allOpenFindings.length, work, tasks, projectSessions, autoStatus, loadErrors],
   );
 
   const agentBranches = useMemo(
@@ -781,8 +799,20 @@ export default function Entrega({
         </div>
       )}
 
-      {(bannerError || bannerNotice || (repoPulls?.error && (ui.selectedStage === 'pr' || ui.selectedStage === 'ci'))) && (
+      {(bannerError || bannerNotice || failedSections.length > 0 || (repoPulls?.error && (ui.selectedStage === 'pr' || ui.selectedStage === 'ci'))) && (
         <div className="ent-banners">
+          {failedSections.length > 0 && (
+            // F30: un fallo parcial se nombra y se puede reintentar; no se presenta como ausencia de datos.
+            <div className="ent-warn-banner" role="alert">
+              <Icon name="warn" size={13} />
+              <span className="grow">
+                No se pudo leer: {failedSections.map((k) => LOCAL_SECTION_LABEL[k]).join(', ')}. Esas secciones muestran lo último leído o «desconocido», no una ausencia de datos.
+              </span>
+              <button type="button" className="btn sm ghost" onClick={() => void loadLocal()}>
+                Reintentar
+              </button>
+            </div>
+          )}
           {bannerError && (
             <div className="tr-error" role="alert">
               <Icon name="warn" size={13} />
@@ -970,6 +1000,7 @@ export default function Entrega({
                 project={project}
                 work={work}
                 tasks={tasks}
+                tasksError={loadErrors.tasks ?? null}
                 onGoPr={() => patchUi({ selectedStage: 'pr' })}
               />
             )}
@@ -1040,6 +1071,7 @@ export default function Entrega({
                 isActiveBranch={Boolean(inspected?.active)}
                 prDetail={prDetail}
                 healthRuns={healthRuns}
+                healthError={loadErrors.health ?? null}
                 automation={autoStatus}
                 onRefresh={() => {
                   void loadLocal();
@@ -1111,6 +1143,7 @@ export default function Entrega({
                 isActiveBranch={Boolean(inspected?.active)}
                 prDetail={prDetail}
                 healthRuns={healthRuns}
+                healthError={loadErrors.health ?? null}
                 automation={autoStatus}
                 onRefresh={() => {
                   void loadLocal();

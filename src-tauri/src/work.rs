@@ -183,6 +183,30 @@ fn overlap(a: &str, b: &str) -> bool {
     a == "." || b == "." || Path::new(&a).starts_with(&b) || Path::new(&b).starts_with(&a)
 }
 
+/// Comprueba una asignación de rutas antes de crear la sesión que la recibirá (F27).
+pub fn validate_paths(conn: &Connection, project: &str, paths: &[String]) -> CmdResult<()> {
+    if let Some(work) = current(conn, project)?.filter(|w| w.state != "finished") {
+        if work.state != "active" { return Err("reanuda la sesión antes de cambiar el reparto".into()); }
+        // La sesión nueva trabajará sobre el mismo árbol: los enlaces simbólicos se
+        // detectan ya en la raíz del proyecto, antes de crear nada.
+        reject_symlinks(Path::new(project), &normalize_paths(paths.to_vec())?)?;
+    }
+    Ok(())
+}
+
+fn reject_symlinks(base: &Path, paths: &[String]) -> CmdResult<()> {
+    for path in paths {
+        let mut ancestor = base.to_path_buf();
+        for component in Path::new(path).components() {
+            ancestor.push(component);
+            if std::fs::symlink_metadata(&ancestor).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err("asigna rutas reales en lugar de enlaces simbólicos para evitar ámbitos duplicados".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn assign(conn: &Connection, project: &str, session: i64, paths: Vec<String>) -> CmdResult<()> {
     let work = active(conn, project)?;
     if work.state != "active" { return Err("reanuda la sesión antes de cambiar el reparto".into()); }
@@ -192,15 +216,7 @@ pub fn assign(conn: &Connection, project: &str, session: i64, paths: Vec<String>
         return Err("el agente no pertenece a este proyecto".into());
     }
     let paths = normalize_paths(paths)?;
-    for path in &paths {
-        let mut ancestor = std::path::PathBuf::from(s.cwd());
-        for component in Path::new(path).components() {
-            ancestor.push(component);
-            if std::fs::symlink_metadata(&ancestor).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err("asigna rutas reales en lugar de enlaces simbólicos para evitar ámbitos duplicados".into());
-            }
-        }
-    }
+    reject_symlinks(Path::new(&s.cwd()), &paths)?;
     let tx = conn.unchecked_transaction().map_err(err)?;
     join(&tx, project, session)?;
     tx.execute("UPDATE work_agents SET paths=?3 WHERE session_id=?1 AND work_id=?2",
@@ -430,6 +446,21 @@ pub fn work_resume(app: AppHandle, project: String) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn f27_a_symlinked_path_is_rejected_before_the_delegation_creates_anything() {
+        let root = std::env::temp_dir().join(format!("f27-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("vendor")).unwrap();
+        let project = root.to_string_lossy().into_owned();
+        let conn = db::open(Path::new(":memory:")).unwrap();
+        conn.execute("INSERT INTO work_sessions(project,objective,branch,state) VALUES(?1,'o','feat/x','active')", [&project]).unwrap();
+        let error = validate_paths(&conn, &project, &["vendor/lib".into()]).unwrap_err();
+        assert!(error.contains("enlaces simbólicos"), "{error}");
+        validate_paths(&conn, &project, &["real".into()]).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn fixture() -> (std::path::PathBuf, String, Connection) {
         let dir = std::env::temp_dir().join(format!("filigranas-work-{}", uuid::Uuid::new_v4()));

@@ -76,6 +76,13 @@ pub fn technical_active(conn: &Connection, project: &str) -> rusqlite::Result<u3
         [project],|r|r.get(0))
 }
 
+/// Ejecuciones técnicas reales de un proveedor, en todos los proyectos. Las filas en cola o
+/// preparándose no ocupan cupo (F05): el despachador las reserva al pasar a `running`.
+pub fn provider_active(conn: &Connection, provider: &str, except: Option<i64>) -> rusqlite::Result<u32> {
+    conn.query_row("SELECT count(*) FROM task_runs WHERE provider=?1 AND ended_ms IS NULL
+        AND outcome NOT IN ('preparing','queued') AND coordinator=0 AND id IS NOT ?2",params![provider,except],|r|r.get(0))
+}
+
 pub fn fail_start(conn: &Connection, run: i64, error: &str) -> rusqlite::Result<()> {
     let ended: bool=conn.query_row("SELECT ended_ms IS NOT NULL FROM task_runs WHERE id=?1",[run],|r|r.get(0))?;
     conn.execute("UPDATE task_runs SET error=coalesce(error,?2) WHERE id=?1 AND outcome!='completed'",params![run,error])?;
@@ -113,7 +120,7 @@ pub fn begin_prepared(tx: &rusqlite::Transaction<'_>, project: &str, scope: &str
         return Err("ya hay un turno en marcha".into());
     }
     crate::work::before_turn(tx, project, session)?;
-    let concurrent: u32 = tx.query_row("SELECT count(*) FROM task_runs WHERE provider=?1 AND ended_ms IS NULL AND outcome<>'preparing' AND coordinator=0 AND id IS NOT ?2",params![provider,prepared],|r|r.get(0)).map_err(err)?;
+    let concurrent = provider_active(tx,provider,prepared).map_err(err)?;
     if !coordinator && concurrent >= crate::providers::concurrency_limit(tx,provider) { return Err("se alcanzó el límite de ejecuciones de este proveedor".into()); }
     if let Some(id) = task.filter(|_|!coordinator) {
         tasks::validate_start(tx, project, id)?;
@@ -123,6 +130,10 @@ pub fn begin_prepared(tx: &rusqlite::Transaction<'_>, project: &str, scope: &str
     }
     if let Some(run)=prepared {
         tx.execute("UPDATE task_runs SET scope=?2,outcome='running',dispatched_ms=?3 WHERE id=?1",params![run,scope,now()]).map_err(err)?;
+        // La traza de selección del proveedor que originó la sesión acompaña al run (F25).
+        if let Some(session) = session {
+            tx.execute("INSERT OR IGNORE INTO jev_routes(run_id,data) SELECT ?1,trace FROM provider_assignments WHERE session_id=?2",params![run,session]).map_err(err)?;
+        }
         if !coordinator {
             if let Some(task)=task { tx.execute("UPDATE tasks SET status='running',tests=NULL,updated_at=unixepoch() WHERE id=?1",[task]).map_err(err)?; }
         }
@@ -233,7 +244,8 @@ pub fn recovery(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 pub fn provider_closed(conn: &Connection, provider: &str) -> CmdResult<()> {
-    let mut stmt = conn.prepare("SELECT id FROM task_runs WHERE provider=?1 AND ended_ms IS NULL").map_err(err)?;
+    // Los intentos en cola nunca arrancaron: siguen esperando cupo, como tras un reinicio.
+    let mut stmt = conn.prepare("SELECT id FROM task_runs WHERE provider=?1 AND ended_ms IS NULL AND outcome!='queued'").map_err(err)?;
     let ids = stmt.query_map([provider], |row| row.get(0)).map_err(err)?.collect::<rusqlite::Result<Vec<i64>>>().map_err(err)?;
     drop(stmt);
     for run in ids {
@@ -375,9 +387,17 @@ pub fn record(app: &AppHandle, update: impl FnOnce(&Connection) -> CmdResult<()>
     wake_queue(app);
 }
 
+/// Ejecución despachada y abierta de una sesión, sea cual sea su scope: Codex
+/// usa el id del hilo y Claude/ACP `session:<id>` (F21). El PM Claude no guarda
+/// `session_id` en sus ejecuciones y se sigue resolviendo por su scope.
+pub fn dispatched_for_session(conn: &Connection, session: i64) -> rusqlite::Result<Option<i64>> {
+    conn.query_row("SELECT id FROM task_runs WHERE (session_id=?1 OR scope=?2) AND ended_ms IS NULL AND outcome NOT IN ('preparing','queued')
+        ORDER BY id DESC LIMIT 1", params![session, session_scope(session)], |r| r.get(0)).optional()
+}
+
 pub fn on_active(app: &AppHandle, session: i64, update: impl FnOnce(&Connection, i64) -> rusqlite::Result<()>) {
     record(app, |conn| {
-        if let Some(run) = active(conn, &session_scope(session))? {
+        if let Some(run) = dispatched_for_session(conn, session).map_err(err)? {
             update(conn, run).map_err(err)?;
         }
         Ok(())
@@ -614,6 +634,20 @@ mod tests {
     }
 
     #[test]
+    fn f05_a_closed_provider_keeps_the_attempts_that_were_only_queued() {
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/a','T','g','c','normal','low','ready'),(2,'/a','U','g','c','normal','low','ready');").unwrap();
+        let (a,b)=(technical_session(&conn,"/a","a"),technical_session(&conn,"/a","b"));
+        let running=prepare(&conn,"/a",&session_scope(a),"claude",Some(a),Some(1),"p",false).unwrap();
+        let queued=prepare(&conn,"/a",&session_scope(b),"claude",Some(b),Some(2),"q",false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='queued' WHERE id=?1",[queued]).unwrap();
+        provider_closed(&conn,"claude").unwrap();
+        let outcome=|id:i64|conn.query_row("SELECT outcome FROM task_runs WHERE id=?1",[id],|r|r.get::<_,String>(0)).unwrap();
+        assert_eq!(outcome(running),"interrupted");
+        assert_eq!(outcome(queued),"queued","el encargo en cola no se pierde");
+    }
+
+    #[test]
     fn flow_runtime_legacy_coordinators_do_not_consume_technical_capacity() {
         let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
         conn.execute_batch("INSERT INTO projects(path,coordinator_thread) VALUES('/a','pm-thread');
@@ -645,6 +679,62 @@ mod tests {
         assert!(claim_queued(&conn).unwrap().is_none());
         start_prepared(&mut conn,queued,&session_scope(b),Some(b),Some(2)).unwrap();
         assert_eq!(conn.query_row("SELECT count(*) FROM task_runs WHERE session_id=?1",[b],|r|r.get::<_,i64>(0)).unwrap(),1);
+    }
+
+    #[test]
+    fn f05_queued_runs_do_not_consume_provider_capacity_across_projects() {
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO settings(key,value) VALUES('tasks.parallel:/a','4'),('tasks.parallel:/b','4'),('provider-concurrency:claude','3');").unwrap();
+        let mut queued=Vec::new();
+        for (i,project) in ["/a","/a","/b","/b"].into_iter().enumerate() {
+            let task=i as i64+1;
+            conn.execute("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(?1,?2,'t','g','c','normal','low','ready')",params![task,project]).unwrap();
+            let session=technical_session(&conn,project,&format!("s{task}"));
+            let run=prepare(&conn,project,&session_scope(session),"claude",Some(session),Some(task),"p",false).unwrap();
+            conn.execute("UPDATE task_runs SET outcome='queued' WHERE id=?1",[run]).unwrap();
+            queued.push((run,project,session,task));
+        }
+        assert_eq!(provider_active(&conn,"claude",None).unwrap(),0,"la cola no ocupa cupo");
+        let start=|conn:&Connection,run:i64|{
+            let &(_,project,session,task)=queued.iter().find(|q|q.0==run).unwrap();
+            let tx=conn.unchecked_transaction().unwrap();
+            let id=begin_prepared(&tx,project,&session_scope(session),"claude",Some(session),Some(task),Some(run))?;
+            tx.commit().unwrap(); Ok::<_,String>(id)
+        };
+        let mut running=Vec::new();
+        for _ in 0..3 {
+            let claim=claim_queued(&conn).unwrap().expect("hay cupo");
+            start(&conn,claim.0).expect("arranca sin fallo artificial de cupo");
+            running.push(claim.0);
+        }
+        assert_eq!(provider_active(&conn,"claude",None).unwrap(),3);
+        assert!(claim_queued(&conn).unwrap().is_none(),"sin cupo el cuarto no se reclama");
+        let last=queued.iter().map(|q|q.0).find(|id|!running.contains(id)).unwrap();
+        assert_eq!(conn.query_row("SELECT outcome FROM task_runs WHERE id=?1",[last],|r|r.get::<_,String>(0)).unwrap(),"queued");
+        finish(&conn,running[0],"completed").unwrap();
+        let claim=claim_queued(&conn).unwrap().unwrap(); assert_eq!(claim.0,last);
+        start(&conn,last).unwrap();
+        for run in running.iter().skip(1).chain([&last]) { finish(&conn,*run,"completed").unwrap(); }
+        assert_eq!(conn.query_row("SELECT count(*) FROM task_runs WHERE outcome='failed'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    #[test]
+    fn f25_prepared_delegated_run_exposes_the_provider_selection_trace() {
+        let mut conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/a','t','g','c','normal','low','ready');").unwrap();
+        let session=technical_session(&conn,"/a","delegada");
+        let trace:crate::jev::Trace=serde_json::from_value(json!({"source":"jev","reason":"Selección recomendada por Jev","lightweight":false,
+            "selectedProvider":"claude","candidates":["claude","codex"]})).unwrap();
+        crate::jev::assign_provider(&conn,session,"/a",&trace).unwrap();
+        let run=prepare(&conn,"/a",&session_scope(session),"claude",Some(session),Some(1),"p",false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='queued' WHERE id=?1",[run]).unwrap();
+        assert_eq!(claim_queued(&conn).unwrap().map(|c|c.0),Some(run));
+        start_prepared(&mut conn,run,&session_scope(session),Some(session),Some(1)).unwrap();
+        let routing=serde_json::to_value(recent(&conn,1).unwrap()[0].routing.as_ref().expect("el run expone la traza")).unwrap();
+        assert_eq!(routing["source"],"jev");
+        assert_eq!(routing["selectedProvider"],"claude");
+        assert_eq!(routing["candidates"],json!(["claude","codex"]));
+        assert!(recent_for_project(&conn,"/a").unwrap()[&1][0].routing.is_some());
     }
 
     #[test]
@@ -745,7 +835,7 @@ pub fn enqueue_session(app: &AppHandle, session: i64, prompt: String, effort: Op
 pub type QueueClaim = (i64, i64, String, Option<String>);
 
 pub fn claim_queued(conn: &Connection) -> CmdResult<Option<QueueClaim>> {
-    let mut q=conn.prepare("SELECT r.id,r.session_id,r.prompt,r.queue_effort,r.project,r.task_id FROM task_runs r JOIN tasks t ON t.id=r.task_id JOIN sessions s ON s.id=r.session_id
+    let mut q=conn.prepare("SELECT r.id,r.session_id,r.prompt,r.queue_effort,r.project,r.task_id,r.provider FROM task_runs r JOIN tasks t ON t.id=r.task_id JOIN sessions s ON s.id=r.session_id
         WHERE r.outcome='queued' AND r.ended_ms IS NULL AND s.closed=0 AND t.status NOT IN ('blocked','done','cancelled','backlog')
         AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks dep ON dep.id=d.requires_id WHERE d.task_id=t.id AND dep.status!='done')
         ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,r.id").map_err(err)?;
@@ -753,6 +843,9 @@ pub fn claim_queued(conn: &Connection) -> CmdResult<Option<QueueClaim>> {
     while let Some(row)=rows.next().map_err(err)? {
         let project:String=row.get(4).map_err(err)?;
         if technical_active(conn,&project).map_err(err)? >= tasks::parallel_limit(conn,&project).map_err(err)? {continue;}
+        // Sin cupo del proveedor el intento sigue en cola; no se reclama para fallar al arrancar (F05).
+        let provider:String=row.get(6).map_err(err)?;
+        if provider_active(conn,&provider,None).map_err(err)? >= crate::providers::concurrency_limit(conn,&provider) {continue;}
         let id:i64=row.get(0).map_err(err)?;
         if conn.execute("UPDATE task_runs SET outcome='preparing' WHERE id=?1 AND outcome='queued' AND ended_ms IS NULL",[id]).map_err(err)?==1 {
             return Ok(Some((id,row.get(1).map_err(err)?,row.get(2).map_err(err)?,row.get(3).map_err(err)?)));

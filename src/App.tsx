@@ -1,4 +1,5 @@
 import { useAppUpdates } from './appUpdates';
+import { closedBranchNotice } from './permissionKeys';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { api, chats, git, sessions, tools as toolsApi, type ChatEngine, type DiffTarget, type CliUpdate, type RecentSession, type Session, type Tool, type Workspace } from './ipc';
@@ -72,6 +73,7 @@ import {
   resolveProjectEntry,
   sameSelection,
   savePersistedContext,
+  loadCatalogInBatches,
   selectionKey,
   type ActiveSelection,
 } from './trama/workspaceContext';
@@ -150,7 +152,12 @@ export default function App() {
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, Session[]>>({});
   const [pmClaudeByProject, setPmClaudeByProject] = useState<Record<string, Session | null>>({});
   const [catalogLoaded, setCatalogLoaded] = useState(false);
+  // Fallo del catálogo: los datos siguen siendo desconocidos (no vacíos) y se reintenta.
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const loadedProjectsRef = useRef<Set<string>>(new Set());
+  // Proyectos con catálogo cargado: hasta entonces sus sesiones guardadas no se dan por inexistentes (F28).
+  const [loadedProjects, setLoadedProjects] = useState<ReadonlySet<string>>(() => new Set());
   const [file, setFile] = useState<string | null>(null);
   const [diff, setDiff] = useState<DiffTarget | null>(null);
   // Sesión a la que pertenece el archivo abierto (su worktree), si alguna.
@@ -294,10 +301,12 @@ export default function App() {
         selection: activeSelection,
         validProjects,
         sessionsById,
-        catalogLoaded,
+        // Un proyecto que aparece después (escaneo, desarchivado) y cuyo lote aún no
+        // cargó tampoco degrada su selección guardada (F28, carga incremental).
+        catalogLoaded: catalogLoaded && (!activeSelection || loadedProjects.has(activeSelection.project)),
         projectNames,
       }),
-    [activeSelection, validProjects, sessionsById, catalogLoaded, projectNames],
+    [activeSelection, validProjects, sessionsById, catalogLoaded, loadedProjects, projectNames],
   );
   const project = derived.project;
   const view = derived.view;
@@ -508,10 +517,11 @@ export default function App() {
       return;
     }
     let alive = true;
-    sessions.catalog(missing).then(
+    loadCatalogInBatches(missing, sessions.catalog).then(
       (cat) => {
         if (!alive) return;
         for (const p of missing) loadedProjectsRef.current.add(p);
+        setLoadedProjects(new Set(loadedProjectsRef.current));
         setSessionsByProject((cur) => {
           const next = { ...cur };
           for (const p of missing) next[p] = [];
@@ -541,16 +551,34 @@ export default function App() {
             return next;
           });
         }
+        setCatalogFailed(false);
         setCatalogLoaded(true);
       },
       (e) => {
         if (!alive) return;
-        setError(String(e));
-        setCatalogLoaded(true);
+        // Sin catálogo no se sabe si la sesión guardada existe: se conserva la
+        // selección (catalogLoaded sigue en false) y se ofrece reintentar.
+        setCatalogFailed(true);
+        pushOperationalError(`No se pudo cargar el catálogo de sesiones: ${String(e)}`, {
+          source: 'Sesiones',
+          action: { label: 'Reintentar', target: 'catalog' },
+        });
       },
     );
     return () => { alive = false; };
-  }, [startupConfirmed, ws?.root, validProjectsKey]);
+  }, [startupConfirmed, ws?.root, validProjectsKey, catalogAttempt]);
+
+  // Reintento del catálogo: acción explícita de la notificación o volver a la ventana.
+  useEffect(() => {
+    if (!catalogFailed) return;
+    const retry = () => setCatalogAttempt((n) => n + 1);
+    window.addEventListener('catalog-retry', retry);
+    window.addEventListener('focus', retry);
+    return () => {
+      window.removeEventListener('catalog-retry', retry);
+      window.removeEventListener('focus', retry);
+    };
+  }, [catalogFailed]);
 
   // Suscripción única global: actualiza solo el proyecto afectado sin recargar el catálogo completo.
   useEffect(() => {
@@ -679,7 +707,7 @@ export default function App() {
           }));
         }
         if (closing?.worktree)
-          setError(`La rama ${closing.branch} de ${closing.name} se conserva: está en Trabajo, en la sección Ramas.`);
+          setError(closedBranchNotice(closing.branch, closing.name));
       },
       (e) => setError(String(e)),
     );
@@ -766,6 +794,7 @@ export default function App() {
     onDone={(workspace) => {
       shellHydrated.current = false;
       loadedProjectsRef.current = new Set();
+      setLoadedProjects(new Set());
       setCatalogLoaded(false);
       setWs(workspace);
       setWorkspaceError(null);
@@ -827,14 +856,22 @@ export default function App() {
    * existe, o entra a su PM/flujo real sin iniciar agentes artificialmente;
    * cierra Inicio y expande Workspace (salvo `keepTool` al abrir Flow/Entrega).
    */
-  const selectProject = (path: string | null, opts?: { keepTool?: boolean }) => {
+  // `validProjects` explícito: el llamador ya conoce un workspace más nuevo que el
+  // de este render (p. ej. el que devuelve create_project).
+  const selectProject = (path: string | null, opts?: { keepTool?: boolean; validProjects?: readonly string[] }) => {
     if (!path) {
       selectSession(null);
       return;
     }
+    const saved = lastByProject[path];
+    if (!loadedProjects.has(path) && saved?.kind === 'session' && saved.project === path) {
+      // Catálogo de ese proyecto aún desconocido: se respeta el punto de retorno guardado.
+      selectSession(saved, { closeInicio: !opts?.keepTool });
+      return;
+    }
     const entry = resolveProjectEntry({
       project: path,
-      validProjects,
+      validProjects: opts?.validProjects ?? validProjects,
       lastByProject,
       projectSessions: sessionsByProject[path] ?? [],
       hasPm: pmProjects.has(path),
@@ -1330,6 +1367,10 @@ export default function App() {
               onError={setError}
               onCi={(path) => { if (path !== project) selectProject(path, { keepTool: true }); setEntregaOrigin(null); setEntregaScope(null); setFocusCi(path); openToolInShell('entrega'); }}
               onProject={(path) => selectProject(path)}
+              onCreated={(next, path) => {
+                setWs(next);
+                selectProject(path, { validProjects: next.projects.filter((p) => !p.archived).map((p) => p.path) });
+              }}
               onSession={(path, v) => {
                 if (v === 'coach') setPm(path, true);
                 selectView(v, path, { closeInicio: true });
@@ -1342,7 +1383,7 @@ export default function App() {
         );
       case 'flow':
         return (
-          <Boundary name="Flow">
+          <Boundary name="Flow" resetKey={project ?? ''}>
             <Flow key={project ?? 'none'} project={project} projectName={current?.name ?? null} initialTask={flowFocus?.project === project ? flowFocus?.task : null} agentSessions={agentSessions}
               pm={hasPm ? { engine: pmEngine === 'claude' ? 'Claude' : 'Codex' } : null}
               onOpenSession={(id) => { selectView(id, undefined, { ensureWorkspace: true }); requestAnimationFrame(focusConversation); }}
@@ -1354,7 +1395,7 @@ export default function App() {
         );
       case 'studio':
         return (
-          <Boundary name="Studio">
+          <Boundary name="Studio" resetKey={project ?? ''}>
             <Studio key={project ?? 'none'} project={project} projectName={current?.name ?? null} agentSessions={agentSessions}
               view={studioView} onView={setStudioView} onNewSession={() => { newSession('claude', null, 'designer'); ensureWorkspaceVisible(); }}
               canvas={current && <DesignCanvas key={current.path} project={current.path}
@@ -1369,7 +1410,7 @@ export default function App() {
         const entregaProject = entregaOrigin?.project ?? project;
         const entregaProjectName = ws.projects.find((item) => item.path === entregaProject)?.name ?? null;
         return (
-          <Boundary name="Entrega">
+          <Boundary name="Entrega" resetKey={entregaProject ?? ''}>
             {entregaOrigin?.session != null && <div role="status" className="ent-warn-banner">Entrega muestra el proyecto; los cambios de la sesión aislada no están disponibles aquí.</div>}
             <Entrega key={entregaProject ?? 'none'} initialScope={entregaOrigin ? null : entregaScope} initialStage={entregaStage} initialCi={focusCi === entregaProject && focusCi != null} onConsumeCi={() => setFocusCi(null)} project={entregaProject} projectName={entregaProjectName} agentSessions={entregaProject ? sessionsByProject[entregaProject] ?? [] : []}
               onConflicts={(files) => { if (entregaProject && entregaProject !== project) selectProject(entregaProject, { keepTool: true }); showConflicts(files); }} onBranchesChanged={entregaProject === project ? countPending : undefined}
@@ -1380,7 +1421,7 @@ export default function App() {
       }
       case 'brain':
         return (
-          <Boundary name="Brain">
+          <Boundary name="Brain" resetKey={project ?? ''}>
             <BrainView key={project ?? 'none'} project={project} projects={ws.projects}
               onOpenTask={(id, proj) => { const path = proj ?? project; if (path) openTask(path, id); }}
               onUseInChat={current ? useMemoryInChat : undefined} />
@@ -1388,7 +1429,7 @@ export default function App() {
         );
       case 'containers':
         return (
-          <Boundary name="Contenedores">
+          <Boundary name="Contenedores" resetKey={project ?? ''}>
             <div className="tv tr-root tool-containers">
               {current ? (
                 <Containers key={current.path} project={current.path} projectName={current.name} onOpen={openBrowser} />
@@ -1406,7 +1447,7 @@ export default function App() {
         );
       case 'ajustes':
         return (
-          <Boundary name="Ajustes">
+          <Boundary name="Ajustes" resetKey={project ?? ''}>
             <Settings agentSessions={agentSessions} project={project} projectName={current?.name ?? null} tools={toolList} checking={checkingTools} autoUpdates={cliLast}
               onRefreshTools={checkTools} onLogin={current ? (command) => { ensureWorkspaceVisible(); openTerminal(current.path, true, command); } : null}
               usage={{ engine: usageEngine, label: usageLabel, model: usageModel, quota }} commands={commands} />

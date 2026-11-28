@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import { PERMISSION_KEYS } from './permissionKeys';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { chats, composer as composerApi, type Change, type ChatAttachment, type CItem, type Decision } from './ipc';
 import { acceptResult, assistMessages, canSuggest, ghostKey, isCurrent } from './composerAssist';
@@ -13,7 +14,7 @@ import { MarkdownBody } from './trama/markdown';
 import { copyToClipboard } from './trama/clipboard';
 import { beep, shortcut } from './ui';
 import { foreignDialogOwnsKeys } from './shortcutScope';
-import { splitAttachments, takeBatch, type Queued, type ShownAttachment } from './chatAttachments';
+import { takeBatch, userMessageParts, type Queued, type ShownAttachment } from './chatAttachments';
 
 // Piezas comunes a las conversaciones del coordinador y de las sesiones de
 // agentes: cada motor traduce sus mensajes a `CItem` y a `Ask`, y aquí se
@@ -58,8 +59,6 @@ export function buildEffortOptions(efforts: string[], autoHint?: string) {
     hint: e === 'auto' ? autoHint ?? EFFORT_HINT.auto : EFFORT_HINT[e],
   }));
 }
-const CONTEXT_MARKER = '\n\n[Filigranas IDE: historial del proveedor anterior]\n';
-
 export function useChatHistory(project: string, session: number | null | undefined) {
   const [items, setItems] = useState<CItem[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -205,10 +204,10 @@ export function ConversationLog({ items, asks, agent, project, onDiff, workflow,
       if (e.defaultPrevented || !a || !mod(e) || e.shiftKey || !shown(log.current)) return;
       // Con el foco en un diálogo de otra herramienta, Y/N son del diálogo (F42).
       if (foreignDialogOwnsKeys(e.target, log.current)) return;
-      if (e.code === 'KeyY') {
+      if (e.code === PERMISSION_KEYS.allow.code) {
         e.preventDefault();
         a.decide(a.agent ? 'acceptForSession' : 'accept');
-      } else if (e.code === 'KeyN') {
+      } else if (e.code === PERMISSION_KEYS.decline.code) {
         e.preventDefault();
         a.decide('decline');
       }
@@ -256,9 +255,9 @@ export function ConversationLog({ items, asks, agent, project, onDiff, workflow,
             {ask.detail && <pre className="co-code">{ask.detail}</pre>}
             {ask.reason && <p className="co-text muted">{ask.reason}</p>}
             <div className="co-actions">
-              <button className="co-btn co-allow" onClick={() => ask.decide('acceptForSession')}>Permitir en esta sesión{ask.agent && <kbd aria-hidden="true">⌘Y</kbd>}</button>
-              <button className="co-btn co-secondary" onClick={() => ask.decide('accept')}>Solo esta vez{!ask.agent && <kbd aria-hidden="true">⌘Y</kbd>}</button>
-              <button className="co-btn co-secondary" aria-label="Ahora no" onClick={() => ask.decide('decline')}>Ahora no<kbd aria-hidden="true">⌘N</kbd></button>
+              <button className="co-btn co-allow" onClick={() => ask.decide('acceptForSession')}>Permitir en esta sesión{ask.agent && <kbd aria-hidden="true">{PERMISSION_KEYS.allow.label}</kbd>}</button>
+              <button className="co-btn co-secondary" onClick={() => ask.decide('accept')}>Solo esta vez{!ask.agent && <kbd aria-hidden="true">{PERMISSION_KEYS.allow.label}</kbd>}</button>
+              <button className="co-btn co-secondary" aria-label="Ahora no" onClick={() => ask.decide('decline')}>Ahora no<kbd aria-hidden="true">{PERMISSION_KEYS.decline.label}</kbd></button>
             </div>
           </div>
         ))}
@@ -285,13 +284,12 @@ function ItemView({ it, agent, rel, onDiff, onOpenFlow, plan, attached, streamin
 }) {
   switch (it.type) {
     case 'userMessage': {
-      const raw = (it.content ?? []).map((c) => c.text ?? '').join('\n').split('\n\n[Filigranas IDE: skills administradas del turno]\n', 1)[0].split(CONTEXT_MARKER, 1)[0];
-      const { text, attachments } = splitAttachments(raw);
+      const { text, attachments } = userMessageParts(it.content);
       return (
         <div className="co-msg is-user">
           <div className="co-by">tú</div>
           <Prose text={text} />
-          {attachments.length > 0 && <MessageAttachments items={attachments} />}
+          {attachments.length > 0 && <MessageAttachments items={attachments} previews={it.previews} />}
           {text.trim() && <div className="co-msg-tools"><CopyButton text={text} label="Copiar mensaje" compact /></div>}
         </div>
       );
@@ -379,10 +377,17 @@ function ItemView({ it, agent, rel, onDiff, onOpenFlow, plan, attached, streamin
   }
 }
 
-// Miniaturas de las imágenes enviadas en esta ejecución, por nombre. La ruta
-// local que recibe el proveedor no se sirve al webview: tras reabrir, chip.
+// Miniaturas de las imágenes enviadas en esta ejecución. Cada mensaje guarda las
+// de sus propios adjuntos (`CItem.previews`), nunca se buscan por nombre: dos
+// archivos homónimos de mensajes o proyectos distintos no se confunden (F35). La
+// ruta local que recibe el proveedor no se sirve al webview: tras reabrir, chip.
 const previewUrls = new WeakMap<File, string>();
-const sentPreviews = new Map<string, string>();
+const payloadPreviews = new WeakMap<ChatAttachment, string>();
+/** Miniaturas de los adjuntos que se acaban de entregar a `onSend`, por posición. */
+export function attachmentPreviews(attachments: ChatAttachment[]): (string | null)[] | undefined {
+  const list = attachments.map((item) => payloadPreviews.get(item) ?? null);
+  return list.some(Boolean) ? list : undefined;
+}
 function previewOf(file: File) {
   let url = previewUrls.get(file);
   if (!url && /^image\/(png|jpeg|webp|gif)$/.test(file.type) && typeof URL.createObjectURL === 'function') {
@@ -398,7 +403,7 @@ const FileGlyph = () => (
   </svg>
 );
 
-function MessageAttachments({ items }: { items: ShownAttachment[] }) {
+function MessageAttachments({ items, previews }: { items: ShownAttachment[]; previews?: (string | null)[] }) {
   const [zoom, setZoom] = useState<{ url: string; name: string } | null>(null);
   useEffect(() => {
     if (!zoom) return;
@@ -409,7 +414,7 @@ function MessageAttachments({ items }: { items: ShownAttachment[] }) {
   return (
     <div className="co-msg-attachments" aria-label="Adjuntos">
       {items.map((item, index) => {
-        const url = item.kind === 'image' ? sentPreviews.get(item.name) : undefined;
+        const url = item.kind !== 'link' ? previews?.[index] ?? undefined : undefined;
         if (url) return (
           <button key={index} type="button" className="co-msg-thumb" title={item.name}
             aria-label={`Ampliar ${item.name}`} onClick={() => setZoom({ url, name: item.name })}>
@@ -501,7 +506,7 @@ function encodeAttachment(item: DraftAttachment): Promise<ChatAttachment> {
 }
 
 /** Caja de mensaje con selector unificado, modo de trabajo, ↩ para enviar y ⌘. para interrumpir. */
-export function Composer({ disabled, running, sessionPaused = false, efforts = [], effort = '', onEffort, model, topExtra, extra, context, permission, onSend, onInterrupt, placeholder, draftKey, assist }: ComposerProps) {
+export function Composer({ disabled, running, sessionPaused = false, efforts = [], effort = '', onEffort, model, topExtra, attachExtra, extra, context, permission, onSend, onInterrupt, placeholder, draftKey, assist }: ComposerProps) {
   const area = useRef<HTMLTextAreaElement>(null);
   const ghostEl = useRef<HTMLDivElement>(null);
   const fitArea = () => {
@@ -622,16 +627,20 @@ export function Composer({ disabled, running, sessionPaused = false, efforts = [
   };
 
   const dispatch = (text: string, items: DraftAttachment[]) => {
-    for (const item of items) {
-      const url = item.kind === 'file' ? previewOf(item.file) : undefined;
-      if (url && item.kind === 'file') sentPreviews.set(item.file.name, url);
-    }
     return Promise.all(items.map(encodeAttachment))
       .catch((e: Error) => {
         setAttachmentError(e.message);
         throw e;
       })
-      .then((payload) => onSend(text, payload));
+      .then((payload) => {
+        // La miniatura viaja con el adjunto concreto de este envío (F35).
+        payload.forEach((entry, index) => {
+          const item = items[index];
+          const url = item?.kind === 'file' ? previewOf(item.file) : undefined;
+          if (url) payloadPreviews.set(entry, url);
+        });
+        return onSend(text, payload);
+      });
   };
 
   const send = () => {
@@ -926,6 +935,8 @@ export function Composer({ disabled, running, sessionPaused = false, efforts = [
             {assistOn && <button className="menu-item" type="button" disabled={improving || !assistSettings?.ai}
               title={assistSettings?.ai ? 'Reformula el texto con el contexto del proyecto, sin enviarlo' : 'Activa la generación con IA en Ajustes › Compositor inteligente'}
               onClick={() => { setAttachMenu(false); improvePrompt(); }}>Mejorar prompt <span className="kbd">{shortcut('⌘⇧I')}</span></button>}
+            {/* Entradas propias de la superficie (capacidades y tipo de trabajo de la sesión, F18). */}
+            {attachExtra?.(() => setAttachMenu(false))}
           </div>}
         </div>
         {attachments.length > 0 && (

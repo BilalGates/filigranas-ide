@@ -63,6 +63,31 @@ struct Proc {
     history: Arc<Mutex<Vec<Value>>>,
     last_used: std::time::Instant,
     cancelled: Arc<std::sync::atomic::AtomicBool>,
+    /// Hay un `session/prompt` en curso (F38). Solo entonces los eventos del
+    /// agente son de la ejecución abierta; antes son el replay de `session/load`.
+    prompting: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Eventos del agente que dejan rastro en la ejecución (resultado, herramientas
+/// y uso), solo mientras hay un prompt en curso.
+fn for_run(prompting: &std::sync::atomic::AtomicBool, update: &Value) -> bool {
+    prompting.load(std::sync::atomic::Ordering::SeqCst)
+        && matches!(update["sessionUpdate"].as_str(), Some("agent_message_chunk" | "tool_call" | "usage_update"))
+}
+
+/// Escribe en la ejecución lo que aporta un evento del prompt en curso.
+fn attribute(conn: &rusqlite::Connection, run: i64, update: &Value) -> rusqlite::Result<()> {
+    match update["sessionUpdate"].as_str() {
+        Some("agent_message_chunk") => {
+            if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) { crate::runs::append_result(conn, run, text)?; }
+        }
+        Some("usage_update") => crate::runs::usage(conn, run, crate::runs::Usage::acp(update))?,
+        _ => {}
+    }
+    match crate::capabilities::acp_tool(update) {
+        Some((name, detail)) => crate::capabilities::store_tool(conn, run, &name, &detail),
+        None => Ok(()),
+    }
 }
 
 /// Categorías de opción que el IDE deja cambiar. El modo queda fuera: en
@@ -220,6 +245,8 @@ impl Acp {
         ].into_iter().flatten().filter(|p|p.is_dir()).collect();
         let history = Arc::new(Mutex::new(Vec::<Value>::new()));
         let captured = history.clone();
+        let prompting = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let live = prompting.clone();
         let emit = move |msg: Value| {
             let _ = handle.emit("session", Event { id, msg });
         };
@@ -238,12 +265,11 @@ impl Acp {
                         if update["sessionUpdate"] == json!("agent_message_chunk") {
                             if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
                                 tracker_handle.state::<AppState>().tracker.chunk(id, text);
-                                crate::runs::on_active(&tracker_handle,id,|conn,run|crate::runs::append_result(conn,run,text));
                             }
                         }
-                        crate::capabilities::observe_acp(&tracker_handle, id, update);
-                        if update["sessionUpdate"] == "usage_update" {
-                            crate::runs::on_active(&tracker_handle, id, |conn, run| crate::runs::usage(conn, run, crate::runs::Usage::acp(update)));
+                        // El replay de `session/load` es historial, no la ejecución abierta (F38).
+                        if for_run(&live, update) {
+                            crate::runs::on_active(&tracker_handle, id, |conn, run| attribute(conn, run, update));
                         }
                         on_emit(json!({ "type": "update", "update": update }));
                     }
@@ -384,7 +410,7 @@ impl Acp {
         emit(json!({ "type": "ready", "model": model, "options": editable(&config) }));
 
         store_history(state, session.id, &history, &config)?;
-        *guard = Some(Proc { rpc: rpc.clone(), _child: child, engine: engine.to_string(), session_id: session_id.clone(), config, history, last_used: std::time::Instant::now(), cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)) });
+        *guard = Some(Proc { rpc: rpc.clone(), _child: child, engine: engine.to_string(), session_id: session_id.clone(), config, history, last_used: std::time::Instant::now(), cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)), prompting });
         Ok((rpc, session_id))
     }
 
@@ -420,7 +446,7 @@ impl Acp {
         } else { text };
         let (id, handle, engine) = (session.id, app.clone(), session.engine.clone());
         let slot = self.slot(id)?;
-        let (history, config, cancelled) = {
+        let (history, config, cancelled, prompting) = {
             let mut guard = slot.lock().map_err(err)?;
             let proc = guard.as_mut().ok_or("la sesión no está en marcha")?;
             if engine == "agy" {
@@ -432,7 +458,7 @@ impl Acp {
                     db::set_session_option(&*state.db.lock().map_err(err)?,id,&key,value).map_err(err)?;
                 }
             }
-            (proc.history.clone(), proc.config.clone(), proc.cancelled.clone())
+            (proc.history.clone(), proc.config.clone(), proc.cancelled.clone(), proc.prompting.clone())
         };
         if let Ok(mut h) = history.lock() { h.push(json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":text}})); }
         store_history(state, id, &history, &config)?;
@@ -445,7 +471,9 @@ impl Acp {
         crate::claude::notify_subsession(app, id);
         std::thread::spawn(move || {
             let tracker = &handle.state::<AppState>().tracker;
+            prompting.store(true, std::sync::atomic::Ordering::SeqCst);
             let result = rpc.request("session/prompt", json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": text }] }), TURN);
+            prompting.store(false, std::sync::atomic::Ordering::SeqCst);
             let stored = store_history(&handle.state::<AppState>(), id, &history, &config);
             let result = stored.and(result);
             let msg = match result {
@@ -684,6 +712,54 @@ mod tests {
             assert!(read_history(&conn,id+1).unwrap().is_none());
         }
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn f38_session_load_replay_is_not_attributed_to_the_new_run() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let s = db::create_session(&conn,"/synthetic","agy","native-original",&["test"]).unwrap();
+        let scope = crate::runs::session_scope(s.id);
+        let start = |prompt: &str| {
+            let run = crate::runs::prepare(&conn,"/synthetic",&scope,"agy",Some(s.id),None,prompt,false).unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            crate::runs::begin_prepared(&tx,"/synthetic",&scope,"agy",Some(s.id),None,Some(run)).unwrap();
+            tx.commit().unwrap();
+            run
+        };
+        let old = start("first");
+        crate::runs::result(&conn,old,Some("HISTORICAL REPLAY"),None).unwrap();
+        crate::runs::finish(&conn,old,"completed").unwrap();
+        // Mismo recorrido que el callback de `ensure`.
+        let deliver = |prompting: &AtomicBool, update: Value| {
+            if for_run(prompting, &update) {
+                let run = crate::runs::dispatched_for_session(&conn, s.id).unwrap().unwrap();
+                attribute(&conn, run, &update).unwrap();
+            }
+        };
+        let chunk = |text: &str| json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}});
+        let tool = |cmd: &str| json!({"sessionUpdate":"tool_call","kind":"execute","rawInput":{"command":cmd}});
+        // El run nuevo ya está en marcha cuando un proceso nuevo carga la sesión.
+        let run = start("second");
+        let prompting = AtomicBool::new(false);
+        deliver(&prompting, chunk("HISTORICAL REPLAY"));
+        deliver(&prompting, tool("agent-reach historical"));
+        deliver(&prompting, json!({"sessionUpdate":"usage_update","used":999,"size":1000}));
+        // Prompt nuevo: sus eventos sí son de la ejecución.
+        prompting.store(true, Ordering::SeqCst);
+        deliver(&prompting, chunk("CURRENT ANSWER"));
+        deliver(&prompting, tool("agent-reach current"));
+        prompting.store(false, Ordering::SeqCst);
+        deliver(&prompting, chunk(" late"));
+        crate::runs::finish(&conn,run,"completed").unwrap();
+        let (result, context): (Option<String>, Option<i64>) = conn.query_row("SELECT result,context_tokens FROM task_runs WHERE id=?1",[run],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(result.as_deref(), Some("CURRENT ANSWER"));
+        assert_eq!(context, None, "el uso del replay no es de esta ejecución");
+        let tools: Vec<(i64,String)> = conn.prepare("SELECT run_id,detail FROM capability_tools").unwrap()
+            .query_map([],|r|Ok((r.get(0)?,r.get(1)?))).unwrap().collect::<Result<_,_>>().unwrap();
+        assert_eq!(tools, vec![(run, "agent-reach current".to_string())]);
+        let old_result: Option<String> = conn.query_row("SELECT result FROM task_runs WHERE id=?1",[old],|r|r.get(0)).unwrap();
+        assert_eq!(old_result.as_deref(), Some("HISTORICAL REPLAY"));
     }
 
     #[test]

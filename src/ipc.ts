@@ -229,6 +229,8 @@ export type CItem = {
   contentItems?: { type: string; text?: string }[] | null;
   success?: boolean | null;
   by?: string;
+  /** Solo en la vista: miniatura de cada adjunto de este mensaje propio, por posición (F35). */
+  previews?: (string | null)[];
 };
 type CTurn = { id: string; items: CItem[]; status: string; error: { message: string } | null };
 type RateWindow = { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null };

@@ -8,11 +8,13 @@ type Props = {
   headSha: string | null;
   dirtyTree: boolean;
   runs: HealthRun[];
+  /** La lectura de evidencias falló: los hallazgos son desconocidos o no actualizados (F30). */
+  loadError?: string | null;
   onOpenFinding: (note: ReviewNote) => void;
   onRefresh: () => void;
 };
 
-export function AuditsView({ project, headSha, dirtyTree, runs, onOpenFinding, onRefresh }: Props) {
+export function AuditsView({ project, headSha, dirtyTree, runs, loadError = null, onOpenFinding, onRefresh }: Props) {
   const [sevFilter, setSevFilter] = useState<'all' | 'error' | 'warning'>('all');
   const [busyFp, setBusyFp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,23 +29,29 @@ export function AuditsView({ project, headSha, dirtyTree, runs, onOpenFinding, o
   );
 
   const resolveNote = async (note: ReviewNote, status: 'resolved' | 'accepted') => {
-    if (!latestRun) return;
+    // F31: la nota agrupada se resuelve sobre la ejecución y la huella de cada revisor
+    // que la señala, no sobre la última ejecución global.
+    const sources = note.sources ?? [];
+    if (!sources.length) return;
     setBusyFp(note.fingerprint);
     setError(null);
     try {
-      await health.resolve(
-        project,
-        null,
-        latestRun.id,
-        note.fingerprint,
-        status,
-        status === 'resolved' ? 'Corregido' : 'Aceptado',
-      );
-      onRefresh();
+      for (const source of sources) {
+        await health.resolve(
+          project,
+          null,
+          source.run,
+          source.fingerprint,
+          status,
+          status === 'resolved' ? 'Corregido' : 'Aceptado',
+        );
+      }
     } catch (e) {
       setError(String(e));
     } finally {
       setBusyFp(null);
+      // Aunque falle a mitad, lo ya resuelto debe verse (revisión de F31).
+      onRefresh();
     }
   };
 
@@ -59,7 +67,9 @@ export function AuditsView({ project, headSha, dirtyTree, runs, onOpenFinding, o
       <div className="ent-sec-bar">
         <Icon name="shield" size={12} />
         <strong>Auditorías y hallazgos</strong>
-        <span className="ent-mono-meta mono">{notes.length} abiertos</span>
+        <span className="ent-mono-meta mono">
+          {loadError && !runs.length ? 'desconocidos' : `${notes.length} abiertos${loadError ? ' · sin actualizar' : ''}`}
+        </span>
         {latestRun && (
           <span className={`ent-inline-tag tone-${stale ? 'amber' : 'mint'}`}>
             {stale ? 'Re-auditar' : 'Vigente'}
@@ -79,7 +89,9 @@ export function AuditsView({ project, headSha, dirtyTree, runs, onOpenFinding, o
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {loadError && !runs.length ? (
+        <p className="ent-empty-inline">No se pudieron consultar los hallazgos; su estado es desconocido.</p>
+      ) : filtered.length === 0 ? (
         <p className="ent-empty-inline">Sin hallazgos abiertos para el filtro seleccionado.</p>
       ) : (
         <div className="ent-list">

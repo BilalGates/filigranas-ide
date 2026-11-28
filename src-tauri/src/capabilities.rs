@@ -190,7 +190,10 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            ext TEXT NOT NULL, verdict TEXT NOT NULL, note TEXT, revision TEXT,
            at INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY(run_id, ext)
          );",
-    )
+    )?;
+    // Ejecución que llevó el bloque completo (F10): solo cuenta como entregado
+    // cuando esa ejecución terminó bien.
+    db::add_columns(conn, "capability_context", &[("run_id", "INTEGER")])
 }
 
 fn log(conn: &Connection, ext: &str, action: &str, detail: &str) -> rusqlite::Result<()> {
@@ -298,22 +301,30 @@ pub fn classify(text: &str) -> Option<(&'static str, &'static str)> {
     KEYWORDS.iter().find_map(|(kind, words)| words.iter().find(|w| folded.contains(*w)).map(|w| (*kind, *w)))
 }
 
-pub fn assign(conn: &Connection, session: i64, kind: Option<&str>, requested: &[String], origin: &str) -> CmdResult<()> {
-    if let Some(kind) = kind {
-        if !KINDS.contains(&kind) {
-            return Err(format!("tipo de trabajo desconocido: {kind}"));
-        }
-        conn.execute("INSERT INTO session_capabilities(session_id,kind,origin) VALUES(?1,?2,?3)
-            ON CONFLICT(session_id) DO UPDATE SET kind=excluded.kind, origin=excluded.origin", params![session, kind, origin]).map_err(err)?;
+/// Comprueba el tipo y que existan todas las capacidades pedidas, sin escribir nada (F27).
+pub fn validate_assignment(conn: &Connection, kind: Option<&str>, requested: &[String]) -> CmdResult<()> {
+    if let Some(kind) = kind.filter(|k| !KINDS.contains(k)) {
+        return Err(format!("tipo de trabajo desconocido: {kind}"));
     }
     let known: BTreeSet<String> = catalog().into_iter().map(|m| m.id).chain(installed(conn)?.into_keys()).collect();
-    for ext in requested {
-        if !known.contains(ext) {
-            return Err(format!("capacidad desconocida: {ext}"));
-        }
-        conn.execute("INSERT OR REPLACE INTO capability_requests(session_id,ext,origin) VALUES(?1,?2,?3)", params![session, ext, origin]).map_err(err)?;
+    if let Some(ext) = requested.iter().find(|ext| !known.contains(*ext)) {
+        return Err(format!("capacidad desconocida: {ext}"));
     }
     Ok(())
+}
+
+/// Atómico: una solicitud inválida no deja el tipo ni solicitudes parciales (F27).
+pub fn assign(conn: &Connection, session: i64, kind: Option<&str>, requested: &[String], origin: &str) -> CmdResult<()> {
+    validate_assignment(conn, kind, requested)?;
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    if let Some(kind) = kind {
+        tx.execute("INSERT INTO session_capabilities(session_id,kind,origin) VALUES(?1,?2,?3)
+            ON CONFLICT(session_id) DO UPDATE SET kind=excluded.kind, origin=excluded.origin", params![session, kind, origin]).map_err(err)?;
+    }
+    for ext in requested {
+        tx.execute("INSERT OR REPLACE INTO capability_requests(session_id,ext,origin) VALUES(?1,?2,?3)", params![session, ext, origin]).map_err(err)?;
+    }
+    tx.commit().map_err(err)
 }
 
 // ---------------------------------------------------------------- resolución
@@ -815,8 +826,13 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
     let built = build(store, conn, &res, role, &methods, is_acp, subsession)?;
     let hash = hex(built.text.as_bytes());
     let provider_key = format!("{}:{}", s.engine, s.provider_session);
-    let previous: Option<(String, String, i64)> = conn.query_row("SELECT provider_key, hash, turns FROM capability_context WHERE session_id=?1", [s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(err)?;
-    let repeat = previous.as_ref().is_some_and(|(key, h, turns)| *key == provider_key && *h == hash && *turns < REFRESH_TURNS && !s.provider_session.is_empty());
+    // El bloque completo solo se da por entregado si la ejecución que lo llevó
+    // terminó completada (F10): un fallo de arranque o de escritura antes de
+    // entregarlo obliga a inyectarlo entero en el siguiente intento.
+    let previous: Option<(String, String, i64, bool)> = conn.query_row(
+        "SELECT c.provider_key, c.hash, c.turns, EXISTS(SELECT 1 FROM task_runs r WHERE r.id=c.run_id AND r.outcome='completed')
+         FROM capability_context c WHERE c.session_id=?1", [s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(err)?;
+    let repeat = previous.as_ref().is_some_and(|(key, h, turns, delivered)| *delivered && *key == provider_key && *h == hash && *turns < REFRESH_TURNS && !s.provider_session.is_empty());
     let block = if repeat {
         format!("Contexto administrado sin cambios desde el turno anterior (huella {}).", &hash[..12])
     } else {
@@ -825,8 +841,8 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
     if repeat {
         conn.execute("UPDATE capability_context SET turns=turns+1 WHERE session_id=?1", [s.id]).map_err(err)?;
     } else {
-        conn.execute("INSERT INTO capability_context(session_id,provider_key,hash,turns) VALUES(?1,?2,?3,0)
-            ON CONFLICT(session_id) DO UPDATE SET provider_key=excluded.provider_key, hash=excluded.hash, turns=0", params![s.id, provider_key, hash]).map_err(err)?;
+        conn.execute("INSERT INTO capability_context(session_id,provider_key,hash,turns,run_id) VALUES(?1,?2,?3,0,?4)
+            ON CONFLICT(session_id) DO UPDATE SET provider_key=excluded.provider_key, hash=excluded.hash, turns=0, run_id=excluded.run_id", params![s.id, provider_key, hash, run]).map_err(err)?;
     }
     for c in &built.choices {
         conn.execute("INSERT OR REPLACE INTO capability_runs(run_id,ext,name,version,commit_sha,policy,origin,state,reason,hash,tokens,kind,role)
@@ -840,11 +856,12 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
 // ---------------------------------------------------------------- herramientas observadas
 
 fn tool_record(app: &AppHandle, session: i64, name: &str, detail: &str) {
+    crate::runs::on_active(app, session, |conn, run| store_tool(conn, run, name, detail));
+}
+
+pub(crate) fn store_tool(conn: &Connection, run: i64, name: &str, detail: &str) -> rusqlite::Result<()> {
     let detail: String = detail.chars().take(240).collect();
-    let name = name.to_string();
-    crate::runs::on_active(app, session, move |conn, run| {
-        conn.execute("INSERT INTO capability_tools(run_id,name,detail) VALUES(?1,?2,?3)", params![run, name, detail]).map(|_| ())
-    });
+    conn.execute("INSERT INTO capability_tools(run_id,name,detail) VALUES(?1,?2,?3)", params![run, name, detail]).map(|_| ())
 }
 
 /// Herramientas invocadas por Claude Code (bloques `tool_use` del asistente).
@@ -859,26 +876,32 @@ pub fn observe_claude(app: &AppHandle, session: i64, msg: &Value) {
     }
 }
 
-/// Herramientas invocadas por Codex (`item/started`).
-pub fn observe_codex(app: &AppHandle, session: i64, method: &str, params: &Value) {
-    if method != "item/started" { return; }
+/// Herramienta de una notificación Codex `item/started`, si es de un tipo observado.
+fn codex_tool(method: &str, params: &Value) -> Option<(&'static str, String)> {
+    if method != "item/started" { return None; }
     let item = &params["item"];
-    let (name, detail) = match item["type"].as_str() {
-        Some("commandExecution") => ("commandExecution", item["command"].as_str().map(str::to_owned).unwrap_or_else(|| item["command"].to_string())),
-        Some("mcpToolCall") => ("mcpToolCall", format!("{}.{}", item["server"].as_str().unwrap_or(""), item["tool"].as_str().unwrap_or(""))),
-        Some("webSearch") => ("webSearch", item["query"].as_str().unwrap_or("").to_owned()),
-        Some("fileChange") => ("fileChange", item["changes"].as_array().map(|c| c.iter().filter_map(|x| x["path"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
-        _ => return,
-    };
-    let (app, params) = (app.clone(), detail);
-    std::thread::spawn(move || tool_record(&app, session, name, &params));
+    Some(match item["type"].as_str()? {
+        "commandExecution" => ("commandExecution", item["command"].as_str().map(str::to_owned).unwrap_or_else(|| item["command"].to_string())),
+        "mcpToolCall" => ("mcpToolCall", format!("{}.{}", item["server"].as_str().unwrap_or(""), item["tool"].as_str().unwrap_or(""))),
+        "webSearch" => ("webSearch", item["query"].as_str().unwrap_or("").to_owned()),
+        "fileChange" => ("fileChange", item["changes"].as_array().map(|c| c.iter().filter_map(|x| x["path"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+        _ => return None,
+    })
 }
 
-/// Herramientas invocadas por un agente ACP (`tool_call`).
-pub fn observe_acp(app: &AppHandle, session: i64, update: &Value) {
-    if update["sessionUpdate"] != "tool_call" { return; }
+/// Herramientas invocadas por Codex (`item/started`).
+pub fn observe_codex(app: &AppHandle, session: i64, method: &str, params: &Value) {
+    let Some((name, detail)) = codex_tool(method, params) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || tool_record(&app, session, name, &detail));
+}
+
+/// Herramienta invocada por un agente ACP (`tool_call`). La registra `acp.rs`
+/// solo para eventos del prompt en curso, no del replay (F38).
+pub fn acp_tool(update: &Value) -> Option<(String, String)> {
+    if update["sessionUpdate"] != "tool_call" { return None; }
     let detail = update["rawInput"]["command"].as_str().map(str::to_owned).unwrap_or_else(|| update["title"].as_str().unwrap_or("").to_owned());
-    tool_record(app, session, update["kind"].as_str().unwrap_or("tool_call"), &detail);
+    Some((update["kind"].as_str().unwrap_or("tool_call").to_owned(), detail))
 }
 
 // ---------------------------------------------------------------- evidencias

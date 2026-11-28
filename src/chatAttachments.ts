@@ -47,6 +47,15 @@ export function splitAttachments(text: string): { text: string; attachments: Sho
   return { text: text.slice(0, at).trimEnd(), attachments };
 }
 
+const SKILLS_MARKER = '\n\n[Filigranas IDE: skills administradas del turno]\n';
+const CONTEXT_MARKER = '\n\n[Filigranas IDE: historial del proveedor anterior]\n';
+
+/** Texto que escribió el usuario en un mensaje propio, sin los bloques que añade Filigranas. */
+export function userMessageParts(content: { text?: string }[] | undefined) {
+  const raw = (content ?? []).map((c) => c.text ?? '').join('\n').split(SKILLS_MARKER, 1)[0].split(CONTEXT_MARKER, 1)[0];
+  return splitAttachments(raw);
+}
+
 /** Mensaje encolado mientras el agente trabaja. */
 export type Queued<A> = { id: number; text: string; attachments: A[] };
 

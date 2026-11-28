@@ -1252,6 +1252,8 @@ pub struct ExtensionInfo {
     enabled: bool,
     approved: Vec<String>,
     pending_approval: Vec<String>,
+    /// Huella del contenido mostrado: la aprobación se liga a ella (F20).
+    digest: String,
     update_available: Option<String>,
     can_rollback: bool,
     error: Option<String>,
@@ -1269,6 +1271,7 @@ pub fn list(conn: &Connection) -> CmdResult<Vec<ExtensionInfo>> {
         let update = item.and(catalog.get(id)).filter(|c| c.source.commit != manifest.source.commit).map(|c| c.version.clone());
         let approved = item.map(|i| i.approved.clone()).unwrap_or_default();
         ExtensionInfo {
+            digest: content_digest(&manifest),
             pending_approval: if item.is_some() { manifest.sensitive().difference(&approved).cloned().collect() } else { Vec::new() },
             installed: item.is_some(), enabled: item.is_some_and(|i| i.enabled), approved: approved.into_iter().collect(),
             update_available: update, can_rollback: item.is_some_and(|i| i.previous.is_some()),
@@ -1317,15 +1320,24 @@ pub async fn extensions_import(app: AppHandle, source: String, reference: Option
 }
 
 #[tauri::command]
-pub fn extensions_approve(state: tauri::State<crate::AppState>, id: String, permissions: Vec<String>) -> CmdResult<()> {
+pub fn extensions_approve(state: tauri::State<crate::AppState>, id: String, permissions: Vec<String>, digest: String) -> CmdResult<()> {
     let conn = state.db.lock().map_err(err)?;
-    let item = installed(&conn)?.remove(&id).ok_or("extensión no instalada")?;
+    approve(&conn, &id, permissions, &digest)
+}
+
+/// Aprueba permisos del contenido que el usuario vio: si la extensión cambió de
+/// contenido desde entonces, se rechaza y hay que revisarla de nuevo (F20).
+pub(crate) fn approve(conn: &Connection, id: &str, permissions: Vec<String>, digest: &str) -> CmdResult<()> {
+    let item = installed(conn)?.remove(id).ok_or("extensión no instalada")?;
+    if content_digest(&item.manifest) != digest {
+        return Err("el contenido de la extensión cambió desde que lo revisaste: vuelve a revisarlo antes de aprobar".into());
+    }
     let wanted: BTreeSet<String> = permissions.into_iter().collect();
     if !wanted.is_subset(&item.manifest.sensitive()) {
         return Err("solo pueden aprobarse los permisos que declara la extensión".into());
     }
     conn.execute("UPDATE extensions SET approved=?2 WHERE id=?1", params![id, serde_json::to_string(&wanted).map_err(err)?]).map_err(err)?;
-    log(&conn, &id, "approve", &wanted.iter().cloned().collect::<Vec<_>>().join(", ")).map_err(err)
+    log(conn, id, "approve", &wanted.iter().cloned().collect::<Vec<_>>().join(", ")).map_err(err)
 }
 
 #[tauri::command]

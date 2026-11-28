@@ -865,7 +865,7 @@ export type Extension = {
   roles: SkillRole[]; taskKinds: string[]; defaultPolicy: CapabilityPolicy; permissions: string[];
   dependencies: string[]; budgetTokens: number; incompatible: string[]; optional: boolean; guard?: string | null;
   criteria: string; evidence: { kind: string; detail: string }; files: ExtensionFile[]; entryTokens: number;
-  installed: boolean; enabled: boolean; approved: string[]; pendingApproval: string[];
+  installed: boolean; enabled: boolean; approved: string[]; pendingApproval: string[]; digest: string;
   updateAvailable: string | null; canRollback: boolean; error: string | null; inCatalog: boolean;
 };
 export type ExtensionPolicyCell = { ext: string; role: SkillRole; policy: CapabilityPolicy; source: string };
@@ -886,7 +886,7 @@ export const extensions = {
   install: (id: string) => invoke<void>('extensions_install', { id }),
   update: (id: string) => invoke<void>('extensions_update', { id }),
   import: (source: string, reference: string | null, subpath: string | null) => invoke<string>('extensions_import', { source, reference, subpath }),
-  approve: (id: string, permissions: string[]) => invoke<void>('extensions_approve', { id, permissions }),
+  approve: (id: string, permissions: string[], digest: string) => invoke<void>('extensions_approve', { id, permissions, digest }),
   enable: (id: string, enabled: boolean) => invoke<void>('extensions_enable', { id, enabled }),
   rollback: (id: string) => invoke<void>('extensions_rollback', { id }),
   uninstall: (id: string) => invoke<void>('extensions_uninstall', { id }),

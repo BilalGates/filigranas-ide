@@ -313,6 +313,14 @@ fn f20_changed_content_needs_a_new_approval_even_with_the_same_permission_name()
     // Control: restaurar la versión anterior tampoco reutiliza una aprobación de otro contenido.
     assert!(carried_approvals(&BTreeSet::from(["exec:python3".to_string()]), Some(&next), &m).is_empty());
     assert_eq!(carried_approvals(&BTreeSet::from(["exec:python3".to_string()]), Some(&m), &m).len(), 1);
+    // Una vista abierta con el contenido anterior no puede aprobar el nuevo sin verlo.
+    let shown = content_digest(&m);
+    let err = approve(&f.conn, "scripts", vec!["exec:python3".into()], &shown).unwrap_err();
+    assert!(err.contains("cambió"), "{err}");
+    assert!(installed(&f.conn).unwrap()["scripts"].approved.is_empty());
+    // Control: con la huella del contenido vigente sí se aprueba.
+    approve(&f.conn, "scripts", vec!["exec:python3".into()], &content_digest(&next)).unwrap();
+    assert_eq!(installed(&f.conn).unwrap()["scripts"].approved.len(), 1);
 }
 
 #[test]

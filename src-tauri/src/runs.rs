@@ -130,6 +130,10 @@ pub fn begin_prepared(tx: &rusqlite::Transaction<'_>, project: &str, scope: &str
     }
     if let Some(run)=prepared {
         tx.execute("UPDATE task_runs SET scope=?2,outcome='running',dispatched_ms=?3 WHERE id=?1",params![run,scope,now()]).map_err(err)?;
+        // La traza de selección del proveedor que originó la sesión acompaña al run (F25).
+        if let Some(session) = session {
+            tx.execute("INSERT OR IGNORE INTO jev_routes(run_id,data) SELECT ?1,trace FROM provider_assignments WHERE session_id=?2",params![run,session]).map_err(err)?;
+        }
         if !coordinator {
             if let Some(task)=task { tx.execute("UPDATE tasks SET status='running',tests=NULL,updated_at=unixepoch() WHERE id=?1",[task]).map_err(err)?; }
         }
@@ -697,6 +701,25 @@ mod tests {
         start(&conn,last).unwrap();
         for run in running.iter().skip(1).chain([&last]) { finish(&conn,*run,"completed").unwrap(); }
         assert_eq!(conn.query_row("SELECT count(*) FROM task_runs WHERE outcome='failed'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    #[test]
+    fn f25_prepared_delegated_run_exposes_the_provider_selection_trace() {
+        let mut conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/a','t','g','c','normal','low','ready');").unwrap();
+        let session=technical_session(&conn,"/a","delegada");
+        let trace:crate::jev::Trace=serde_json::from_value(json!({"source":"jev","reason":"Selección recomendada por Jev","lightweight":false,
+            "selectedProvider":"claude","candidates":["claude","codex"]})).unwrap();
+        crate::jev::assign_provider(&conn,session,"/a",&trace).unwrap();
+        let run=prepare(&conn,"/a",&session_scope(session),"claude",Some(session),Some(1),"p",false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='queued' WHERE id=?1",[run]).unwrap();
+        assert_eq!(claim_queued(&conn).unwrap().map(|c|c.0),Some(run));
+        start_prepared(&mut conn,run,&session_scope(session),Some(session),Some(1)).unwrap();
+        let routing=serde_json::to_value(recent(&conn,1).unwrap()[0].routing.as_ref().expect("el run expone la traza")).unwrap();
+        assert_eq!(routing["source"],"jev");
+        assert_eq!(routing["selectedProvider"],"claude");
+        assert_eq!(routing["candidates"],json!(["claude","codex"]));
+        assert!(recent_for_project(&conn,"/a").unwrap()[&1][0].routing.is_some());
     }
 
     #[test]

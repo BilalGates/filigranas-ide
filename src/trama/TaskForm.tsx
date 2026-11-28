@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { tasks as taskApi, type Task, type TaskEdit } from '../ipc';
 import { EMPTY_TASK, PRIORITY, RISK, TESTS } from './taskMeta';
 import { Modal } from './ui';
+import { acceptanceGaps, acceptedEdit } from './taskAcceptance';
 /** Alta y edición de una tarea del proyecto (antes vivía en la vista Trabajo). */
 export default function TaskForm({ project, task, all, onClose, onSaved, onSendToPm, planId }: {
     onSendToPm?: (task: Task) => void | Promise<void>;
@@ -18,8 +19,13 @@ export default function TaskForm({ project, task, all, onClose, onSaved, onSendT
     const [error, setError] = useState<string | null>(null);
     const field = <K extends keyof TaskEdit>(key: K, value: TaskEdit[K]) => setEdit((draft) => ({ ...draft, [key]: value }));
     const others = all.filter((item) => item.id !== edit.id);
+    // Solo se ofrece aceptar una tarea guardada que ya está en revisión (F47, D01).
+    const gaps = acceptanceGaps({ ...edit, status: task?.status ?? edit.status });
+    const accepting = useRef(false);
     const save = (event: FormEvent) => {
         event.preventDefault();
+        const accept = accepting.current;
+        accepting.current = false;
         if (!edit.criteria.trim()) {
             setAdvanced(true);
             setError('Completa los criterios de aceptación en Opciones avanzadas.');
@@ -28,7 +34,7 @@ export default function TaskForm({ project, task, all, onClose, onSaved, onSendT
         setBusy(true);
         setError(null);
         // «Sin asignar» se envía como borrado explícito para que el núcleo no conserve el agente previo (F49).
-        taskApi.save(project, { ...edit, clearAgent: edit.agent == null }).then(onSaved, (e) => { setAdvanced(true); setError(String(e)); setBusy(false); });
+        taskApi.save(project, { ...(accept ? acceptedEdit(edit) : edit), clearAgent: edit.agent == null }).then(onSaved, (e) => { setAdvanced(true); setError(String(e)); setBusy(false); });
     };
     return (<Modal title={edit.id == null ? 'Nueva tarea' : `Editar tarea #${edit.id}`} onClose={onClose} wide>
       <form className="task-form2" onSubmit={save}>
@@ -64,9 +70,12 @@ export default function TaskForm({ project, task, all, onClose, onSaved, onSendT
           </label>
         </div>}
         </details>
+        {gaps && <p className="mut2">{gaps.length ? `Para aceptar la tarea: ${gaps.join('; ')}.` : 'Aceptar la tarea la cierra como completada y libera las tareas que dependen de ella.'}</p>}
         <div className="acts">
           {task?.id != null && all.some((item) => item.id === task.id) && onSendToPm && <button type="button" className="tr-btn" disabled={busy} onClick={() => { setBusy(true); void Promise.resolve().then(() => onSendToPm(all.find((item) => item.id === task.id)!)).then(() => setBusy(false), (e) => { setError(String(e)); setBusy(false); }); }}>Enviar tarea guardada al PM</button>}
           <button type="button" className="tr-btn" disabled={busy} onClick={onClose}>Cancelar</button>
+          {gaps && <button className="tr-btn" disabled={busy || gaps.length > 0} title={gaps.length ? `Para aceptar: ${gaps.join('; ')}.` : 'La cierra como completada y libera las tareas que dependen de ella.'}
+            onClick={() => { setAdvanced(true); accepting.current = true; }}>Aceptar tarea</button>}
           <button className="tr-btn pearl" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</button>
         </div>
       </form>

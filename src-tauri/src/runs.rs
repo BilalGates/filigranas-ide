@@ -205,8 +205,9 @@ pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()
                 "verifying"
             }
             "paused_quota" => "paused_quota",
-            "cancelled" => "cancelled",
-            "interrupted" => "ready",
+            // Detener o pausar un turno no cancela la tarea (D01, F04): sigue disponible
+            // para Retomar. Cancelar la tarea es una acción explícita aparte.
+            "cancelled" | "interrupted" => "ready",
             _ => "failed",
         };
         tx.execute(
@@ -564,9 +565,32 @@ mod tests {
         begin_prepared(&tx,"/a",&session_scope(session),"claude",Some(session),Some(1),Some(cancelled)).unwrap(); tx.commit().unwrap();
         phase(&conn,cancelled,"waiting_approval").unwrap();
         finish(&conn,cancelled,"cancelled").unwrap(); finish(&conn,cancelled,"completed").unwrap();
-        assert_eq!(serde_json::to_value(tasks::list(&conn,"/a").unwrap()).unwrap()[0]["phase"],"cancelled");
+        // Detener el turno deja la tarea lista para retomar, no cancelada (F04, D01).
+        assert_eq!(serde_json::to_value(tasks::list(&conn,"/a").unwrap()).unwrap()[0]["status"],"ready");
+        assert_eq!(serde_json::to_value(tasks::list(&conn,"/a").unwrap()).unwrap()[0]["phase"],"interrupted");
         assert_eq!(recent(&conn,1).unwrap()[0].waiting_permissions,0);
         assert_eq!(technical_active(&conn,"/a").unwrap(),0);
+        drop(conn); std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn f04_pausing_a_turn_keeps_the_task_resumable_and_a_cancelled_task_is_explained() {
+        let file=std::env::temp_dir().join(format!("flow-f04-{}.sqlite",uuid::Uuid::new_v4()));
+        let mut conn=crate::db::open(&file).unwrap();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/a','Task','g','c','normal','low','ready');").unwrap();
+        let session=technical_session(&conn,"/a","agent");
+        let run=prepare(&conn,"/a",&session_scope(session),"claude",Some(session),Some(1),"prompt",false).unwrap();
+        start_prepared(&mut conn,run,&session_scope(session),Some(session),Some(1)).unwrap();
+        // Pausar confirma el turno como cancelled: la tarea no queda cancelada.
+        finish(&conn,run,"cancelled").unwrap();
+        assert_eq!(conn.query_row("SELECT status FROM tasks WHERE id=1",[],|r|r.get::<_,String>(0)).unwrap(),"ready");
+        // Retomar encola un intento que sí puede reclamarse y no bloquea los envíos.
+        let resume=prepare(&conn,"/a",&session_scope(session),"claude",Some(session),Some(1),"Continúa",false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='queued' WHERE id=?1",[resume]).unwrap();
+        assert_eq!(claim_queued(&conn).unwrap().map(|c|c.0),Some(resume));
+        // Una tarea cancelada de forma explícita se explica en lugar de encolar en silencio.
+        assert!(tasks::unqueueable("cancelled").unwrap().contains("reábrela"));
+        assert!(tasks::unqueueable("ready").is_none());
         drop(conn); std::fs::remove_file(file).unwrap();
     }
 
@@ -681,7 +705,12 @@ pub fn enqueue_session(app: &AppHandle, session: i64, prompt: String, effort: Op
         let mut conn=state.db.lock().map_err(err)?;
         let s=crate::db::session(&conn,session).map_err(err)?.ok_or("sesión cerrada")?;
         if crate::chat::is_pm(&conn,session).map_err(err)? {return Err("usa el envío del coordinador para el PM".into());}
-        let task=match tasks::linked(&conn,session).map_err(err)? {Some(task)=>task,None=>{
+        let task=match tasks::linked(&conn,session).map_err(err)? {Some(task)=>{
+            // Un intento que nunca podría reclamarse no se encola en silencio (F04).
+            let status:String=conn.query_row("SELECT status FROM tasks WHERE id=?1",[task],|r|r.get(0)).map_err(err)?;
+            if let Some(reason)=tasks::unqueueable(&status) {return Err(reason.into());}
+            task
+        },None=>{
             let title=prompt.lines().find(|l|!l.trim().is_empty()).unwrap_or("Encargo").chars().take(110).collect::<String>();
             let task=tasks::delegation(&mut conn,&s.project,None,&title,&prompt,&prompt,&s.engine,"senior")?;
             tasks::link(&conn,&s.project,task,session)?;task

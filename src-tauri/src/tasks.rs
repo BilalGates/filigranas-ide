@@ -198,7 +198,10 @@ fn derived_phase(conn: &Connection, task: &Task) -> CmdResult<String> {
     if !task.waiting_for.is_empty() { return Ok("waiting_dependencies".into()); }
     if task.status=="ready" {
         let last: Option<String>=conn.query_row("SELECT outcome FROM task_runs WHERE task_id=?1 AND coordinator=0 ORDER BY id DESC LIMIT 1",[task.id],|r|r.get(0)).optional().map_err(err)?;
-        if let Some(last)=last.filter(|s|matches!(s.as_str(),"failed"|"interrupted"|"paused_quota")) { return Ok(last); }
+        if let Some(last)=last.filter(|s|matches!(s.as_str(),"failed"|"interrupted"|"paused_quota"|"cancelled")) {
+            // Un turno detenido se muestra como interrumpido: la tarea no está cancelada (D01).
+            return Ok(if last=="cancelled" {"interrupted".into()} else {last});
+        }
     }
     Ok(match task.status.as_str() {
         "ready"|"backlog"=>"pending", "waiting_approval"|"running"=>"interrupted",
@@ -371,15 +374,24 @@ pub fn linked(conn: &Connection, session: i64) -> rusqlite::Result<Option<i64>> 
     conn.query_row("SELECT task_id FROM task_sessions WHERE session_id=?1", [session], |r| r.get(0)).optional()
 }
 
+/// Por qué una tarea no admite un intento nuevo (ni directo ni en cola), o `None`.
+pub fn unqueueable(status: &str) -> Option<&'static str> {
+    match status {
+        "cancelled" => Some("la tarea está cancelada: reábrela en Flow (estado «Lista») antes de retomar"),
+        "done" => Some("la tarea ya está aceptada como completada: reábrela en Flow para seguir trabajando"),
+        "blocked" => Some("la tarea está bloqueada: resuelve el bloqueo en Flow antes de retomar"),
+        "backlog" => Some("pon la tarea en lista antes de iniciar el turno"),
+        _ => None,
+    }
+}
+
 pub fn validate_start(conn: &Connection, project: &str, id: i64) -> CmdResult<()> {
     task_in(conn, project, id)?;
     if !waiting_for(conn, id).map_err(err)?.is_empty() {
         return Err("completa primero las dependencias de la tarea".into());
     }
     let status: String = conn.query_row("SELECT status FROM tasks WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
-    if matches!(status.as_str(), "backlog" | "blocked" | "done" | "cancelled") {
-        return Err("pon la tarea en lista antes de iniciar el turno".into());
-    }
+    if let Some(reason) = unqueueable(&status) { return Err(reason.into()); }
     Ok(())
 }
 

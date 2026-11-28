@@ -21,7 +21,16 @@ export default function WorkSession({ project, hidden, onReview }: { project: st
   const [loaded, setLoaded] = useState(false);
   const [expanded, setExpanded] = useState(true);
   useEffect(() => setExpanded(work?.state !== 'active'), [work?.id, work?.state]);
-  useEffect(() => { onReview(work?.state === 'review'); }, [work?.state, onReview]);
+  // Solo el paso de activa a revisión en esta vista lleva a la PR. Cargar o volver a
+  // una sesión que ya estaba en revisión conserva aquí Reanudar y el cierre formal (F46).
+  const previousState = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const prev = previousState.current;
+    const next = work ? work.state : loaded ? null : undefined;
+    if (next === undefined) return;
+    previousState.current = next;
+    onReview(prev === 'active' && next === 'review');
+  }, [work?.state, loaded, onReview]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [objective, setObjective] = useState('');

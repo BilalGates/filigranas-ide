@@ -1,6 +1,7 @@
 import type { CapabilityUsage } from '../ipc';
 
-export type LoadedCapabilities = { key: string; items: CapabilityUsage[] };
+/** `error`: la lectura falló; no equivale a «sin capacidades» (F30). */
+export type LoadedCapabilities = { key: string; items: CapabilityUsage[]; error?: string };
 
 export const capabilityRunsKey = (runs: number[]) => runs.join(',');
 

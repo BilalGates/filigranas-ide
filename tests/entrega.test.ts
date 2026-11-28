@@ -336,3 +336,30 @@ test('F11: un fallo de otra revisión se marca obsoleto, no vigente ni correcto'
   // El mismo fallo sobre HEAD con cambios sin confirmar sigue siendo un fallo.
   assert.deepEqual(testsSummary([hrun(2, 'test', 'failed')], 'H', true, 0), { status: 'failed', detail: '1 falló' });
 });
+
+test('F30: una lectura secundaria fallida se registra como error y no como vacío', async () => {
+  const { splitSectionResults } = await import('../src/trama/entrega/entregaStore.ts');
+  const [health, tasks] = await Promise.allSettled([Promise.reject(new Error('IPC caído')), Promise.resolve([])]);
+  const { values, errors } = splitSectionResults({ health, tasks });
+  assert.equal('health' in values, false, 'el fallo no produce una lista vacía');
+  assert.deepEqual(values.tasks, []);
+  assert.deepEqual(errors, { health: 'Error: IPC caído' });
+});
+
+test('F30: la línea temporal no presenta como vacías ni correctas las etapas cuya lectura falló', () => {
+  const base = {
+    branch: null, status: null, compareCount: 0, pr: null, healthRuns: [], openFindingsCount: 0,
+    workSession: null, tasks: [], agentSessions: [], automation: null,
+  };
+  const stage = (stages: ReturnType<typeof computeTimelineStages>, id: string) => stages.find((s) => s.id === id)!;
+  // Control positivo: sin errores, la ausencia real sigue diciendo «sin ejecutar» / «sin tareas».
+  assert.equal(stage(computeTimelineStages(base), 'tests').detail, 'sin ejecutar');
+  assert.equal(stage(computeTimelineStages(base), 'tareas').detail, 'sin tareas');
+  const failed = computeTimelineStages({ ...base, loadErrors: { health: 'x', tasks: 'y' } });
+  assert.deepEqual([stage(failed, 'tests').status, stage(failed, 'tests').detail], ['blocked', 'desconocido']);
+  assert.deepEqual([stage(failed, 'tareas').status, stage(failed, 'tareas').detail], ['blocked', 'desconocido']);
+  // Con datos anteriores conservados se marcan como no actualizados, no como correctos.
+  const run = { id: 1, task: null, tool: 'test', version: null, source: 'local', revision: 'H', digest: null, outcome: 'ok', observed: 1, findings: [] };
+  const kept = computeTimelineStages({ ...base, healthRuns: [run], loadErrors: { health: 'x' } });
+  assert.deepEqual([stage(kept, 'tests').status, stage(kept, 'tests').detail], ['blocked', 'sin actualizar']);
+});

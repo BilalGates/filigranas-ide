@@ -249,6 +249,35 @@ export type TimelineStage = {
   isExecuting: boolean;
 };
 
+/** Lecturas secundarias de Entrega que pueden fallar sin impedir mostrar Git (F30). */
+export type LocalSection = 'log' | 'health' | 'work' | 'tasks' | 'automation';
+export type LocalLoadErrors = Partial<Record<LocalSection, string>>;
+export const LOCAL_SECTION_LABEL: Record<LocalSection, string> = {
+  log: 'historial',
+  health: 'evidencias y hallazgos',
+  work: 'sesión de trabajo',
+  tasks: 'tareas',
+  automation: 'automatización',
+};
+
+/**
+ * Separa los resultados de las lecturas secundarias (F30): una lectura fallida no
+ * se convierte en un valor vacío; se omite de `values` (quien llama conserva el
+ * último resultado, marcado como no actualizado) y su causa queda en `errors`.
+ */
+export function splitSectionResults<K extends LocalSection>(
+  results: { [P in K]: PromiseSettledResult<unknown> },
+): { values: { [P in K]?: unknown }; errors: LocalLoadErrors } {
+  const values: { [P in K]?: unknown } = {};
+  const errors: LocalLoadErrors = {};
+  for (const key of Object.keys(results) as K[]) {
+    const result = results[key];
+    if (result.status === 'fulfilled') values[key] = result.value;
+    else errors[key] = String(result.reason);
+  }
+  return { values, errors };
+}
+
 /**
  * Calcula las 8 etapas reales de la línea temporal de Trama v2:
  * Tareas → Agentes → Cambios → Tests → Commit → PR → CI → Integración
@@ -264,6 +293,8 @@ export function computeTimelineStages(input: {
   tasks: Task[];
   agentSessions: Session[];
   automation: AutomationStatus | null;
+  /** Lecturas que fallaron: su etapa no se presenta como vacía ni correcta (F30). */
+  loadErrors?: LocalLoadErrors;
 }): TimelineStage[] {
   const {
     branch,
@@ -276,6 +307,7 @@ export function computeTimelineStages(input: {
     tasks,
     agentSessions,
     automation,
+    loadErrors = {},
   } = input;
 
   const isActiveBranch = branch?.active ?? true;
@@ -301,6 +333,11 @@ export function computeTimelineStages(input: {
   } else if (doneTasks.length > 0) {
     tareasDetail = `${doneTasks.length} cerradas`;
     tareasStatus = 'done';
+  }
+  if (loadErrors.tasks || loadErrors.work) {
+    // Sin lectura actual no se afirma «sin tareas»: lo último leído queda como no actualizado (F30).
+    tareasStatus = 'blocked';
+    tareasDetail = tasks.length || workSession ? 'sin actualizar' : 'desconocido';
   }
 
   // 2. Agentes
@@ -333,7 +370,10 @@ export function computeTimelineStages(input: {
         : 'limpio';
 
   // 4. Tests
-  const { status: testsStatus, detail: testsDetail } = testsSummary(healthRuns, headSha, dirtyCount > 0, openFindingsCount);
+  const { status: testsStatus, detail: testsDetail } = loadErrors.health
+    // Un fallo al leer las evidencias no equivale a «sin ejecutar» ni a cero hallazgos (F30).
+    ? { status: 'blocked' as StageStatus, detail: healthRuns.length ? 'sin actualizar' : 'desconocido' }
+    : testsSummary(healthRuns, headSha, dirtyCount > 0, openFindingsCount);
 
   // 5. Commit
   let commitStatus: StageStatus = 'pending';

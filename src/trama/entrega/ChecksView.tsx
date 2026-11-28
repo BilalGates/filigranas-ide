@@ -33,6 +33,8 @@ type Props = {
   isActiveBranch: boolean;
   prDetail: PullDetail | null;
   healthRuns: HealthRun[];
+  /** Error al leer las evidencias locales: no equivale a «sin ejecuciones» (F30). */
+  healthError?: string | null;
   automation: AutomationStatus | null;
   onRefresh: () => void;
   onOpenFinding: (note: ReviewNote) => void;
@@ -46,6 +48,7 @@ export function ChecksView({
   isActiveBranch,
   prDetail,
   healthRuns,
+  healthError = null,
   automation,
   onRefresh,
   onOpenFinding,
@@ -211,7 +214,15 @@ export function ChecksView({
                 </div>
               );
             })}
-            {healthRuns.length === 0 && (
+            {healthError ? (
+              <div className="tr-error" role="alert">
+                <Icon name="warn" size={13} />
+                <span className="grow">
+                  No se pudieron consultar las evidencias{healthRuns.length ? '; se muestran las últimas leídas, sin actualizar' : ''}: {healthError}
+                </span>
+                <button type="button" className="btn sm ghost" onClick={onRefresh}>Reintentar</button>
+              </div>
+            ) : healthRuns.length === 0 && (
               <p className="ent-empty-inline">Sin ejecuciones locales registradas en este proyecto.</p>
             )}
           </div>
@@ -222,6 +233,7 @@ export function ChecksView({
           headSha={headSha}
           dirtyTree={dirtyTree}
           runs={healthRuns}
+          loadError={healthError}
           onOpenFinding={onOpenFinding}
           onRefresh={onRefresh}
         />

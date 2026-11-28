@@ -21,8 +21,8 @@ export function CapabilitiesPanel({ runs, title = 'Capacidades' }: { runs: numbe
   const load = useCallback(() => {
     const token = ++seq.current;
     if (!key) { setLoaded({ key, items: [] }); return; }
-    const apply = (items: CapabilityUsage[]) => { if (token === seq.current) setLoaded({ key, items }); };
-    capabilities.runs(key.split(',').map(Number)).then(apply, () => apply([]));
+    const apply = (items: CapabilityUsage[], error?: string) => { if (token === seq.current) setLoaded({ key, items, error }); };
+    capabilities.runs(key.split(',').map(Number)).then((items) => apply(items), (e) => apply([], String(e)));
   }, [key]);
   useEffect(() => {
     load();
@@ -32,6 +32,12 @@ export function CapabilitiesPanel({ runs, title = 'Capacidades' }: { runs: numbe
     return () => { alive = false; seq.current += 1; stop?.(); };
   }, [load]);
   const items = capabilityRowsForSelection(loaded, runs);
+  // Un fallo de lectura se muestra con reintento, no como ausencia de capacidades (F30).
+  if (loaded?.key === key && loaded.error) return <div className="sec cap-panel" aria-label={title}>
+    <div className="row"><Icon name="facets" size={14} /><b>{title}</b></div>
+    <div className="cap-meta" role="alert">No se pudieron consultar las capacidades de estas ejecuciones: {loaded.error}</div>
+    <button className="btn sm ghost" onClick={load}>Reintentar</button>
+  </div>;
   if (!items || !items.length) return null;
   const verify = (u: CapabilityUsage, verdict: 'passed' | 'failed') => {
     // El veredicto solo se emite para un run que sigue perteneciendo a la selección visible.

@@ -1342,7 +1342,7 @@ export default function App() {
         );
       case 'flow':
         return (
-          <Boundary name="Flow">
+          <Boundary name="Flow" resetKey={project ?? ''}>
             <Flow key={project ?? 'none'} project={project} projectName={current?.name ?? null} initialTask={flowFocus?.project === project ? flowFocus?.task : null} agentSessions={agentSessions}
               pm={hasPm ? { engine: pmEngine === 'claude' ? 'Claude' : 'Codex' } : null}
               onOpenSession={(id) => { selectView(id, undefined, { ensureWorkspace: true }); requestAnimationFrame(focusConversation); }}
@@ -1354,7 +1354,7 @@ export default function App() {
         );
       case 'studio':
         return (
-          <Boundary name="Studio">
+          <Boundary name="Studio" resetKey={project ?? ''}>
             <Studio key={project ?? 'none'} project={project} projectName={current?.name ?? null} agentSessions={agentSessions}
               view={studioView} onView={setStudioView} onNewSession={() => { newSession('claude', null, 'designer'); ensureWorkspaceVisible(); }}
               canvas={current && <DesignCanvas key={current.path} project={current.path}
@@ -1369,7 +1369,7 @@ export default function App() {
         const entregaProject = entregaOrigin?.project ?? project;
         const entregaProjectName = ws.projects.find((item) => item.path === entregaProject)?.name ?? null;
         return (
-          <Boundary name="Entrega">
+          <Boundary name="Entrega" resetKey={entregaProject ?? ''}>
             {entregaOrigin?.session != null && <div role="status" className="ent-warn-banner">Entrega muestra el proyecto; los cambios de la sesión aislada no están disponibles aquí.</div>}
             <Entrega key={entregaProject ?? 'none'} initialScope={entregaOrigin ? null : entregaScope} initialStage={entregaStage} initialCi={focusCi === entregaProject && focusCi != null} onConsumeCi={() => setFocusCi(null)} project={entregaProject} projectName={entregaProjectName} agentSessions={entregaProject ? sessionsByProject[entregaProject] ?? [] : []}
               onConflicts={(files) => { if (entregaProject && entregaProject !== project) selectProject(entregaProject, { keepTool: true }); showConflicts(files); }} onBranchesChanged={entregaProject === project ? countPending : undefined}
@@ -1380,7 +1380,7 @@ export default function App() {
       }
       case 'brain':
         return (
-          <Boundary name="Brain">
+          <Boundary name="Brain" resetKey={project ?? ''}>
             <BrainView key={project ?? 'none'} project={project} projects={ws.projects}
               onOpenTask={(id, proj) => { const path = proj ?? project; if (path) openTask(path, id); }}
               onUseInChat={current ? useMemoryInChat : undefined} />
@@ -1388,7 +1388,7 @@ export default function App() {
         );
       case 'containers':
         return (
-          <Boundary name="Contenedores">
+          <Boundary name="Contenedores" resetKey={project ?? ''}>
             <div className="tv tr-root tool-containers">
               {current ? (
                 <Containers key={current.path} project={current.path} projectName={current.name} onOpen={openBrowser} />
@@ -1406,7 +1406,7 @@ export default function App() {
         );
       case 'ajustes':
         return (
-          <Boundary name="Ajustes">
+          <Boundary name="Ajustes" resetKey={project ?? ''}>
             <Settings agentSessions={agentSessions} project={project} projectName={current?.name ?? null} tools={toolList} checking={checkingTools} autoUpdates={cliLast}
               onRefreshTools={checkTools} onLogin={current ? (command) => { ensureWorkspaceVisible(); openTerminal(current.path, true, command); } : null}
               usage={{ engine: usageEngine, label: usageLabel, model: usageModel, quota }} commands={commands} />

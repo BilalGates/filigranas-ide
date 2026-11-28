@@ -351,6 +351,16 @@ pub fn complete(conn: &Connection, id: i64, pull: &crate::github::Pull) -> CmdRe
     Ok(())
 }
 
+/// La PR moderna de Entrega reconcilia la sesión de trabajo en revisión (F46, D01): si
+/// publica exactamente la rama y el HEAD revisados hacia main, la sesión queda cerrada con
+/// esa PR, igual que el cierre formal. Devuelve si se cerró alguna.
+pub fn reconcile_pull(conn: &Connection, project: &str, branch: &str, head: &str, base: &str, url: &str) -> CmdResult<bool> {
+    let changed = conn.execute("UPDATE work_sessions SET state='finished',pr_url=?5 WHERE project=?1 AND state='review'
+        AND branch=?2 AND reviewed_head=?3 AND ?4='main'",
+        params![project, branch, head, base, url]).map_err(err)?;
+    Ok(changed == 1)
+}
+
 fn changed(app: &AppHandle, project: &str) {
     crate::tasks::changed(app);
     let _ = app.emit("sessions-changed", serde_json::json!({"project":project}));
@@ -623,6 +633,24 @@ mod tests {
         assert_eq!(pr::value(repo, &["branch", "--show-current"]).unwrap(), "fix/mejorar-editor");
         drop(conn); // Windows no borra la base mientras siga abierta.
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn f46_a_modern_pr_of_the_reviewed_head_closes_the_work_session() {
+        let conn = db::open(&std::env::temp_dir().join(format!("filigranas-f46-{}.db", uuid::Uuid::new_v4()))).unwrap();
+        conn.execute("INSERT INTO work_sessions(project,objective,branch,state,reviewed_head) VALUES('/p','Objetivo','feat/x','review','abc')", []).unwrap();
+        assert!(before_turn(&conn, "/p", None).is_err(), "en revisión, los turnos esperan");
+        // Otra rama, otro HEAD u otra base no cierran la sesión revisada.
+        assert!(!reconcile_pull(&conn, "/p", "feat/y", "abc", "main", "u").unwrap());
+        assert!(!reconcile_pull(&conn, "/p", "feat/x", "def", "main", "u").unwrap());
+        assert!(!reconcile_pull(&conn, "/p", "feat/x", "abc", "develop", "u").unwrap());
+        assert!(!reconcile_pull(&conn, "/q", "feat/x", "abc", "main", "u").unwrap());
+        assert_eq!(current(&conn, "/p").unwrap().unwrap().state, "review");
+        // La PR moderna de exactamente lo revisado la cierra y libera los turnos.
+        assert!(reconcile_pull(&conn, "/p", "feat/x", "abc", "main", "https://example.invalid/pr/1").unwrap());
+        let work = current(&conn, "/p").unwrap().unwrap();
+        assert_eq!((work.state.as_str(), work.pr_url.as_deref()), ("finished", Some("https://example.invalid/pr/1")));
+        assert!(before_turn(&conn, "/p", None).is_ok());
     }
 
     #[test]

@@ -1,4 +1,6 @@
 import { pushAgentCompletion, pushOperationalError } from './trama/notifications';
+import { isTerminalResponseError } from './permissionResponse';
+import { localMessageId, withoutMessage } from './localMessages';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -480,19 +482,33 @@ export default function Session({ session, project, hidden, switching, providerS
     setPaused(null);
     setRunning(true);
     current.current = null;
-    setItems((list) => [...list, { id: `local-${Date.now()}`, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }] }]);
+    const localId = localMessageId();
+    setItems((list) => [...list, { id: localId, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }] }]);
     return sessions.send(session.id, text, isClaude ? effort : null, manager?.task?.id ?? null, attachments, session.engine).catch((e) => {
       setRunning(false);
       setError(String(e));
-      setItems((list) => list.filter((it) => !it.id.startsWith('local-')));
+      // Solo se retira el mensaje de este envío fallido; los anteriores siguen en la conversación (F12).
+      setItems((list) => withoutMessage(list, localId));
       throw e;
     });
   };
 
+  // La tarjeta solo desaparece cuando el núcleo acepta la respuesta; si falla, sigue
+  // disponible y no se envían dos decisiones a la vez para la misma petición (F41).
+  const deciding = useRef(new Set<string>());
   const decide = (p: Pending, d: Decision) => {
-    if ((d === 'decline' || d === 'cancel') && p.toolUseId) declined.current.add(p.toolUseId);
-    setPending((list) => list.filter((x) => x !== p));
-    sessions.respond(p.requestId, d).catch((e) => setError(String(e)));
+    if (deciding.current.has(p.requestId)) return;
+    deciding.current.add(p.requestId);
+    const declining = (d === 'decline' || d === 'cancel') && !!p.toolUseId;
+    if (declining) declined.current.add(p.toolUseId!);
+    sessions.respond(p.requestId, d).then(
+      () => setPending((list) => list.filter((x) => x !== p)),
+      (e) => {
+        if (declining) declined.current.delete(p.toolUseId!);
+        if (isTerminalResponseError(e)) setPending((list) => list.filter((x) => x !== p));
+        setError(String(e));
+      },
+    ).finally(() => deciding.current.delete(p.requestId));
   };
 
   const integrate = () => {
@@ -743,11 +759,12 @@ export default function Session({ session, project, hidden, switching, providerS
         return (
           <Composer
             context={<SessionContext project={project} worktree={session.worktree} branch={session.branch} base={session.base} hidden={hidden} />}
-            permission={<PermissionChip restricted={session.engine === 'agy'} mode={permission.mode} onMode={permission.setMode} disabled={switching === true} />}
+            permission={<PermissionChip restricted={session.engine === 'agy'} mode={permission.mode} preferred={permission.preferred} onMode={permission.setMode} disabled={switching === true} />}
             draftKey={manager ? `pm:${project}` : `session:${session.id}`}
             assist={{ project, session: manager ? null : session.id, task: manager?.task?.id ?? null, items: [...history.items, ...items] }}
             disabled={switching === true}
             running={running}
+            sessionPaused={!!paused}
             efforts={claudeEfforts}
             effort={effort}
             onEffort={setEffort}

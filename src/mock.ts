@@ -477,6 +477,7 @@ mockIPC(
       case 'session_get_permission_mode':
         return 'ask';
       case 'session_permission_mode':
+      case 'session_restore_permission_mode':
         return a.mode;
       case 'session_changes':
         return { branch: 'ide/demo', head: '84ab176', upstream: null, ahead: 0, behind: 0, changes: [{ path: 'src/lib/autonomy.ts', orig: null, status: 'M', adds: 4, dels: 1 }] };
@@ -694,8 +695,15 @@ mockIPC(
         return mockBrainInferences.filter((entry) => entry.project === a.project);
       case 'brain_propose': {
         const draft = { ...a.draft, share: false };
-        const existing = mockBrainInferences.find((entry) => entry.project === a.project && entry.draft.title === draft.title);
-        if (existing) return existing.id;
+        // El backend busca por el enunciado sin espacios extremos.
+        const existing = mockBrainInferences.find((entry) => entry.project === a.project && entry.draft.title.trim() === draft.title.trim());
+        if (existing) {
+          // Igual que el backend (F40): mismo enunciado con otro contenido no se da por guardado.
+          if (JSON.stringify(existing.draft) !== JSON.stringify(draft)) {
+            fail('Ya hay una inferencia pendiente con ese enunciado y otro contenido. No se ha guardado: cambia el enunciado o edita la existente.');
+          }
+          return existing.id;
+        }
         const id = mockInferenceId++;
         mockBrainInferences.push({ id, draft, project: a.project, created: Math.floor(Date.now() / 1000) });
         return id;

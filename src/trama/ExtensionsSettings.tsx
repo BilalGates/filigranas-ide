@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { extensions as api, type CapabilityPolicy, type Extension, type ExtensionLogEntry, type ExtensionPolicyCell, type SkillRole } from '../ipc';
 import { COMPAT_NAMES, EXT_KIND_NAMES, KIND_NAMES, POLICY_NAMES, POLICY_SHORT, PROVIDER_NAMES, ROLE_NAMES, ROLE_ORDER, shortSha } from './capabilityLabels';
 import { Icon } from './icons';
+import { extensionScopeNotice, GLOBAL_ACTION_HINT, type ExtensionTab } from './extensionScope';
 import './extensions.css';
 
-type Tab = 'catalogo' | 'matriz' | 'contexto' | 'registro';
+type Tab = ExtensionTab;
 type Filter = 'all' | 'skill' | 'plugin' | 'mcp' | 'tool' | 'flow';
 const FILTERS: [Filter, string][] = [['all', 'Todas'], ['skill', 'Skills'], ['plugin', 'Plugins'], ['mcp', 'MCP'], ['tool', 'Herramientas'], ['flow', 'Flujos']];
 
@@ -26,15 +27,16 @@ export function ExtensionsManager({ project }: { project: string | null }) {
       {([['catalogo', 'Catálogo'], ['matriz', 'Asignación por rol'], ['contexto', 'Contexto'], ['registro', 'Registro']] as [Tab, string][]).map(([id, name]) =>
         <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{name}</button>)}
     </div>
+    {extensionScopeNotice(tab, project) && <p className="ext-scope-note" role="note"><Icon name="globe" size={12} /> {extensionScopeNotice(tab, project)}</p>}
     {status && <p className="mut2 ext-status" role="status">{status}</p>}
-    {tab === 'catalogo' && <Catalog items={items} busy={busy} act={act} />}
+    {tab === 'catalogo' && <Catalog items={items} busy={busy} act={act} globalHint={project != null} />}
     {tab === 'matriz' && items && <PolicyMatrix project={project} items={items} />}
     {tab === 'contexto' && <ContextSettings />}
     {tab === 'registro' && <Log />}
   </section>;
 }
 
-function Catalog({ items, busy, act }: { items: Extension[] | null; busy: string | null; act: (id: string, label: string, run: () => Promise<unknown>) => Promise<void> }) {
+function Catalog({ items, busy, act, globalHint }: { items: Extension[] | null; busy: string | null; act: (id: string, label: string, run: () => Promise<unknown>) => Promise<void>; globalHint: boolean }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<string | null>(null);
   const shown = useMemo(() => (items ?? []).filter((x) => filter === 'all' || x.kind === filter), [items, filter]);
@@ -60,14 +62,16 @@ function Catalog({ items, busy, act }: { items: Extension[] | null; busy: string
           <span className={`chip${x.installed ? (x.enabled ? ' mint' : '') : ' dash'}`}>{x.installed ? (x.enabled ? 'instalada' : 'deshabilitada') : 'disponible'}</span>
           <Icon name="chev" size={12} />
         </button>
-        {open === x.id && <ExtensionDetail x={x} busy={busy === x.id} act={act} />}
+        {open === x.id && <ExtensionDetail x={x} busy={busy === x.id} act={act} globalHint={globalHint} />}
       </li>)}
     </ul>
     <ImportForm act={act} />
   </>;
 }
 
-function ExtensionDetail({ x, busy, act }: { x: Extension; busy: boolean; act: (id: string, label: string, run: () => Promise<unknown>) => Promise<void> }) {
+function ExtensionDetail({ x, busy, act, globalHint }: { x: Extension; busy: boolean; act: (id: string, label: string, run: () => Promise<unknown>) => Promise<void>; globalHint: boolean }) {
+  // En ámbito de proyecto, cada acción global lo dice en su propio texto (F19).
+  const g = (label: string) => globalHint ? `${label} ${GLOBAL_ACTION_HINT}` : label;
   const [grant, setGrant] = useState<string[]>(x.approved);
   const sensitive = [...new Set([...x.permissions.filter((p) => p !== 'context'), ...x.pendingApproval, ...x.approved])];
   const executables = x.files.filter((f) => f.kind === 'executable');
@@ -87,18 +91,18 @@ function ExtensionDetail({ x, busy, act }: { x: Extension; busy: boolean; act: (
       {x.error && <><dt>Diagnóstico</dt><dd className="coral-tx">{x.error}</dd></>}
     </dl>
     {x.installed && sensitive.length > 0 && <fieldset className="ext-perms">
-      <legend>Permisos que requieren aprobación expresa</legend>
+      <legend>Permisos que requieren aprobación expresa{globalHint ? ` (aprobación común a todos los proyectos)` : ''}</legend>
       {sensitive.map((p) => <label key={p} className="row"><input type="checkbox" checked={grant.includes(p)}
         onChange={(e) => setGrant(e.currentTarget.checked ? [...grant, p] : grant.filter((g) => g !== p))} /> <span className="mono">{p}</span></label>)}
-      <p className="mut2">Aprobar no ejecuta nada: permite que el agente use estos recursos con los permisos de su sesión. El control total de una sesión no sustituye esta aprobación.</p>
-      <button className="btn sm" disabled={busy} onClick={() => void act(x.id, 'Permisos guardados.', () => api.approve(x.id, grant))}>Guardar aprobación</button>
+      <p className="mut2">Aprobar no ejecuta nada: permite que el agente use estos recursos con los permisos de su sesión. El control total de una sesión no sustituye esta aprobación. La aprobación vale para el contenido actual: si una actualización o una restauración cambia sus archivos, se vuelve a pedir.</p>
+      <button className="btn sm" disabled={busy} onClick={() => void act(x.id, 'Permisos guardados.', () => api.approve(x.id, grant))}>{g('Guardar aprobación')}</button>
     </fieldset>}
     <div className="row ext-actions">
-      {!x.installed && x.inCatalog && <button className="btn sm" disabled={busy} onClick={() => void act(x.id, `${x.name} instalada y verificada.`, () => api.install(x.id))}><Icon name="down" size={12} /> Instalar</button>}
-      {x.installed && <button className="btn sm" disabled={busy} onClick={() => void act(x.id, x.enabled ? 'Deshabilitada.' : 'Habilitada.', () => api.enable(x.id, !x.enabled))}>{x.enabled ? 'Deshabilitar' : 'Habilitar'}</button>}
+      {!x.installed && x.inCatalog && <button className="btn sm" disabled={busy} onClick={() => void act(x.id, `${x.name} instalada y verificada.`, () => api.install(x.id))}><Icon name="down" size={12} /> {g('Instalar')}</button>}
+      {x.installed && <button className="btn sm" disabled={busy} onClick={() => void act(x.id, x.enabled ? 'Deshabilitada.' : 'Habilitada.', () => api.enable(x.id, !x.enabled))}>{g(x.enabled ? 'Deshabilitar' : 'Habilitar')}</button>}
       {x.updateAvailable && <button className="btn sm" disabled={busy} onClick={() => void act(x.id, 'Actualizada. Revisa los permisos nuevos.', () => api.update(x.id))}><Icon name="regen" size={12} /> Actualizar a {x.updateAvailable}</button>}
       {x.canRollback && <button className="btn sm" disabled={busy} onClick={() => void act(x.id, 'Versión anterior restaurada.', () => api.rollback(x.id))}><Icon name="back" size={12} /> Restaurar anterior</button>}
-      {x.installed && <button className="btn sm" disabled={busy} onClick={() => void act(x.id, 'Desinstalada y revocada.', () => api.uninstall(x.id))}><Icon name="trash" size={12} /> Desinstalar</button>}
+      {x.installed && <button className="btn sm" disabled={busy} onClick={() => void act(x.id, 'Desinstalada y revocada.', () => api.uninstall(x.id))}><Icon name="trash" size={12} /> {g('Desinstalar')}</button>}
       {busy && <span className="mut2">Trabajando…</span>}
     </div>
   </div>;

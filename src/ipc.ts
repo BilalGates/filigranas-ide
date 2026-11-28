@@ -313,6 +313,9 @@ export const sessions = {
   getPermissionMode: (id: number | null, project: string | null = null) => invoke<string>('session_get_permission_mode', { id, project }),
   permissionMode: (id: number | null, mode: 'readonly' | 'ask' | 'auto' | 'full', project: string | null = null) =>
     invoke<string>('session_permission_mode', { id, project, mode }),
+  /** Restaura una preferencia guardada sin elevar un nivel ya reducido en el núcleo; devuelve el efectivo (F03). */
+  restorePermissionMode: (id: number | null, mode: 'readonly' | 'ask' | 'auto' | 'full', project: string | null = null) =>
+    invoke<string>('session_restore_permission_mode', { id, project, mode }),
   catalog: (paths: string[]) => invoke<SessionCatalog>('session_catalog', { paths }),
   list: (project: string) => invoke<Session[]>('session_list', { project }),
   create: (project: string, engine: string, task: number | null = null, skillRole: SkillRole | null = null) => invoke<CreatedSession>('session_create', { project, engine, task, skillRole }),
@@ -354,6 +357,8 @@ export type TaskEdit = Partial<TaskMetadata> & {
   verification: string;
   tests: string | null;
   dependencies: number[];
+  /** «Sin asignar» explícito: borra el agente guardado (omitir `agent` lo conserva). */
+  clearAgent?: boolean;
 };
 export type TaskPhase = 'pending' | 'queued' | 'waiting_dependencies' | 'running' | 'waiting_permission' | 'verifying' | 'blocked' | 'done' | 'failed' | 'cancelled' | 'paused_quota' | 'interrupted';
 export type Task = Omit<TaskEdit, 'id'> & TaskMetadata & {
@@ -708,6 +713,8 @@ export type CleanupPreview = {
   headOid: string;
   mergeCommitOid: string | null;
   remoteBranchExists: boolean;
+  /** SHA de origin/<rama> revisado; la ejecución solo borra esa referencia (F01). */
+  remoteOid: string | null;
   localBranchExists: boolean;
   worktreePath: string | null;
   checks: CleanupCheck[];
@@ -722,7 +729,9 @@ export const deliveryAuto = {
     invoke<string>('delivery_request_autofix', { project, prNumber, headSha, failedChecks, reviewState }),
   cancelAutofix: (project: string, attemptId: number) => invoke<void>('delivery_cancel_autofix', { project, attemptId }),
   cleanupPreview: (project: string, prNumber: number) => invoke<CleanupPreview>('delivery_cleanup_preview', { project, prNumber }),
-  cleanupExecute: (project: string, prNumber: number) => invoke<CleanupOutcome>('delivery_cleanup_execute', { project, prNumber }),
+  /** `expectedRemoteOid`: SHA remoto de la vista previa ('' si no había rama remota). */
+  cleanupExecute: (project: string, prNumber: number, expectedRemoteOid: string | null) =>
+    invoke<CleanupOutcome>('delivery_cleanup_execute', { project, prNumber, expectedRemoteOid }),
 };
 
 // Herramientas externas que usa el IDE.

@@ -12,6 +12,7 @@ import { createCodeComponents, FlowContext } from './trama/codeBlock';
 import { MarkdownBody } from './trama/markdown';
 import { copyToClipboard } from './trama/clipboard';
 import { beep, shortcut } from './ui';
+import { foreignDialogOwnsKeys } from './shortcutScope';
 import { splitAttachments, takeBatch, type Queued, type ShownAttachment } from './chatAttachments';
 
 // Piezas comunes a las conversaciones del coordinador y de las sesiones de
@@ -202,6 +203,8 @@ export function ConversationLog({ items, asks, agent, project, onDiff, workflow,
     const on = (e: KeyboardEvent) => {
       const a = queue[0];
       if (e.defaultPrevented || !a || !mod(e) || e.shiftKey || !shown(log.current)) return;
+      // Con el foco en un diálogo de otra herramienta, Y/N son del diálogo (F42).
+      if (foreignDialogOwnsKeys(e.target, log.current)) return;
       if (e.code === 'KeyY') {
         e.preventDefault();
         a.decide(a.agent ? 'acceptForSession' : 'accept');
@@ -437,6 +440,8 @@ function MessageAttachments({ items }: { items: ShownAttachment[] }) {
 type ComposerProps = {
   disabled: boolean;
   running: boolean;
+  /** La sesión está en pausa: la cola local se conserva y no se despacha hasta Retomar (F13). */
+  sessionPaused?: boolean;
   /** Esfuerzos disponibles para el atajo ⌘⇧E. */
   efforts?: string[];
   effort?: string;
@@ -496,7 +501,7 @@ function encodeAttachment(item: DraftAttachment): Promise<ChatAttachment> {
 }
 
 /** Caja de mensaje con selector unificado, modo de trabajo, ↩ para enviar y ⌘. para interrumpir. */
-export function Composer({ disabled, running, efforts = [], effort = '', onEffort, model, topExtra, extra, context, permission, onSend, onInterrupt, placeholder, draftKey, assist }: ComposerProps) {
+export function Composer({ disabled, running, sessionPaused = false, efforts = [], effort = '', onEffort, model, topExtra, extra, context, permission, onSend, onInterrupt, placeholder, draftKey, assist }: ComposerProps) {
   const area = useRef<HTMLTextAreaElement>(null);
   const ghostEl = useRef<HTMLDivElement>(null);
   const fitArea = () => {
@@ -801,7 +806,7 @@ export function Composer({ disabled, running, efforts = [], effort = '', onEffor
   const awaitingTurn = useRef(false);
   if (running) awaitingTurn.current = false;
   useEffect(() => {
-    if (running || disabled || queuePaused || busy.current || awaitingTurn.current || !queue.length) return;
+    if (running || disabled || queuePaused || sessionPaused || busy.current || awaitingTurn.current || !queue.length) return;
     const { batch, rest, text, attachments: items } = takeBatch(queue, (a) => (a.kind === 'file' ? a.file.size : 0));
     busy.current = true;
     awaitingTurn.current = true;
@@ -819,13 +824,14 @@ export function Composer({ disabled, running, efforts = [], effort = '', onEffor
         busy.current = false;
         setSubmitting(false);
       });
-  }, [running, disabled, queue, queuePaused]);
+  }, [running, disabled, queue, queuePaused, sessionPaused]);
 
   // ⌘. interrumpe, ⌘⇧E cambia el esfuerzo y ⌘M abre el modelo.
   const root = useRef<HTMLDivElement>(null);
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
     if (!mod(e) || !shown(root.current)) return;
+    if (foreignDialogOwnsKeys(e.target, root.current)) return;
     if (e.code === 'Period' && running) {
       e.preventDefault();
       onInterrupt();
@@ -883,6 +889,11 @@ export function Composer({ disabled, running, efforts = [], effort = '', onEffor
                 onClick={() => setQueue(queueRef.current.filter((q) => q.id !== item.id))}>×</button>
             </li>
           ))}
+          {sessionPaused && !queuePaused && (
+            <li className="is-paused">
+              <span className="co-queue-text">Sesión en pausa: lo encolado se enviará al pulsar Retomar.</span>
+            </li>
+          )}
           {queuePaused && (
             <li className="is-paused">
               <span className="co-queue-text">No se pudo enviar.</span>

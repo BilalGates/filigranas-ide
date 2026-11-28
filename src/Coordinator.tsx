@@ -1,4 +1,6 @@
 import { pushAgentCompletion } from './trama/notifications';
+import { isTerminalResponseError } from './permissionResponse';
+import { localMessageId, withoutMessage } from './localMessages';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -181,17 +183,29 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
   const send = (text: string, attachments: ChatAttachment[]) => {
     setSubmitted(true);
     setError(null);
-    setItems((list) => [...list, { id: `local-${Date.now()}`, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }] }]);
+    const localId = localMessageId();
+    setItems((list) => [...list, { id: localId, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }] }]);
     return coordinator.send(project, text, selectedEffort, sessionId, task?.id ?? null, attachments).catch((e) => {
       setError(String(e));
-      setItems((list) => list.filter((it) => !it.id.startsWith('local-')));
+      // Solo se retira el mensaje de este envío fallido; los anteriores siguen en la conversación (F12).
+      setItems((list) => withoutMessage(list, localId));
       throw e;
     });
   };
 
+  // Igual que en las sesiones: la aprobación se retira al confirmarse la respuesta (F41).
+  const responding = useRef(new Set<string>());
   const respond = (a: Approval, decision: Decision) => {
-    setApprovals((list) => list.filter((x) => x !== a));
-    coordinator.respond(a.requestId, decision).catch((e) => setError(String(e)));
+    const key = String(a.requestId);
+    if (responding.current.has(key)) return;
+    responding.current.add(key);
+    coordinator.respond(a.requestId, decision).then(
+      () => setApprovals((list) => list.filter((x) => x !== a)),
+      (e) => {
+        if (isTerminalResponseError(e)) setApprovals((list) => list.filter((x) => x !== a));
+        setError(String(e));
+      },
+    ).finally(() => responding.current.delete(key));
   };
 
   const ownedAsks: Ask[] = approvals.map((a) => {
@@ -275,7 +289,7 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
         draftKey={sessionId == null ? `pm:${project}` : `session:${sessionId}`}
         assist={{ project, session: sessionId ?? null, task: task?.id ?? null, items: [...history.items, ...items] }}
         context={<SessionContext project={project} worktree={session?.worktree ?? null} branch={session?.branch ?? null} base={session?.base ?? null} hidden={hidden} />}
-        permission={<PermissionChip mode={permission.mode} onMode={permission.setMode} disabled={switching === true} />}
+        permission={<PermissionChip mode={permission.mode} preferred={permission.preferred} onMode={permission.setMode} disabled={switching === true} />}
         disabled={!info || switching === true}
         running={!!running}
         efforts={availableEfforts}

@@ -34,6 +34,22 @@ export function BranchExplorer({
 }: Props) {
   const [menuBranch, setMenuBranch] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  // Al cerrar el menú por teclado o tras una acción, el foco vuelve a su disparador
+  // en vez de caer en el documento (F43).
+  const closeMenu = (restoreFocus: boolean) => {
+    setMenuBranch(null);
+    if (!restoreFocus) return;
+    const trigger = triggerRef.current;
+    queueMicrotask(() => { if (trigger?.isConnected) trigger.focus(); });
+  };
+
+  // Al abrir el menú, el foco pasa a su primera opción para que las flechas funcionen (F43).
+  useEffect(() => {
+    if (!menuBranch) return;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [menuBranch]);
 
   useEffect(() => {
     if (!menuBranch) return;
@@ -43,7 +59,12 @@ export function BranchExplorer({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuBranch(null);
+      if (e.key === 'Escape') {
+        const inMenu = menuRef.current?.contains(document.activeElement) ?? false;
+        setMenuBranch(null);
+        const trigger = triggerRef.current;
+        if (inMenu) queueMicrotask(() => { if (trigger?.isConnected) trigger.focus(); });
+      }
     };
     window.addEventListener('mousedown', onDocClick);
     window.addEventListener('keydown', onKey);
@@ -92,6 +113,8 @@ export function BranchExplorer({
           tabIndex={0}
           onClick={() => onInspect(b)}
           onKeyDown={(e) => {
+            // Enter/Espacio de un botón interno es de ese botón, no de la fila (F43).
+            if (e.target !== e.currentTarget) return;
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               onInspect(b);
@@ -131,9 +154,11 @@ export function BranchExplorer({
             type="button"
             className="ent-brow-more"
             aria-label={`Acciones de rama ${b.name}`}
+            aria-haspopup="menu"
             aria-expanded={isMenuOpen}
             onClick={(e) => {
               e.stopPropagation();
+              triggerRef.current = e.currentTarget;
               setMenuBranch(isMenuOpen ? null : b.refName);
             }}
           >
@@ -142,12 +167,28 @@ export function BranchExplorer({
         </div>
 
         {isMenuOpen && (
-          <div ref={menuRef} className="ent-menu" role="menu" aria-label={`Acciones para ${b.name}`}>
+          <div
+            ref={menuRef}
+            className="ent-menu"
+            role="menu"
+            aria-label={`Acciones para ${b.name}`}
+            onKeyDown={(e) => {
+              if (e.key === 'Tab') { setMenuBranch(null); return; }
+              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+              const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+              if (items.length === 0) return;
+              e.preventDefault();
+              const at = items.indexOf(document.activeElement as HTMLElement);
+              const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+                : e.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
+              items[next].focus();
+            }}
+          >
             <button
               type="button"
               role="menuitem"
               onClick={() => {
-                setMenuBranch(null);
+                closeMenu(true);
                 onInspect(b);
               }}
             >
@@ -157,7 +198,7 @@ export function BranchExplorer({
               type="button"
               role="menuitem"
               onClick={() => {
-                setMenuBranch(null);
+                closeMenu(true);
                 onFilterHistory(b);
               }}
             >
@@ -168,7 +209,7 @@ export function BranchExplorer({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenuBranch(null);
+                  closeMenu(true);
                   onCheckout(b.name);
                 }}
               >
@@ -180,7 +221,7 @@ export function BranchExplorer({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenuBranch(null);
+                  closeMenu(true);
                   onPushBranch(b);
                 }}
               >
@@ -192,7 +233,7 @@ export function BranchExplorer({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMenuBranch(null);
+                  closeMenu(true);
                   onOpenPr(b);
                 }}
               >

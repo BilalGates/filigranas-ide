@@ -49,8 +49,10 @@ import {
   type TimelineStageId,
   type TreeFileItem,
   type TreePerspective,
+  projectFilePath,
 } from './entrega/entregaStore';
 import { PullRequestView } from './entrega/PullRequestView';
+import { createLatestRequestGate, prDetailForSelection } from './entrega/prIdentity';
 import { StageAgentsView } from './entrega/StageAgentsView';
 import { StageTasksView } from './entrega/StageTasksView';
 import { TimelineHeader } from './entrega/TimelineHeader';
@@ -181,7 +183,9 @@ export default function Entrega({
   const [branchLog, setBranchLog] = useState<LogRow[]>([]);
   const [logLoading, setLogLoading] = useState(false);
   const [repoPulls, setRepoPulls] = useState<RepoPulls | null>(null);
-  const [prDetail, setPrDetail] = useState<PullDetail | null>(null);
+  // Último detalle recibido; las vistas consumen `prDetail`, filtrado por la PR seleccionada (F36).
+  const [loadedPrDetail, setPrDetail] = useState<PullDetail | null>(null);
+  const prRequestGate = useRef(createLatestRequestGate()).current;
   const [prLoading, setPrLoading] = useState(false);
   const [healthRuns, setHealthRuns] = useState<HealthRun[]>([]);
   const [work, setWork] = useState<WorkSession | null>(null);
@@ -258,7 +262,9 @@ export default function Entrega({
     setRepoLog([]);
     setBranchLog([]);
     setRepoPulls(null);
+    prRequestGate.invalidate();
     setPrDetail(null);
+    setPrLoading(false);
     setCommitDetail(null);
     setPushReview(null);
     setBannerError(null);
@@ -307,6 +313,8 @@ export default function Entrega({
   }, [repoPulls]);
 
   const inspectedPr: PullSummary | null = inspected ? (prByBranch.get(inspected.name) ?? null) : null;
+  // Cabecera, cuerpo y acciones solo usan un detalle de la PR seleccionada (F36).
+  const prDetail = prDetailForSelection(loadedPrDetail, inspectedPr);
 
   // Compara la rama inspeccionada frente a su base real (sin checkout).
   useEffect(() => {
@@ -353,25 +361,36 @@ export default function Entrega({
   const loadPrDetail = useCallback(
     async (num: number) => {
       if (!project) return;
+      // Solo la última solicitud aplica su respuesta: una lectura atrasada de
+      // otra PR no sustituye el detalle de la seleccionada (F36).
+      const token = prRequestGate.begin();
       setPrLoading(true);
       try {
         const d = await githubPr.detail(project, num);
+        if (!prRequestGate.isCurrent(token)) return;
         setPrDetail(d);
       } catch (e) {
-        setBannerError(String(e));
+        if (prRequestGate.isCurrent(token)) setBannerError(String(e));
       } finally {
-        setPrLoading(false);
+        if (prRequestGate.isCurrent(token)) setPrLoading(false);
       }
     },
-    [project],
+    [project, prRequestGate],
   );
 
   useEffect(() => {
     if (!inspectedPr) {
+      prRequestGate.invalidate();
       setPrDetail(null);
+      setPrLoading(false);
       return;
     }
-    if (prDetail?.number === inspectedPr.number && prDetail.headOid === inspectedPr.headOid) return;
+    if (prDetail?.number === inspectedPr.number && prDetail.headOid === inspectedPr.headOid) {
+      // El detalle vigente ya es el de la selección: descarta lecturas en vuelo de otra PR.
+      prRequestGate.invalidate();
+      setPrLoading(false);
+      return;
+    }
     void loadPrDetail(inspectedPr.number);
   }, [inspectedPr?.number, inspectedPr?.headOid, loadPrDetail]);
 
@@ -860,7 +879,7 @@ export default function Entrega({
               }
               onStage={doStage}
               onUnstage={doUnstage}
-              onOpenEditor={(path) => onFile(path, null, project)}
+              onOpenEditor={(path) => onFile(projectFilePath(project, path), null, project)}
             />
           </div>
 
@@ -936,7 +955,7 @@ export default function Entrega({
                     <button
                       type="button"
                       className="btn sm ghost"
-                      onClick={() => onFile(diffTarget.path, null, project)}
+                      onClick={() => onFile(projectFilePath(project, diffTarget.path), null, project)}
                       title="Abrir archivo en el editor"
                     >
                       <Icon name="code" size={11} /> Editor

@@ -543,3 +543,16 @@ export function commitFilesToTreeItems(detail: CommitDetail | null): TreeFileIte
     section: 'commit',
   }));
 }
+
+/**
+ * Ruta absoluta de un archivo del proyecto a partir de la ruta relativa que da Git (F37).
+ * Abrir en editor no depende del cwd del proceso ni comparte modelo entre repositorios.
+ */
+export function projectFilePath(project: string, path: string): string {
+  if (path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\')) return path;
+  const sep = project.includes('\\') && !project.includes('/') ? '\\' : '/';
+  const trimmed = path.replace(/^\.[\\/]/, '');
+  // En Windows se usan los mismos separadores que el árbol de archivos para no duplicar el modelo.
+  const rel = sep === '\\' ? trimmed.replace(/\//g, '\\') : trimmed;
+  return project.endsWith('/') || project.endsWith('\\') ? `${project}${rel}` : `${project}${sep}${rel}`;
+}

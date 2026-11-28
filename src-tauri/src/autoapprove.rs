@@ -111,6 +111,19 @@ impl Modes {
         Ok(())
     }
 
+    /// Restaura una preferencia guardada al abrir una vista (F03). Si el núcleo ya tiene
+    /// un nivel fijado en este proceso (por reducción, herencia o elección), restaurar
+    /// nunca lo eleva: solo puede mantenerlo o bajarlo. Devuelve el nivel efectivo.
+    fn restore(&self, scope: Scope, saved: Mode) -> CmdResult<Mode> {
+        let mut modes = self.0.lock().map_err(err)?;
+        let effective = match modes.get(&scope).copied() {
+            Some(current) if current.rank() < saved.rank() => current,
+            _ => saved,
+        };
+        modes.insert(scope, effective);
+        Ok(effective)
+    }
+
     fn set(&self, scope: Scope, mode: Mode) -> CmdResult<()> {
         let mut modes = self.0.lock().map_err(err)?;
         modes.insert(scope, mode);
@@ -147,11 +160,20 @@ fn simple_tokens(cmd: &str) -> Option<Vec<&str>> {
 fn is_query(t: &[&str]) -> bool {
     match t.first().copied() {
         Some("pwd") => t.len() == 1,
+        // `file -C`/`--compile` escribe un archivo .mgc: no es una consulta (F02).
+        // getopt_long acepta prefijos únicos (`--comp`, `--co`): cualquier prefijo cuenta.
+        Some("file") if t.iter().skip(1).any(|v| is_long_prefix(v, "--compile") || (v.starts_with('-') && !v.starts_with("--") && v.contains('C'))) => false,
         Some("ls" | "cat" | "head" | "tail" | "wc" | "rg" | "grep" | "file" | "stat") =>
             !t.iter().skip(1).any(|v| v.starts_with('-') &&
                 (v.contains("pre") || v.contains("hostname") || v.contains("files-with") || v.contains("follow"))),
         _ => false,
     }
+}
+
+/// `arg` es una forma abreviada (o completa) de la opción larga `long`.
+fn is_long_prefix(arg: &str, long: &str) -> bool {
+    let name = arg.split_once('=').map_or(arg, |(n, _)| n);
+    name.len() >= 3 && long.starts_with(name)
 }
 
 /// Consultas de Git sin opciones globales (`-c`, `-C`, alias…). Ejecutan la
@@ -209,8 +231,13 @@ pub fn protected_operation_reason(cmd: &str) -> Option<&'static str> {
 /// Archivos que controlan Git, los agentes o la ejecución de herramientas.
 /// Editarlos cambia lo que harán después órdenes ya aprobadas.
 fn guards_execution(cwd: &Path, path: &str, strict: bool) -> bool {
-    let raw = Path::new(path);
-    let rel = raw.strip_prefix(cwd).unwrap_or(raw);
+    // Se comprueban la ruta escrita y su destino real: un alias o enlace dentro del
+    // proyecto no debe cambiar la decisión sobre el mismo archivo protegido (F02).
+    let textual = guards_parts(Path::new(path).strip_prefix(cwd).unwrap_or(Path::new(path)), strict);
+    textual || resolve(cwd, path).is_some_and(|(root, real)| guards_parts(real.strip_prefix(&root).unwrap_or(&real), strict))
+}
+
+fn guards_parts(rel: &Path, strict: bool) -> bool {
     let parts: Vec<String> = rel.components().filter_map(|c| match c { Component::Normal(s) => s.to_str().map(str::to_lowercase), _ => None }).collect();
     let agents = parts.iter().any(|p| matches!(p.as_str(), ".git" | ".claude" | ".codex" | ".agents" | ".mcp.json" | ".gitmodules" | ".husky" | ".githooks"));
     let name = parts.last().map(String::as_str).unwrap_or("");
@@ -218,6 +245,35 @@ fn guards_execution(cwd: &Path, path: &str, strict: bool) -> bool {
         || name.starts_with(".env") || name.contains(".config.") || name == "tauri.conf.json"
         || parts.first().is_some_and(|p| p == ".github" || p == ".vscode");
     agents || (strict && build)
+}
+
+/// Una orden simple que crea, copia o mueve archivos hacia (o desde) una ruta protegida
+/// conserva la misma protección que una edición directa (F02).
+fn writes_protected(cwd: &Path, cmd: &str, strict: bool) -> bool {
+    let Some(t) = simple_tokens(cmd) else { return false };
+    matches!(t.first().copied(), Some("mkdir" | "touch" | "cp" | "mv"))
+        && arg_paths(&t[1..]).into_iter().any(|a| guards_execution(cwd, a, strict))
+}
+
+/// Rutas que los argumentos de una orden simple pueden nombrar: cada argumento
+/// entero, el valor de `--opcion=valor`, cualquier valor pegado a una opción corta
+/// (`-t.git/hooks`, `-avt/tmp`) y, tras `--`, todo token tal cual. Revisar de más
+/// es conservador: un nombre de opción no es una ruta protegida ni sale del proyecto.
+fn arg_paths<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut literal = false;
+    for &arg in args {
+        if literal || !arg.starts_with('-') { out.push(arg); continue; }
+        if arg == "--" { literal = true; continue; }
+        out.push(arg);
+        if let Some(long) = arg.strip_prefix("--") {
+            if let Some((_, v)) = long.split_once('=') { out.push(v); }
+        } else {
+            let short = &arg[1..];
+            out.extend(short.char_indices().skip(1).map(|(i, _)| &short[i..]));
+        }
+    }
+    out
 }
 
 /// Evalúa la decisión de permisos efectiva para cualquier proveedor (Claude, Codex, ACP).
@@ -241,9 +297,8 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
                 else { ask("política de Filigranas", "El proveedor no ha informado la orden exacta; requiere una decisión humana.") };
         };
         if let Some(tokens) = simple_tokens(cmd) {
-            let outside = tokens.iter().skip(1).filter(|t| !t.starts_with('-') || t.contains('='))
-                .map(|t| t.split_once('=').map_or(*t, |(_, v)| v))
-                .any(|t| !inside(cwd, t));
+            // Mismo análisis de argumentos que para rutas protegidas (revisión de F02).
+            let outside = arg_paths(&tokens[1..]).into_iter().any(|t| !inside(cwd, t));
             if outside && mode != Mode::ReadOnly {
                 return ask("alcance del proyecto", "El comando incluye una ruta fuera del alcance autorizado.");
             }
@@ -269,7 +324,9 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
                 Kind::Exec => {
                     let cmd = command.unwrap_or_default();
                     let allowed = if full { simple_tokens(cmd).is_some_and(|t| is_full_command(&t)) } else { is_auto_safe_command(cmd) };
-                    if allowed { PolicyDecision::Allow }
+                    if allowed && writes_protected(cwd, cmd, !full) {
+                        ask(origin, "La orden escribe en un archivo que controla Git, los agentes o la ejecución de herramientas; requiere confirmación.")
+                    } else if allowed { PolicyDecision::Allow }
                     else { ask(origin, protected_operation_reason(cmd).unwrap_or("Comando fuera de la política automática (lectura, build, lint y tests locales).")) }
                 }
                 Kind::Other => ask(origin, "Herramienta sin clasificar: requiere confirmación."),
@@ -287,7 +344,12 @@ pub fn approves(mode: Mode, cwd: &Path, kind: Kind, paths: &[String]) -> bool {
 /// `path` (absoluta o relativa a `cwd`) queda dentro de `cwd`, siguiendo
 /// enlaces simbólicos de la parte que ya existe.
 pub(crate) fn inside(cwd: &Path, path: &str) -> bool {
-    let Ok(root) = std::fs::canonicalize(cwd) else { return false };
+    resolve(cwd, path).is_some_and(|(root, real)| real.starts_with(&root))
+}
+
+/// Raíz canónica y destino real de `path`, siguiendo enlaces de la parte existente.
+fn resolve(cwd: &Path, path: &str) -> Option<(PathBuf, PathBuf)> {
+    let Ok(root) = std::fs::canonicalize(cwd) else { return None };
     let raw = Path::new(path);
     let joined = if raw.is_absolute() { raw.to_path_buf() } else { cwd.join(raw) };
     let mut clean = PathBuf::new();
@@ -296,7 +358,7 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> bool {
             // `..` actúa sobre el destino real: un enlace simbólico se resuelve antes de subir.
             Component::ParentDir => {
                 if let Ok(real) = std::fs::canonicalize(&clean) { clean = real; }
-                if !clean.pop() { return false; }
+                if !clean.pop() { return None; }
             }
             Component::CurDir => {}
             other => clean.push(other),
@@ -305,15 +367,15 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> bool {
     let mut existing = clean.clone();
     let mut rest = Vec::new();
     while !existing.exists() {
-        let Some(name) = existing.file_name().map(|n| n.to_owned()) else { return false };
+        let name = existing.file_name().map(|n| n.to_owned())?;
         rest.push(name);
-        if !existing.pop() { return false; }
+        if !existing.pop() { return None; }
     }
-    let Ok(mut real) = std::fs::canonicalize(&existing) else { return false };
+    let Ok(mut real) = std::fs::canonicalize(&existing) else { return None };
     for name in rest.into_iter().rev() {
         real.push(name);
     }
-    real.starts_with(&root)
+    Some((root, real))
 }
 
 /// Petición `can_use_tool` de Claude Code.
@@ -418,43 +480,125 @@ fn descendants(conn: &rusqlite::Connection, id: i64) -> CmdResult<Vec<i64>> {
 #[tauri::command]
 pub fn session_permission_mode(state: State<AppState>, id: Option<i64>, project: Option<String>, mode: String) -> CmdResult<String> {
     let parsed = Mode::parse(&mode).ok_or("nivel de permisos no válido")?;
-    match (id, project) {
-        (Some(id), maybe_project) => {
-            state.permissions.set(Scope::Session(id), parsed)?;
-            // Una subsesión ya creada nunca queda con más permisos que su padre.
-            for child in descendants(&*state.db.lock().map_err(err)?, id)? {
-                state.permissions.cap(child, parsed)?;
-            }
-            // Si es el PM de Claude del proyecto, sincroniza también el ámbito de proyecto
-            // para que las delegaciones y cambios de motor PM hereden exactamente este modo.
-            let is_pm_project = {
-                let conn = state.db.lock().map_err(err)?;
-                if crate::chat::is_pm(&conn, id).map_err(err)? {
-                    crate::db::session(&conn, id).map_err(err)?.map(|s| s.project)
-                } else {
-                    None
-                }
-            };
-            if let Some(pm_proj) = is_pm_project {
-                state.permissions.set(Scope::Project(pm_proj), parsed)?;
-            }
-            let _ = maybe_project;
-        }
-        (None, Some(project)) => {
-            let path = crate::workspace::project_path(&*state.db.lock().map_err(err)?, &project)?;
-            state.permissions.set(Scope::Project(path.clone()), parsed)?;
-            // Si existe PM Claude para este proyecto, sincroniza su sesión también.
-            let pm_claude_id = {
-                let conn = state.db.lock().map_err(err)?;
-                crate::chat::pm_id(&conn, &path).map_err(err)?
-            };
-            if let Some(pm_id) = pm_claude_id {
-                state.permissions.set(Scope::Session(pm_id), parsed)?;
-            }
-        }
+    let conn = state.db.lock().map_err(err)?;
+    let path = match (id, project) {
+        (Some(_), _) => None,
+        (None, Some(project)) => Some(crate::workspace::project_path(&conn, &project)?),
         (None, None) => return Err("falta la sesión o el proyecto".into()),
+    };
+    Ok(set_mode(&state.permissions, &conn, id, path, parsed)?.as_str().to_string())
+}
+
+/// Nivel efectivo guardado de cada sesión: sobrevive al reinicio para que el techo de
+/// una sesión padre siga limitando a sus hijas aunque la vista del padre no se monte (D02).
+pub fn migrate(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS session_permission_modes (
+        session_id INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
+}
+
+fn remember(conn: &rusqlite::Connection, session: i64, mode: Mode) -> CmdResult<()> {
+    conn.execute("INSERT INTO session_permission_modes(session_id,mode) VALUES(?1,?2)
+        ON CONFLICT(session_id) DO UPDATE SET mode=excluded.mode", rusqlite::params![session, mode.as_str()]).map_err(err)?;
+    Ok(())
+}
+
+/// Techo que impone la sesión padre: su nivel en este proceso o, tras reiniciar, el
+/// último efectivo guardado. Sin padre, no hay techo.
+fn ceiling(modes: &Modes, conn: &rusqlite::Connection, session: i64) -> CmdResult<Option<Mode>> {
+    use rusqlite::OptionalExtension;
+    let parent: Option<i64> = conn.query_row("SELECT parent_session FROM sessions WHERE id=?1", [session], |r| r.get(0))
+        .optional().map_err(err)?.flatten();
+    let Some(parent) = parent else { return Ok(None) };
+    if modes.has_session(parent) { return Ok(Some(modes.get(parent))); }
+    let saved: Option<String> = conn.query_row("SELECT mode FROM session_permission_modes WHERE session_id=?1", [parent], |r| r.get(0))
+        .optional().map_err(err)?;
+    Ok(saved.as_deref().and_then(Mode::parse))
+}
+
+fn lower(a: Mode, b: Option<Mode>) -> Mode {
+    match b { Some(b) if b.rank() < a.rank() => b, _ => a }
+}
+
+/// Fija el nivel de una sesión dentro de su techo y lo propaga como techo a sus hijas.
+fn apply_session(modes: &Modes, conn: &rusqlite::Connection, id: i64, wanted: Mode) -> CmdResult<Mode> {
+    let effective = lower(wanted, ceiling(modes, conn, id)?);
+    modes.set(Scope::Session(id), effective)?;
+    remember(conn, id, effective)?;
+    for child in descendants(conn, id)? {
+        modes.cap(child, effective)?;
+        remember(conn, child, modes.get(child))?;
     }
-    Ok(parsed.as_str().to_string())
+    Ok(effective)
+}
+
+/// Elegir un nivel (D02): una sesión hija nunca supera el techo de su padre; el PM Claude
+/// y el ámbito de su proyecto se mantienen iguales, y las hijas quedan recortadas.
+fn set_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, project_path: Option<String>, wanted: Mode) -> CmdResult<Mode> {
+    match (id, project_path) {
+        (Some(id), _) => {
+            let effective = apply_session(modes, conn, id, wanted)?;
+            if crate::chat::is_pm(conn, id).map_err(err)? {
+                if let Some(session) = crate::db::session(conn, id).map_err(err)? {
+                    modes.set(Scope::Project(session.project), effective)?;
+                }
+            }
+            Ok(effective)
+        }
+        (None, Some(path)) => {
+            modes.set(Scope::Project(path.clone()), wanted)?;
+            if let Some(pm) = crate::chat::pm_id(conn, &path).map_err(err)? { apply_session(modes, conn, pm, wanted)?; }
+            Ok(wanted)
+        }
+        (None, None) => Err("falta la sesión o el proyecto".into()),
+    }
+}
+
+/// Restaura la preferencia guardada de una vista sin elevar un nivel ya reducido (F03).
+#[tauri::command]
+pub fn session_restore_permission_mode(state: State<AppState>, id: Option<i64>, project: Option<String>, mode: String) -> CmdResult<String> {
+    let saved = Mode::parse(&mode).ok_or("nivel de permisos no válido")?;
+    let conn = state.db.lock().map_err(err)?;
+    let path = match (id, project) {
+        (Some(_), _) => None,
+        (None, Some(project)) => Some(crate::workspace::project_path(&conn, &project)?),
+        (None, None) => return Err("falta la sesión o el proyecto".into()),
+    };
+    Ok(restore_mode(&state.permissions, &conn, id, path, saved)?.as_str().to_string())
+}
+
+/// Igual que al fijar el nivel: los hijos no quedan por encima, y el PM Claude y el
+/// ámbito de su proyecto se sincronizan en ambos sentidos, siempre sin elevar lo reducido.
+fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, project_path: Option<String>, saved: Mode) -> CmdResult<Mode> {
+    match (id, project_path) {
+        (Some(id), _) => {
+            // Tras reiniciar, el techo guardado del padre también limita la preferencia (D02).
+            let effective = lower(modes.restore(Scope::Session(id), saved)?, ceiling(modes, conn, id)?);
+            modes.set(Scope::Session(id), effective)?;
+            remember(conn, id, effective)?;
+            for child in descendants(conn, id)? { modes.cap(child, effective)?; remember(conn, child, modes.get(child))?; }
+            if crate::chat::is_pm(conn, id).map_err(err)? {
+                if let Some(session) = crate::db::session(conn, id).map_err(err)? {
+                    modes.restore(Scope::Project(session.project), effective)?;
+                }
+            }
+            Ok(effective)
+        }
+        (None, Some(path)) => {
+            let effective = modes.restore(Scope::Project(path.clone()), saved)?;
+            // Tras reiniciar puede montarse solo la vista del proyecto (PM Codex): el PM
+            // Claude y sus hijos reciben el mismo nivel efectivo que el setter les daría.
+            if let Some(pm) = crate::chat::pm_id(conn, &path).map_err(err)? {
+                let pm_mode = modes.restore(Scope::Session(pm), effective)?;
+                remember(conn, pm, pm_mode)?;
+                for child in descendants(conn, pm)? { modes.cap(child, pm_mode)?; remember(conn, child, modes.get(child))?; }
+                // Si el PM ya estaba más reducido, el proyecto (del que heredan las
+                // delegaciones nuevas) tampoco queda por encima de él.
+                if pm_mode != effective { return modes.restore(Scope::Project(path), pm_mode); }
+            }
+            Ok(effective)
+        }
+        (None, None) => Err("falta la sesión o el proyecto".into()),
+    }
 }
 
 #[tauri::command]
@@ -549,6 +693,81 @@ mod tests {
     }
 
     #[test]
+    fn f03_restoring_a_saved_preference_never_raises_a_reduced_mode() {
+        let modes = Modes::default();
+        // Hijo heredado en Full; el padre se reduce a Solo lectura y recorta al hijo.
+        modes.set(Scope::Session(10), Mode::Full).unwrap();
+        modes.inherit(10, 11);
+        modes.cap(11, Mode::ReadOnly).unwrap();
+        // Reabrir la vista del hijo con su preferencia Full guardada no eleva el nivel.
+        assert_eq!(modes.restore(Scope::Session(11), Mode::Full).unwrap(), Mode::ReadOnly);
+        assert_eq!(modes.get(11), Mode::ReadOnly);
+        modes.set(Scope::Project("/p".into()), Mode::Ask).unwrap();
+        assert_eq!(modes.restore(Scope::Project("/p".into()), Mode::Full).unwrap(), Mode::Ask);
+        // Controles: una preferencia más baja se aplica y, tras reiniciar (sin nivel en
+        // memoria), la preferencia guardada se restaura.
+        assert_eq!(modes.restore(Scope::Session(11), Mode::ReadOnly).unwrap(), Mode::ReadOnly);
+        modes.set(Scope::Session(12), Mode::Auto).unwrap();
+        assert_eq!(modes.restore(Scope::Session(12), Mode::Ask).unwrap(), Mode::Ask);
+        assert_eq!(modes.restore(Scope::Session(99), Mode::Full).unwrap(), Mode::Full);
+    }
+
+    #[test]
+    fn f03_restore_command_syncs_children_and_the_claude_pm() {
+        let dir = tmp();
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        crate::chat::migrate(&conn).unwrap();
+        let project = dir.to_string_lossy().into_owned();
+        let pm = crate::db::create_session(&conn, &project, "claude", "pm", &["PM"]).unwrap().id;
+        let child = crate::db::create_session(&conn, &project, "claude", "c", &["Hijo"]).unwrap().id;
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2", [pm, child]).unwrap();
+        conn.execute("INSERT INTO project_manager_claude(project,session_id,active) VALUES(?1,?2,1)", rusqlite::params![project, pm]).unwrap();
+        // Tras reiniciar solo se monta la vista del proyecto (PM Codex) con Solo lectura:
+        // el PM Claude y su hijo no quedan en el nivel por defecto ni por encima.
+        let modes = Modes::default();
+        modes.set(Scope::Session(child), Mode::Full).unwrap();
+        assert_eq!(restore_mode(&modes, &conn, None, Some(project.clone()), Mode::ReadOnly).unwrap(), Mode::ReadOnly);
+        assert_eq!(modes.get(pm), Mode::ReadOnly);
+        assert_eq!(modes.get(child), Mode::ReadOnly);
+        // Desde la sesión PM: recorta al hijo y no eleva el ámbito de proyecto ya reducido.
+        let modes = Modes::default();
+        modes.set(Scope::Project(project.clone()), Mode::Ask).unwrap();
+        modes.set(Scope::Session(child), Mode::Full).unwrap();
+        assert_eq!(restore_mode(&modes, &conn, Some(pm), None, Mode::Auto).unwrap(), Mode::Auto);
+        assert_eq!(modes.get(child), Mode::Auto);
+        assert_eq!(modes.restore(Scope::Project(project.clone()), Mode::Full).unwrap(), Mode::Ask);
+        // PM ya reducido en este proceso: restaurar el proyecto no lo deja por encima del PM.
+        let modes = Modes::default();
+        modes.set(Scope::Session(pm), Mode::ReadOnly).unwrap();
+        assert_eq!(restore_mode(&modes, &conn, None, Some(project.clone()), Mode::Full).unwrap(), Mode::ReadOnly);
+        assert_eq!(modes.restore(Scope::Project(project.clone()), Mode::Full).unwrap(), Mode::ReadOnly);
+    }
+
+    #[test]
+    fn f03_parent_ceiling_survives_a_restart_and_limits_child_choices() {
+        let dir = tmp();
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        let project = dir.to_string_lossy().into_owned();
+        let parent = crate::db::create_session(&conn, &project, "claude", "p", &["Padre"]).unwrap().id;
+        let child = crate::db::create_session(&conn, &project, "claude", "c", &["Hija"]).unwrap().id;
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2", [parent, child]).unwrap();
+        let modes = Modes::default();
+        set_mode(&modes, &conn, Some(child), None, Mode::Full).unwrap();
+        // Bajar el padre recorta a la hija ya creada.
+        assert_eq!(set_mode(&modes, &conn, Some(parent), None, Mode::ReadOnly).unwrap(), Mode::ReadOnly);
+        assert_eq!(modes.get(child), Mode::ReadOnly);
+        // Tras reiniciar (núcleo vacío), la preferencia Full de la hija no supera al padre
+        // aunque la vista del padre no se haya montado todavía.
+        let restarted = Modes::default();
+        assert_eq!(restore_mode(&restarted, &conn, Some(child), None, Mode::Full).unwrap(), Mode::ReadOnly);
+        // Elegir un nivel mayor en la hija tampoco lo supera.
+        assert_eq!(set_mode(&restarted, &conn, Some(child), None, Mode::Auto).unwrap(), Mode::ReadOnly);
+        // Control: con el padre en Control total, la hija recupera su preferencia.
+        set_mode(&restarted, &conn, Some(parent), None, Mode::Full).unwrap();
+        assert_eq!(restore_mode(&Modes::default(), &conn, Some(child), None, Mode::Auto).unwrap(), Mode::Auto);
+    }
+
+    #[test]
     fn project_and_session_scopes_and_inheritance() {
         let modes = Modes::default();
         assert_eq!(modes.get(1), Mode::Ask);
@@ -608,6 +827,68 @@ mod tests {
             assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[p(rel)], None), PolicyDecision::Allow, "{rel}");
         }
         assert_eq!(evaluate(Mode::Auto, &dir, Kind::Edit, &[p("src/main.rs")], None), PolicyDecision::Allow);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn f02_alias_to_protected_file_keeps_the_direct_path_decision() {
+        let dir = tmp();
+        std::fs::create_dir_all(dir.join(".git/hooks")).unwrap();
+        std::fs::write(dir.join(".git/config"), "").unwrap();
+        // Alias interno: un enlace dentro del proyecto que apunta a .git.
+        std::os::unix::fs::symlink(dir.join(".git"), dir.join("meta")).unwrap();
+        let direct = dir.join(".git/config").to_string_lossy().into_owned();
+        let alias = dir.join("meta/config").to_string_lossy().into_owned();
+        for mode in [Mode::Auto, Mode::Full] {
+            let a = evaluate(mode, &dir, Kind::Edit, std::slice::from_ref(&direct), None);
+            let b = evaluate(mode, &dir, Kind::Edit, std::slice::from_ref(&alias), None);
+            assert!(matches!(a, PolicyDecision::Ask { .. }), "{mode:?} directo");
+            assert_eq!(a, b, "{mode:?}: alias y ruta directa deciden igual");
+        }
+        // Control positivo: un archivo ordinario sigue aprobándose.
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[dir.join("src/a.rs").to_string_lossy().into_owned()], None), PolicyDecision::Allow);
+    }
+
+    #[test]
+    fn f02_exec_writes_to_protected_files_keep_protection() {
+        let dir = tmp();
+        std::fs::create_dir_all(dir.join(".git/hooks")).unwrap();
+        std::fs::write(dir.join("src/a.sh"), "").unwrap();
+        for cmd in ["cp src/a.sh .git/hooks/pre-commit", "mv src/a.sh .git/hooks/pre-push", "touch .claude/settings.json", "mkdir .githooks", "cp src/a.sh .mcp.json"] {
+            for mode in [Mode::Auto, Mode::Full] {
+                assert!(matches!(evaluate(mode, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{mode:?} {cmd}");
+            }
+        }
+        // Automático también protege manifiestos; Control total los admite como en Edit.
+        assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh .git/config")), PolicyDecision::Ask { .. }));
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh package.json")), PolicyDecision::Allow);
+        // El destino también puede ir dentro de una opción (revisión de F02).
+        for cmd in ["cp --target-directory=.git/hooks src/a.sh", "cp -t.git/hooks src/a.sh", "cp -avt.git/hooks src/a.sh", "mv --target-directory=.claude src/a.sh", "cp -t .git/hooks src/a.sh",
+            "cp -- src/a.sh --x/../.git/hooks/pre-commit", "mkdir -- --x/../.githooks",
+            "cp -t/tmp src/a.sh", "mv -t/tmp src/a.sh", "cp -- src/a.sh --x/../../../tmp/z", "cp --target-directory=/tmp src/a.sh"] {
+            for mode in [Mode::Auto, Mode::Full] {
+                assert!(matches!(evaluate(mode, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{mode:?} {cmd}");
+            }
+        }
+        // Controles positivos: copias ordinarias dentro del proyecto siguen aprobándose.
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh src/b.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp -t src src/a.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp --target-directory=src src/a.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp -- src/a.sh src/c.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp -av src/a.sh src/d.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("mkdir src/nuevo")), PolicyDecision::Allow);
+    }
+
+    #[test]
+    fn f02_readonly_queries_are_checked_by_their_arguments() {
+        let dir = tmp();
+        for cmd in ["file -C -m magic", "file --compile -m magic", "file -zC -m magic", "file --comp -m magic", "file --co -m magic", "file --compile=x -m magic"] {
+            assert!(matches!(evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::DenyPolicy { .. }), "{cmd}");
+            assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. }), "{cmd}");
+        }
+        // Control positivo: file como consulta sigue admitido.
+        assert_eq!(evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some("file src")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some("file -b src")), PolicyDecision::Allow);
     }
 
     #[test]

@@ -728,11 +728,15 @@ pub async fn pr_create_for_branch(
             args.push("--draft");
         }
         let created_url = pr::run(dir, "gh", &args)?;
+        let url = created_url.trim().to_string();
+        let mut reconciled = false;
         if let Ok(conn) = state.db.lock() {
             let _ = journal.set_pending(&conn, false);
+            reconciled = crate::work::reconcile_pull(&conn, &dir_str, &branch, &head, &base, &url).unwrap_or(false);
         }
+        if reconciled { crate::tasks::changed(&app); let _ = app.emit("sessions-changed", serde_json::json!({"project": dir_str})); }
         let _ = app.emit("project-changed", ());
-        Ok(created_url.trim().to_string())
+        Ok(url)
     })
     .await
     .map_err(err)?

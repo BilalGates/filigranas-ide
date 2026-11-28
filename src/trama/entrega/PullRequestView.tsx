@@ -281,11 +281,12 @@ export function PullRequestView({
   };
 
   const runCleanup = async () => {
-    if (!prDetail) return;
+    // Solo se ejecuta la limpieza revisada para esta misma PR y su SHA remoto (F01).
+    if (!prDetail || !cleanupPreview || cleanupPreview.prNumber !== prDetail.number) return;
     setBusy('cleanup-exec');
     setError(null);
     try {
-      const out = await deliveryAuto.cleanupExecute(project, prDetail.number);
+      const out = await deliveryAuto.cleanupExecute(project, prDetail.number, cleanupPreview.remoteOid ?? '');
       setCleanupOutcome(out);
       setCleanupPreview(null);
       setNotice('Limpieza post-merge completada de forma segura.');

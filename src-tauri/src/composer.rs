@@ -556,7 +556,12 @@ fn context_block(role: Role, s: &Snapshot, messages: &[Message], memories: &[cra
         .map(|m| json!({ "de": if m.role == "assistant" { "agente" } else { "usuario" }, "texto": redact(&clip(&m.text, MAX_MESSAGE_CHARS)) }))
         .collect();
     let brain: Vec<Value> = memories.iter().filter(|m| !crate::brain::known_secret(&m.body))
-        .map(|m| json!({ "tipo": m.kind, "titulo": clip(&m.title, 120), "texto": redact(&clip(&m.body, 300)) }))
+        .map(|m| match &m.superseded_by {
+            // Antecedente identificado y enlazado a su reemplazo, como en la vista de Brain (F32).
+            Some(by) => json!({ "tipo": m.kind, "titulo": clip(&m.title, 120), "texto": redact(&clip(&m.body, 300)),
+                "vigencia": "sustituido (antecedente, no aplicar)", "sustituido_por": clip(by, 120) }),
+            None => json!({ "tipo": m.kind, "titulo": clip(&m.title, 120), "texto": redact(&clip(&m.body, 300)) }),
+        })
         .collect();
     let mut state = serde_json::to_value(s).unwrap_or_default();
     if let Some(title) = &s.task_title {

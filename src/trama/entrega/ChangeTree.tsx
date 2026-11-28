@@ -75,6 +75,8 @@ export function ChangeTree({
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
+              // Enter/Espacio de un botón interno es de ese botón, no de la fila (F43).
+              if (e.target !== e.currentTarget) return;
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 onToggleDir(`${keyPrefix}:${node.path}`);
@@ -118,6 +120,8 @@ export function ChangeTree({
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
+          // Enter/Espacio de un botón interno es de ese botón, no de la fila (F43).
+          if (e.target !== e.currentTarget) return;
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             onSelectFile(f);

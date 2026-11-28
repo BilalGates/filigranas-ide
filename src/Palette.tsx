@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { shortcut } from './ui';
 
 export type Command = {
@@ -17,6 +17,15 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const ids = useId();
+  // Foco previo: al cancelar la paleta se devuelve al control que la abrió (F44).
+  const origin = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null);
+  const cancelled = useRef(true);
+  useEffect(() => () => {
+    const back = origin.current;
+    if (cancelled.current && back && back !== document.body && back.isConnected) back.focus();
+  }, []);
   const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const hits = commands.filter((c) => {
     if (!terms.length) return true;
@@ -30,15 +39,27 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
   }, [at]);
 
   const run = (c: Command) => {
+    // La orden decide adónde va el foco; no se devuelve al origen.
+    cancelled.current = false;
     onClose();
     c.run();
   };
 
   return (
     <div className="veil" onMouseDown={onClose}>
-      <div className="pal" role="dialog" aria-label="Buscar proyecto, sesión u orden" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="pal" role="dialog" aria-modal="true" aria-label="Buscar proyecto, sesión u orden" onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          // Escape cierra desde cualquier control de la paleta; Tab no abandona el diálogo (F44).
+          if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onClose(); }
+          else if (e.key === 'Tab') { e.preventDefault(); input.current?.focus(); }
+        }}>
         <input
+          ref={input}
           autoFocus
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={`${ids}-list`}
+          aria-activedescendant={hits[at] ? `${ids}-opt-${at}` : undefined}
           aria-label="Buscar proyecto, sesión u orden"
           placeholder="Buscar proyecto, sesión u orden…"
           value={q}
@@ -57,13 +78,10 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
             } else if (e.key === 'Enter' && hits[at]) {
               e.preventDefault();
               run(hits[at]);
-            } else if (e.key === 'Escape') {
-              e.preventDefault();
-              onClose();
             }
           }}
         />
-        <div className="pal-list" ref={list} role="listbox">
+        <div className="pal-list" ref={list} role="listbox" id={`${ids}-list`}>
           {hits.map((c, i) => {
             const prevGroup = i > 0 ? hits[i - 1].group : undefined;
             const showGroup = c.group && c.group !== prevGroup;
@@ -71,7 +89,9 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
               <Fragment key={c.id}>
                 {showGroup && <div className="pal-group">{c.group}</div>}
                 <button
+                  id={`${ids}-opt-${i}`}
                   role="option"
+                  tabIndex={-1}
                   aria-selected={i === at}
                   className={`pal-item${i === at ? ' is-sel' : ''}`}
                   onMouseEnter={() => setSel(i)}

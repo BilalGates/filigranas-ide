@@ -12,6 +12,29 @@ use crate::{err, workspace::project_path, AppState, CmdResult};
 pub const KINDS: [&str; 5] = ["depende", "refina", "sustituye", "contradice", "relacionado"];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    // Las relaciones son de cada proyecto (D05, F33). Una tabla anterior con la clave
+    // única sin proyecto se reconstruye conservando todas sus filas.
+    let old: Option<String> = conn.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='brain_links'", [], |r| r.get(0)).optional()?;
+    if old.is_some_and(|sql| sql.contains("UNIQUE(from_entry, to_entry, kind)")) {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE brain_links RENAME TO brain_links_old;
+             DROP INDEX IF EXISTS brain_links_scope;
+             DROP INDEX IF EXISTS brain_links_target_kind;",
+        )?;
+        create(conn)?;
+        conn.execute_batch(
+            "INSERT INTO brain_links(id,project,from_entry,to_entry,kind,note,created)
+               SELECT id,project,from_entry,to_entry,kind,note,created FROM brain_links_old;
+             DROP TABLE brain_links_old;
+             COMMIT;",
+        )?;
+        return Ok(());
+    }
+    create(conn)
+}
+
+fn create(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS brain_links (
            id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -22,7 +45,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            note TEXT NOT NULL DEFAULT '',
            created INTEGER NOT NULL DEFAULT(unixepoch()),
            CHECK(from_entry <> to_entry),
-           UNIQUE(from_entry, to_entry, kind)
+           UNIQUE(project, from_entry, to_entry, kind)
          );
          CREATE INDEX IF NOT EXISTS brain_links_scope ON brain_links(project);
          CREATE INDEX IF NOT EXISTS brain_links_target_kind ON brain_links(to_entry,kind,project);",
@@ -64,8 +87,8 @@ pub(crate) fn save(conn: &Connection, project: &str, link: &Link) -> CmdResult<i
         return Err("los dos recuerdos deben estar disponibles en este proyecto".into());
     }
     let existing: Option<i64> = conn.query_row(
-        "SELECT id FROM brain_links WHERE from_entry=?1 AND to_entry=?2 AND kind=?3",
-        params![link.from, link.to, link.kind], |r| r.get(0)).optional().map_err(err)?;
+        "SELECT id FROM brain_links WHERE project=?4 AND from_entry=?1 AND to_entry=?2 AND kind=?3",
+        params![link.from, link.to, link.kind, project], |r| r.get(0)).optional().map_err(err)?;
     if let Some(id) = existing {
         conn.execute("UPDATE brain_links SET note=?2 WHERE id=?1", params![id, link.note.trim()]).map_err(err)?;
         return Ok(id);
@@ -147,6 +170,46 @@ mod tests {
         assert!(remove(&conn, "other", id).is_err());
         remove(&conn, "web", id).unwrap();
         assert_eq!(list(&conn, "web").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn f33_la_misma_relacion_entre_recuerdos_globales_es_de_cada_proyecto() {
+        let (conn, _) = open();
+        let g1 = entry(&conn, None, "Global 1");
+        let g2 = entry(&conn, None, "Global 2");
+        let a = save(&conn, "web", &Link { note: "de web".into(), ..link(g1, g2, "refina") }).unwrap();
+        // Guardar desde otro proyecto crea su propia relación y no toca la de web.
+        let b = save(&conn, "other", &Link { note: "de other".into(), ..link(g1, g2, "refina") }).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(list(&conn, "web").unwrap()[0].note, "de web");
+        assert_eq!(list(&conn, "other").unwrap()[0].note, "de other");
+        remove(&conn, "other", b).unwrap();
+        assert_eq!(list(&conn, "web").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn f33_migra_la_clave_antigua_conservando_las_relaciones() {
+        let path = std::env::temp_dir().join(format!("filigranas-links-{}.db", uuid::Uuid::new_v4()));
+        let conn = crate::db::open(&path).unwrap();
+        let g1 = entry(&conn, None, "Global 1");
+        let g2 = entry(&conn, None, "Global 2");
+        // Simula la tabla anterior con su clave única sin proyecto.
+        conn.execute_batch("DROP TABLE brain_links; CREATE TABLE brain_links (
+           id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,
+           from_entry INTEGER NOT NULL REFERENCES brain_entries(id) ON DELETE CASCADE,
+           to_entry INTEGER NOT NULL REFERENCES brain_entries(id) ON DELETE CASCADE,
+           kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT(unixepoch()),
+           CHECK(from_entry <> to_entry), UNIQUE(from_entry, to_entry, kind));").unwrap();
+        conn.execute("INSERT INTO brain_links(project,from_entry,to_entry,kind,note) VALUES('web',?1,?2,'refina','antigua')", [g1, g2]).unwrap();
+        drop(conn);
+        let conn = crate::db::open(&path).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(list(&conn, "web").unwrap()[0].note, "antigua");
+        save(&conn, "other", &link(g1, g2, "refina")).unwrap();
+        assert_eq!(list(&conn, "other").unwrap().len(), 1);
+        // Borrar el recuerdo sigue borrando sus relaciones tras la migración.
+        conn.execute("DELETE FROM brain_entries WHERE id=?1", [g2]).unwrap();
+        assert!(list(&conn, "web").unwrap().is_empty() && list(&conn, "other").unwrap().is_empty());
     }
 
     #[test]

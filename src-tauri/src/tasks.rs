@@ -76,6 +76,9 @@ pub struct Edit {
     verification: String,
     tests: Option<String>,
     dependencies: Vec<i64>,
+    /// Borrado explícito del agente («Sin asignar»). Omitir `agent` sigue conservándolo (F49).
+    #[serde(default)]
+    clear_agent: bool,
 }
 
 #[derive(Serialize)]
@@ -195,7 +198,10 @@ fn derived_phase(conn: &Connection, task: &Task) -> CmdResult<String> {
     if !task.waiting_for.is_empty() { return Ok("waiting_dependencies".into()); }
     if task.status=="ready" {
         let last: Option<String>=conn.query_row("SELECT outcome FROM task_runs WHERE task_id=?1 AND coordinator=0 ORDER BY id DESC LIMIT 1",[task.id],|r|r.get(0)).optional().map_err(err)?;
-        if let Some(last)=last.filter(|s|matches!(s.as_str(),"failed"|"interrupted"|"paused_quota")) { return Ok(last); }
+        if let Some(last)=last.filter(|s|matches!(s.as_str(),"failed"|"interrupted"|"paused_quota"|"cancelled")) {
+            // Un turno detenido se muestra como interrumpido: la tarea no está cancelada (D01).
+            return Ok(if last=="cancelled" {"interrupted".into()} else {last});
+        }
     }
     Ok(match task.status.as_str() {
         "ready"|"backlog"=>"pending", "waiting_approval"|"running"=>"interrupted",
@@ -205,7 +211,7 @@ fn derived_phase(conn: &Connection, task: &Task) -> CmdResult<String> {
 
 pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64> {
     const MANUAL: [&str; 9] = ["backlog", "ready", "blocked", "verifying", "review", "ready_to_merge", "done", "cancelled", "failed"];
-    let Edit { metadata, id, parent_id, title, goal, criteria, priority, risk, status, verification, tests, dependencies } = input;
+    let Edit { metadata, id, parent_id, title, goal, criteria, priority, risk, status, verification, tests, dependencies, clear_agent } = input;
     let (title, goal, criteria) = (title.trim(), goal.trim(), criteria.trim());
     if title.is_empty() || goal.is_empty() || criteria.is_empty() {
         return Err("completa el título, el objetivo y los criterios".into());
@@ -221,7 +227,7 @@ pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64>
         plan_detail(&tx, project, plan)?;
     }
     if metadata.agent.as_deref().is_some_and(|v| !["claude", "codex", "opencode", "agy", "devin"].contains(&v))
-        || metadata.role.as_deref().is_some_and(|v| !["researcher", "designer", "senior", "junior", "auditor", "auditor2"].contains(&v)) {
+        || metadata.role.as_deref().is_some_and(|v| executor_role(v).is_none()) {
         return Err("agente o rol no válido para una tarea ejecutora".into());
     }
     let previous = id.map(|id| {
@@ -257,10 +263,11 @@ pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64>
             tx.last_insert_rowid()
         }
     };
-    // Missing/null metadata preserves existing values for legacy editors.
+    // Missing/null metadata preserves existing values for legacy editors; clear_agent is
+    // the explicit «Sin asignar» of the current editor (F49).
     tx.execute("UPDATE tasks SET plan_id=coalesce(?2,plan_id),prompt=coalesce(?3,prompt),
-        agent=coalesce(?4,agent),role=coalesce(?5,role) WHERE id=?1",
-        params![id,metadata.plan_id,metadata.prompt,metadata.agent,metadata.role]).map_err(err)?;
+        agent=CASE WHEN ?6 THEN NULL ELSE coalesce(?4,agent) END,role=coalesce(?5,role) WHERE id=?1",
+        params![id,metadata.plan_id,metadata.prompt,metadata.agent,metadata.role,clear_agent && metadata.agent.is_none()]).map_err(err)?;
     tx.execute("DELETE FROM task_dependencies WHERE task_id=?1", [id]).map_err(err)?;
     for requires in dependencies {
         tx.execute("INSERT OR IGNORE INTO task_dependencies(task_id,requires_id) VALUES(?1,?2)", [id,requires]).map_err(err)?;
@@ -306,6 +313,11 @@ pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64>
     Ok(id)
 }
 
+/// Rol ejecutor admitido para una tarea: el mismo registro que ofrece el PM y la UI, salvo `pm` (F06).
+pub fn executor_role(key: &str) -> Option<crate::skills::Role> {
+    crate::skills::Role::parse(key).filter(|r| *r != crate::skills::Role::Pm)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn delegation(conn: &mut Connection, project: &str, parent: Option<i64>, title: &str, goal: &str, prompt: &str, agent: &str, role: &str) -> CmdResult<i64> {
     if let Some(parent)=parent { task_in(conn,project,parent)?; }
@@ -313,7 +325,7 @@ pub fn delegation(conn: &mut Connection, project: &str, parent: Option<i64>, tit
     let result=save(conn,project,Edit {
         metadata: Metadata {plan_id:Some(plan),prompt:Some(prompt.into()),agent:Some(agent.into()),role:Some(role.into())},
         parent_id:parent,id:None,title:title.into(),goal:goal.into(),criteria:"Validar el objetivo delegado y registrar el resultado comprobado.".into(),
-        priority:"normal".into(),risk:"normal".into(),status:"ready".into(),verification:String::new(),tests:None,dependencies:Vec::new(),
+        priority:"normal".into(),risk:"normal".into(),status:"ready".into(),verification:String::new(),tests:None,dependencies:Vec::new(),clear_agent:false,
     });
     if result.is_err() { conn.execute("DELETE FROM task_plans WHERE id=?1",[plan]).map_err(err)?; }
     result
@@ -362,15 +374,24 @@ pub fn linked(conn: &Connection, session: i64) -> rusqlite::Result<Option<i64>> 
     conn.query_row("SELECT task_id FROM task_sessions WHERE session_id=?1", [session], |r| r.get(0)).optional()
 }
 
+/// Por qué una tarea no admite un intento nuevo (ni directo ni en cola), o `None`.
+pub fn unqueueable(status: &str) -> Option<&'static str> {
+    match status {
+        "cancelled" => Some("la tarea está cancelada: reábrela en Flow (estado «Lista») antes de retomar"),
+        "done" => Some("la tarea ya está aceptada como completada: reábrela en Flow para seguir trabajando"),
+        "blocked" => Some("la tarea está bloqueada: resuelve el bloqueo en Flow antes de retomar"),
+        "backlog" => Some("pon la tarea en lista antes de iniciar el turno"),
+        _ => None,
+    }
+}
+
 pub fn validate_start(conn: &Connection, project: &str, id: i64) -> CmdResult<()> {
     task_in(conn, project, id)?;
     if !waiting_for(conn, id).map_err(err)?.is_empty() {
         return Err("completa primero las dependencias de la tarea".into());
     }
     let status: String = conn.query_row("SELECT status FROM tasks WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
-    if matches!(status.as_str(), "backlog" | "blocked" | "done" | "cancelled") {
-        return Err("pon la tarea en lista antes de iniciar el turno".into());
-    }
+    if let Some(reason) = unqueueable(&status) { return Err(reason.into()); }
     Ok(())
 }
 
@@ -554,7 +575,7 @@ mod tests {
         Edit {
             metadata: Metadata::default(), id: None, parent_id: None, title: title.into(), goal: "objetivo".into(), criteria: "criterio".into(),
             priority: "normal".into(), risk: "low".into(), status: "ready".into(), verification: String::new(),
-            tests: None, dependencies: Vec::new(),
+            tests: None, dependencies: Vec::new(), clear_agent: false,
         }
     }
 
@@ -613,6 +634,45 @@ mod tests {
         assert!(delegation(&mut conn,"two",Some(parent),"title","goal","prompt","codex","senior").is_err());
         assert!(delegation(&mut conn,"one",None,"title","goal","prompt","invalid","senior").is_err());
         assert_eq!(plans(&conn,"one").unwrap().len(),count);
+    }
+
+    #[test]
+    fn f49_unassigned_clears_the_agent_while_omission_keeps_it() {
+        let path = std::env::temp_dir().join(format!("f49-{}.sqlite", uuid::Uuid::new_v4()));
+        let mut conn = db::open(&path).unwrap();
+        let assigned = Metadata { agent: Some("codex".into()), ..Metadata::default() };
+        let id = save(&mut conn, "one", Edit { metadata: assigned, ..draft("Asignada") }).unwrap();
+        // Editor antiguo: omitir agent conserva codex.
+        save(&mut conn, "one", Edit { id: Some(id), ..draft("Renombrada") }).unwrap();
+        assert_eq!(list(&conn, "one").unwrap()[0].metadata.agent.as_deref(), Some("codex"));
+        // Cambiar a otro agente sigue funcionando.
+        save(&mut conn, "one", Edit { id: Some(id), metadata: Metadata { agent: Some("claude".into()), ..Metadata::default() }, ..draft("Otra") }).unwrap();
+        assert_eq!(list(&conn, "one").unwrap()[0].metadata.agent.as_deref(), Some("claude"));
+        // «Sin asignar» explícito deja agent=null y persiste tras reabrir la base.
+        save(&mut conn, "one", Edit { id: Some(id), clear_agent: true, ..draft("Sin agente") }).unwrap();
+        drop(conn);
+        let conn = db::open(&path).unwrap();
+        assert_eq!(list(&conn, "one").unwrap()[0].metadata.agent, None);
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn f06_delegation_accepts_every_executor_role_of_the_registry() {
+        let mut conn=db::open(std::path::Path::new(":memory:")).unwrap();
+        let schema=crate::delegate::claude_mcp_tools();
+        let offered=schema[0]["inputSchema"]["properties"]["rol"]["enum"].as_array().unwrap().clone();
+        let registry:Vec<_>=crate::skills::ROLES.into_iter().filter(|r|*r!=crate::skills::Role::Pm).collect();
+        assert_eq!(offered.len(),registry.len());
+        for role in registry {
+            assert!(offered.iter().any(|v|v==role.key()),"{} no está en el esquema",role.key());
+            let id=delegation(&mut conn,"one",None,"Encargo","Objetivo","prompt","codex",role.key())
+                .unwrap_or_else(|e|panic!("{}: {e}",role.key()));
+            let task=list(&conn,"one").unwrap().into_iter().find(|t|t.id==id).unwrap();
+            assert_eq!(task.metadata.role.as_deref(),Some(role.key()));
+        }
+        assert!(delegation(&mut conn,"one",None,"t","g","p","codex","pm").is_err());
+        assert!(delegation(&mut conn,"one",None,"t","g","p","codex","inventado").is_err());
     }
 
     #[test]

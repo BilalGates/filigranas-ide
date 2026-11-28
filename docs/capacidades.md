@@ -32,7 +32,7 @@ Todo pasa por el motor existente (`runs`, `delegate`, `claude`, `codex`, `acp`, 
 | 3. Extensiones | núcleo `entry` de cada extensión seleccionada | bloque administrado, delimitado como material de terceros no confiable |
 | 4. Proyecto y tarea | `AGENTS.md` (lo carga el CLI), Brain y resultados como datos, encargo delegado | sin cambios |
 
-Precedencia: políticas › mensaje del usuario › `AGENTS.md` › skill de rol › extensiones › memoria y resultados. Las restricciones críticas no dependen del texto: herramientas del PM (`claude.rs`), sandbox de Codex, aprobaciones (`autoapprove.rs`), Git solo con Larry, y permisos de extensiones aprobados por hash.
+Precedencia: políticas › mensaje del usuario › `AGENTS.md` › skill de rol › extensiones › memoria y resultados. Las restricciones críticas no dependen del texto: herramientas del PM (`claude.rs`), sandbox de Codex, aprobaciones (`autoapprove.rs`), Git solo con Larry, y permisos de extensiones aprobados para el contenido concreto (huella de los SHA-256 de sus archivos): si una actualización o restauración cambia ese contenido, la aprobación se vuelve a pedir.
 
 ### Cambios en las skills internas
 

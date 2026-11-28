@@ -610,6 +610,12 @@ pub fn record(conn: &Connection, run: i64, trace: &Trace) -> CmdResult<()> {
 
 /// Route only before creating an execution. No task contents or paths leave the
 /// IDE. A failed or partially executed turn is never replayed by this router.
+/// La configuración que autorizó una consulta sigue vigente (mismo modo no local y mismo modelo).
+/// Se llama con `jev_gate` adquirido: `jev_configure` y `jev_credential_delete` escriben bajo ese gate.
+fn still_authorized(conn: &Connection, captured: &Settings) -> bool {
+    settings(conn).is_ok_and(|current| current.mode != Mode::Local && current.mode == captured.mode && current.model == captured.model)
+}
+
 pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::Role) -> CmdResult<(String, Trace)> {
     use rusqlite::OptionalExtension;
     let mut trace = Trace { source:"local".into(), reason:Some("Proveedor elegido explícitamente por el coordinador".into()), ..Trace::default() };
@@ -639,6 +645,9 @@ pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::R
         if let Some(model) = settings.model.as_deref().filter(|m| valid_model(m)) {
             let remote = (|| -> Result<Value,&'static str> {
                 let _gate = state.jev_gate.try_lock().map_err(|_|"busy")?;
+                // F48: la configuración copiada antes del gate pudo revocarse; se revalida bajo el gate
+                // antes de leer la clave, reservar intento o consultar.
+                if !still_authorized(&*state.db.lock().map_err(|_|"revoked")?, &settings) { return Err("revoked"); }
                 let key = credential::read(false).ok_or("credential")?;
                 if !reserve(&state.db).map_err(|_|"budget")? { return Err("budget"); }
                 let criteria: serde_json::Map<String,Value> = candidates.iter().map(|(id,active,_,config,_)| (id.clone(),json!({"activeExecutions":active,"modelOptions":config,"cost":"unknown","remainingQuota":"unknown"}).to_string().into())).collect();
@@ -797,6 +806,29 @@ pub fn classify_composer(state: &AppState, signals: &Value) -> ComposerClassific
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn f48_revocation_between_read_and_gate_blocks_the_query() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        for mode in [Mode::Active, Mode::Shadow] {
+            let active = Settings { mode, model: Some("jev-latest".into()), ..Settings::default() };
+            db::set_setting(&conn, SETTING, &serde_json::to_string(&active).unwrap()).unwrap();
+            let captured = settings(&conn).unwrap();
+            // Control positivo: sin cambios, la copia sigue autorizada.
+            assert!(still_authorized(&conn, &captured));
+            // Desactivación Local terminada antes de que el selector tome el gate.
+            let local = configure(Change { mode: Mode::Local, policy: Policy::Balanced, timeout_secs: 3, consent: false, light_model: None }, |_| unreachable!()).unwrap();
+            db::set_setting(&conn, SETTING, &serde_json::to_string(&local).unwrap()).unwrap();
+            assert!(!still_authorized(&conn, &captured), "{mode:?} revocado no consulta");
+        }
+        // Un cambio de modelo también invalida la copia previa.
+        let a = Settings { mode: Mode::Active, model: Some("jev-1".into()), ..Settings::default() };
+        db::set_setting(&conn, SETTING, &serde_json::to_string(&a).unwrap()).unwrap();
+        let captured = settings(&conn).unwrap();
+        let b = Settings { model: Some("jev-2".into()), ..settings(&conn).unwrap() };
+        db::set_setting(&conn, SETTING, &serde_json::to_string(&b).unwrap()).unwrap();
+        assert!(!still_authorized(&conn, &captured));
+    }
 
     #[test]
     fn composer_classification_uses_the_choice_contract_and_falls_back_locally() {

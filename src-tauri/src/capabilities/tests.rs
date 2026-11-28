@@ -280,6 +280,30 @@ fn sensitive_permissions_need_approval_and_updates_reset_new_ones() {
 }
 
 #[test]
+fn f20_changed_content_needs_a_new_approval_even_with_the_same_permission_name() {
+    let f = Fixture::new();
+    let (mut m, bytes) = manifest("scripts", &["designer"], &["diseno"], "automatic", "Usa search.py");
+    m.permissions = vec!["context".into(), "exec:python3".into()];
+    f.install(&m, &bytes);
+    f.conn.execute("UPDATE extensions SET approved='[\"exec:python3\"]' WHERE id='scripts'", []).unwrap();
+    // Nuevo commit con otro script y el mismo nombre de permiso: la aprobación no se hereda.
+    let (mut next, other) = manifest("scripts", &["designer"], &["diseno"], "automatic", "Usa otro script distinto");
+    next.permissions = m.permissions.clone();
+    next.source.commit = "c".repeat(40);
+    f.install(&next, &other);
+    let item = installed(&f.conn).unwrap().remove("scripts").unwrap();
+    assert!(item.approved.is_empty(), "el contenido cambió: hay que volver a aprobar");
+    let s = f.session("claude", Role::Designer);
+    let (_, run) = f.turn(&s, "Diseña la interfaz del panel");
+    assert!(f.states(run)["scripts"].2.contains("exec:python3"));
+    let logged: String = f.conn.query_row("SELECT detail FROM extension_log WHERE ext='scripts' ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert!(logged.contains("el contenido cambió"), "{logged}");
+    // Control: restaurar la versión anterior tampoco reutiliza una aprobación de otro contenido.
+    assert!(carried_approvals(&BTreeSet::from(["exec:python3".to_string()]), Some(&next), &m).is_empty());
+    assert_eq!(carried_approvals(&BTreeSet::from(["exec:python3".to_string()]), Some(&m), &m).len(), 1);
+}
+
+#[test]
 fn uninstall_revokes_requests_and_full_control_does_not_bypass_approval() {
     let f = Fixture::new();
     let (mut m, bytes) = manifest("exec", &["senior"], &[], "manual", "x");

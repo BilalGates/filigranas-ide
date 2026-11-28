@@ -528,19 +528,36 @@ fn read_bytes_ok(dir: &Path, f: &FileEntry) -> bool {
     std::fs::read(dir.join(&f.path)).is_ok_and(|b| hex(&b) == f.sha256)
 }
 
+/// Huella del contenido aprobado: ruta, tipo y SHA-256 de cada archivo. Una aprobación
+/// vale para este contenido concreto, no para el nombre del permiso (F20, D02).
+pub(crate) fn content_digest(m: &Manifest) -> String {
+    let mut files: Vec<String> = m.files.iter().map(|f| format!("{}\0{}\0{}", f.path, f.kind, f.sha256)).collect();
+    files.sort();
+    hex(files.join("\n").as_bytes())
+}
+
+/// Aprobaciones que conserva un cambio de versión: solo las que la nueva sigue declarando,
+/// y ninguna si su contenido cambió (hay que volver a aprobarlo).
+fn carried_approvals(approved: &BTreeSet<String>, from: Option<&Manifest>, to: &Manifest) -> BTreeSet<String> {
+    if from.is_some_and(|p| content_digest(p) != content_digest(to)) { return BTreeSet::new(); }
+    approved.intersection(&to.sensitive()).cloned().collect()
+}
+
 fn record_install(conn: &Connection, m: &Manifest, action: &str) -> CmdResult<()> {
     let previous: Option<(String, String)> = conn.query_row("SELECT manifest, approved FROM extensions WHERE id=?1", [&m.id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
     let prior = previous.as_ref().and_then(|(p, _)| serde_json::from_str::<Manifest>(p).ok());
-    // Una versión que pide permisos nuevos no hereda la aprobación anterior.
+    // Una versión que pide permisos nuevos, o cuyo contenido cambió, no hereda la aprobación anterior.
     let approved: BTreeSet<String> = previous.as_ref().map(|(_, a)| serde_json::from_str(a).unwrap_or_default()).unwrap_or_default();
-    let keep: BTreeSet<String> = approved.intersection(&m.sensitive()).cloned().collect();
+    let keep = carried_approvals(&approved, prior.as_ref(), m);
+    let renewed = !approved.is_empty() && keep.is_empty() && prior.as_ref().is_some_and(|p| content_digest(p) != content_digest(m));
     let previous_json = prior.filter(|p| p.source.commit != m.source.commit).map(|p| serde_json::to_string(&p)).transpose().map_err(err)?;
     conn.execute("INSERT INTO extensions(id,manifest,enabled,approved,previous,error) VALUES(?1,?2,1,?3,?4,NULL)
         ON CONFLICT(id) DO UPDATE SET manifest=excluded.manifest, approved=excluded.approved,
           previous=coalesce(excluded.previous, extensions.previous), error=NULL",
         params![m.id, serde_json::to_string(m).map_err(err)?, serde_json::to_string(&keep).map_err(err)?, previous_json]).map_err(err)?;
     let new: Vec<String> = m.sensitive().difference(&keep).cloned().collect();
-    log(conn, &m.id, action, &format!("{} @ {}{}", m.version, &m.source.commit[..m.source.commit.len().min(12)],
+    log(conn, &m.id, action, &format!("{} @ {}{}{}", m.version, &m.source.commit[..m.source.commit.len().min(12)],
+        if renewed { " · el contenido cambió: la aprobación anterior no se reutiliza" } else { "" },
         if new.is_empty() { String::new() } else { format!(" · requiere aprobar {}", new.join(", ")) })).map_err(err)
 }
 
@@ -1198,7 +1215,7 @@ pub fn extensions_rollback(app: AppHandle, id: String) -> CmdResult<()> {
     if !previous.files.iter().all(|f| read_bytes_ok(&version_dir(&store, &previous), f)) {
         return Err("la versión anterior ya no está íntegra en el almacén".into());
     }
-    let keep: BTreeSet<String> = item.approved.intersection(&previous.sensitive()).cloned().collect();
+    let keep = carried_approvals(&item.approved, Some(&item.manifest), &previous);
     conn.execute("UPDATE extensions SET manifest=?2, previous=?3, approved=?4 WHERE id=?1",
         params![id, serde_json::to_string(&previous).map_err(err)?, serde_json::to_string(&item.manifest).map_err(err)?, serde_json::to_string(&keep).map_err(err)?]).map_err(err)?;
     log(&conn, &id, "rollback", &format!("{} -> {}", item.manifest.version, previous.version)).map_err(err)

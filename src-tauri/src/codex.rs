@@ -63,6 +63,15 @@ fn thread_params(cwd: &str, direct: bool, rules: &str) -> Value {
     params
 }
 
+/// Si un error de `thread/resume` permite sustituir el hilo guardado por uno nuevo.
+/// Un fallo temporal (timeout, error del servidor) o un RPC cerrado conservan la
+/// identidad, también en el PM (F39). Solo se sustituye un hilo del que el
+/// proveedor ya no tiene registro; en una sesión directa, además, sin historial.
+fn replace_after_resume_error(direct: bool, has_history: bool, error: &str, alive: bool) -> bool {
+    let missing = error.contains("no rollout") || error.contains("thread not found") || error == "list_turns is not supported yet";
+    alive && missing && !(direct && has_history)
+}
+
 fn is_pm_codex_thread(sessions: &HashMap<String, i64>, projects: &HashMap<String, String>, thread: &str) -> bool {
     !sessions.contains_key(thread) && projects.contains_key(thread)
 }
@@ -677,9 +686,7 @@ impl Codex {
                         "SELECT EXISTS(SELECT 1 FROM task_runs WHERE scope=?1 AND turn IS NOT NULL)",
                         [id], |r| r.get(0),
                     ).map_err(err)?;
-                    // Solo sustituimos un hilo sin historial del que el proveedor ya no tiene registro.
-                    let missing = e.contains("no rollout") || e.contains("thread not found") || e == "list_turns is not supported yet";
-                    if (session.is_some() && (has_history || !missing)) || !rpc.alive() {
+                    if !replace_after_resume_error(session.is_some(), has_history, &e, rpc.alive()) {
                         return Err(e);
                     }
                 }
@@ -1191,6 +1198,21 @@ mod tests {
         let limits = read_rate_limits(&rpc).unwrap();
         assert_eq!(limits["ordinaryUsageAllowed"], false);
         assert!(limits["primary"].is_null());
+    }
+
+    #[test]
+    fn f39_a_temporary_resume_error_keeps_the_pm_thread() {
+        let timeout = "el proveedor no respondió a thread/resume";
+        // PM (sin sesión directa) con RPC vivo: antes se sustituía el hilo.
+        assert!(!replace_after_resume_error(false, true, timeout, true));
+        assert!(!replace_after_resume_error(false, false, "[-32603] internal error", true));
+        // Controles que ya conservaban la identidad.
+        assert!(!replace_after_resume_error(true, true, timeout, true));
+        assert!(!replace_after_resume_error(true, true, "no rollout found for thread", true));
+        assert!(!replace_after_resume_error(false, false, "no rollout found for thread", false));
+        // Un hilo que el proveedor ya no conoce sigue pudiendo sustituirse.
+        assert!(replace_after_resume_error(true, false, "thread not found: t1", true));
+        assert!(replace_after_resume_error(false, false, "no rollout found for thread", true));
     }
 
     #[test]

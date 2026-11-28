@@ -329,3 +329,10 @@ test('F11: sin revisión no se presenta como confirmado sobre HEAD', () => {
   assert.deepEqual(testsSummary([hrun(1, 'test', 'passed', null)], 'H', false, 0), { status: 'blocked', detail: 'sin revisión' });
   assert.deepEqual(testsSummary([hrun(1, 'test', 'passed', 'OLD')], 'H', false, 0), { status: 'blocked', detail: 'obsoleta' });
 });
+
+test('F11: un fallo de otra revisión se marca obsoleto, no vigente ni correcto', () => {
+  const runs = [hrun(3, 'diff', 'passed'), hrun(2, 'test', 'failed', 'OLD')];
+  assert.deepEqual(testsSummary(runs, 'H', false, 0), { status: 'blocked', detail: 'obsoleta · falló en otra revisión' });
+  // El mismo fallo sobre HEAD con cambios sin confirmar sigue siendo un fallo.
+  assert.deepEqual(testsSummary([hrun(2, 'test', 'failed')], 'H', true, 0), { status: 'failed', detail: '1 falló' });
+});

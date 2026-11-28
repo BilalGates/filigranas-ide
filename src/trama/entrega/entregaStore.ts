@@ -556,7 +556,12 @@ export function projectFilePath(project: string, path: string): string {
 export function testsSummary(runs: HealthRun[], headSha: string | null, dirty: boolean, openFindingsCount: number): { status: StageStatus; detail: string } {
   const latest = latestPerTool(runs);
   if (!latest.length) return { status: 'pending', detail: 'sin ejecutar' };
-  const failed = latest.filter((r) => r.outcome === 'failed').length;
+  // Un fallo de otra revisión no se da por vigente ni se oculta: se marca obsoleto (F11).
+  const current = (r: HealthRun) => !headSha || !r.revision || r.revision === headSha;
+  const failed = latest.filter((r) => r.outcome === 'failed' && current(r)).length;
+  if (latest.some((r) => r.outcome === 'failed' && !current(r)) && failed === 0 && openFindingsCount === 0) {
+    return { status: 'blocked', detail: 'obsoleta · falló en otra revisión' };
+  }
   if (failed > 0 || openFindingsCount > 0) {
     return { status: 'failed', detail: openFindingsCount > 0 ? `${openFindingsCount} hallazgos` : failed === 1 ? '1 falló' : `${failed} fallaron` };
   }

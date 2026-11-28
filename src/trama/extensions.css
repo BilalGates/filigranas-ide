@@ -2,6 +2,7 @@
 .tr-root .ext { display: grid; gap: 12px; max-width: 900px; }
 .tr-root .ext-tabs { justify-self: start; }
 .tr-root .ext-status { margin: 0; }
+.tr-root .ext-scope-note { margin: 0; display: flex; gap: 6px; align-items: center; color: var(--amber); font-size: 12px; }
 .tr-root .ext-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .tr-root .ext-list { list-style: none; margin: 0; padding: 0; display: grid; }
 .tr-root .ext-item { border-bottom: 1px solid var(--line); }

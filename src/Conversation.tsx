@@ -501,7 +501,7 @@ function encodeAttachment(item: DraftAttachment): Promise<ChatAttachment> {
 }
 
 /** Caja de mensaje con selector unificado, modo de trabajo, ↩ para enviar y ⌘. para interrumpir. */
-export function Composer({ disabled, running, sessionPaused = false, efforts = [], effort = '', onEffort, model, topExtra, extra, context, permission, onSend, onInterrupt, placeholder, draftKey, assist }: ComposerProps) {
+export function Composer({ disabled, running, sessionPaused = false, efforts = [], effort = '', onEffort, model, topExtra, attachExtra, extra, context, permission, onSend, onInterrupt, placeholder, draftKey, assist }: ComposerProps) {
   const area = useRef<HTMLTextAreaElement>(null);
   const ghostEl = useRef<HTMLDivElement>(null);
   const fitArea = () => {
@@ -926,6 +926,8 @@ export function Composer({ disabled, running, sessionPaused = false, efforts = [
             {assistOn && <button className="menu-item" type="button" disabled={improving || !assistSettings?.ai}
               title={assistSettings?.ai ? 'Reformula el texto con el contexto del proyecto, sin enviarlo' : 'Activa la generación con IA en Ajustes › Compositor inteligente'}
               onClick={() => { setAttachMenu(false); improvePrompt(); }}>Mejorar prompt <span className="kbd">{shortcut('⌘⇧I')}</span></button>}
+            {/* Entradas propias de la superficie (capacidades y tipo de trabajo de la sesión, F18). */}
+            {attachExtra?.(() => setAttachMenu(false))}
           </div>}
         </div>
         {attachments.length > 0 && (

@@ -616,30 +616,74 @@ fn still_authorized(conn: &Connection, captured: &Settings) -> bool {
     settings(conn).is_ok_and(|current| current.mode != Mode::Local && current.mode == captured.mode && current.model == captured.model)
 }
 
-pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::Role) -> CmdResult<(String, Trace)> {
+/// Por qué una observación de salud no habilita al proveedor: distingue la desconexión
+/// observada del estado desconocido o vencido (F26).
+fn health_exclusion(health: &crate::providers::Health, now: i64) -> Option<&'static str> {
+    match health.connected {
+        Some(false) => Some("desconectado"),
+        None => Some("estado desconocido"),
+        Some(true) if now-health.observed_at > crate::providers::HEALTH_TTL => Some("estado vencido"),
+        Some(true) => None,
+    }
+}
+
+/// Renueva de forma acotada la salud vencida de Claude/Codex antes de elegir, con las
+/// comprobaciones locales de sus CLI. Sin el bloqueo de la base durante la comprobación;
+/// el resultado se guarda aunque sea desconocido para no repetirla en cada delegación.
+fn refresh_stale_health(db: &Mutex<Connection>, now: i64, refresh: &(dyn Fn(&str) -> Option<bool> + Sync)) -> CmdResult<()> {
+    let stale: Vec<crate::providers::Health> = {
+        let conn = db.lock().map_err(err)?;
+        ["claude","codex"].iter().map(|id| crate::providers::health(&conn,id))
+            .filter(|h| now-h.observed_at > crate::providers::HEALTH_TTL).collect()
+    };
+    if stale.is_empty() { return Ok(()); }
+    let observed: Vec<Option<bool>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = stale.iter().map(|h| scope.spawn(|| refresh(&h.id))).collect();
+        handles.into_iter().map(|h| h.join().unwrap_or(None)).collect()
+    });
+    let conn = db.lock().map_err(err)?;
+    for (old, connected) in stale.into_iter().zip(observed) {
+        crate::providers::store(&conn, &crate::providers::Health { connected, observed_at: now, ..old })?;
+    }
+    Ok(())
+}
+
+type Candidate = (String,u32,i64,Value,bool);
+
+/// Candidatos del router automático; el error enumera por qué se excluyó cada proveedor.
+fn local_candidates(conn: &Connection, now: i64) -> CmdResult<Vec<Candidate>> {
     use rusqlite::OptionalExtension;
+    let mut candidates = Vec::new();
+    let mut excluded = Vec::new();
+    for provider in &crate::providers::PROVIDERS {
+        let health = crate::providers::health(conn,provider.id);
+        if let Some(reason) = health_exclusion(&health, now) { excluded.push(format!("{}: {reason}",provider.id)); continue; }
+        let active: u32 = crate::runs::provider_active(conn,provider.id,None).map_err(err)?;
+        if active >= crate::providers::concurrency_limit(conn,provider.id) { excluded.push(format!("{}: sin cupo",provider.id)); continue; }
+        let last: Option<(String,Option<i64>)> = conn.query_row("SELECT outcome,ended_ms FROM task_runs WHERE provider=?1 ORDER BY id DESC LIMIT 1",[provider.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
+        let previous_quota = last.as_ref().is_some_and(|(outcome,_)|outcome=="paused_quota") || health.quota_model.is_some();
+        let recent_quota = health.quota_observed_at.is_some_and(|at|now-at<1800)
+            || last.as_ref().is_some_and(|(outcome,ended)|outcome=="paused_quota" && ended.is_some_and(|at|now*1000-at<1_800_000));
+        if recent_quota { excluded.push(format!("{}: cuota agotada recientemente",provider.id)); continue; }
+        let latest: i64 = conn.query_row("SELECT coalesce(max(id),0) FROM task_runs WHERE provider=?1",[provider.id],|r|r.get(0)).map_err(err)?;
+        candidates.push((provider.id.to_owned(),active,latest,health.config,previous_quota));
+    }
+    if candidates.is_empty() {
+        return Err(format!("No hay proveedores autenticados, con estado reciente y capacidad disponible ({}). Comprueba Modelos y herramientas.",excluded.join("; ")));
+    }
+    candidates.sort_by_key(|(_,active,latest,_,previous_quota)|(*previous_quota,*active,*latest));
+    Ok(candidates)
+}
+
+pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::Role) -> CmdResult<(String, Trace)> {
     let mut trace = Trace { source:"local".into(), reason:Some("Proveedor elegido explícitamente por el coordinador".into()), ..Trace::default() };
     if requested != "auto" { trace.selected_provider = Some(requested.into()); return Ok((requested.into(),trace)); }
-    let (settings, mut candidates) = {
+    refresh_stale_health(&state.db, crate::providers::now(), &crate::tools::cli_connected)?;
+    let (settings, candidates) = {
         let conn = state.db.lock().map_err(err)?;
-        let mut candidates = Vec::new();
-        for provider in &crate::providers::PROVIDERS {
-            let health = crate::providers::health(&conn,provider.id);
-            if health.connected != Some(true) || crate::providers::now()-health.observed_at > 1800 { continue; }
-            let active: u32 = crate::runs::provider_active(&conn,provider.id,None).map_err(err)?;
-            if active >= crate::providers::concurrency_limit(&conn,provider.id) { continue; }
-            let last: Option<(String,Option<i64>)> = conn.query_row("SELECT outcome,ended_ms FROM task_runs WHERE provider=?1 ORDER BY id DESC LIMIT 1",[provider.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
-            let previous_quota = last.as_ref().is_some_and(|(outcome,_)|outcome=="paused_quota") || health.quota_model.is_some();
-            let recent_quota = health.quota_observed_at.is_some_and(|at|crate::providers::now()-at<1800)
-                || last.as_ref().is_some_and(|(outcome,ended)|outcome=="paused_quota" && ended.is_some_and(|at|crate::providers::now()*1000-at<1_800_000));
-            if recent_quota { continue; }
-            let latest: i64 = conn.query_row("SELECT coalesce(max(id),0) FROM task_runs WHERE provider=?1",[provider.id],|r|r.get(0)).map_err(err)?;
-            candidates.push((provider.id.to_owned(),active,latest,health.config,previous_quota));
-        }
-        (settings(&conn).map_err(err)?,candidates)
+        (settings(&conn).map_err(err)?, local_candidates(&conn, crate::providers::now())?)
     };
-    candidates.sort_by_key(|(_,active,latest,_,previous_quota)|(*previous_quota,*active,*latest));
-    let mut selected = candidates.first().map(|v|v.0.clone()).ok_or("No hay proveedores autenticados, con estado reciente y capacidad disponible. Comprueba Modelos y herramientas.")?;
+    let mut selected = candidates[0].0.clone();
     trace.reason = Some("Selección local entre proveedores conectados: menor ocupación y rotación por último uso; costes y cuotas no informados permanecen desconocidos".into());
     if settings.mode != Mode::Local {
         if let Some(model) = settings.model.as_deref().filter(|m| valid_model(m)) {
@@ -855,6 +899,35 @@ mod tests {
         assert_eq!(offline.reason.as_deref(), Some("unavailable"));
         let local = classify_composer_with(&Settings { mode: Mode::Local, ..settings }, &signals, |_| unreachable!());
         assert_eq!(local.reason.as_deref(), Some("local_mode"));
+    }
+
+    #[test]
+    fn f26_stale_health_is_refreshed_before_auto_routing_and_disconnection_stays_distinct() {
+        use crate::providers::{store, Health};
+        let db = Mutex::new(crate::db::open(std::path::Path::new(":memory:")).unwrap());
+        let t0 = 1_000_000;
+        let now = t0 + 31 * 60;
+        {
+            let conn = db.lock().unwrap();
+            store(&conn, &Health { id: "claude".into(), connected: Some(true), observed_at: t0, ..Health::default() }).unwrap();
+            store(&conn, &Health { id: "codex".into(), connected: Some(false), observed_at: now, ..Health::default() }).unwrap();
+            let error = local_candidates(&conn, now).unwrap_err();
+            assert!(error.contains("claude: estado vencido"), "{error}");
+            assert!(error.contains("codex: desconectado"), "{error}");
+            assert!(error.contains("agy: estado desconocido"), "{error}");
+        }
+        let asked = Mutex::new(Vec::new());
+        refresh_stale_health(&db, now, &|id| { asked.lock().unwrap().push(id.to_owned()); Some(true) }).unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["claude"], "solo se renueva lo vencido; la desconexión reciente se respeta");
+        let conn = db.lock().unwrap();
+        let candidates = local_candidates(&conn, now).unwrap();
+        assert_eq!(candidates.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["claude"]);
+        assert_eq!(crate::providers::health(&conn, "claude").observed_at, now);
+        drop(conn);
+        let later = now + 31 * 60;
+        refresh_stale_health(&db, later, &|_| Some(false)).unwrap();
+        let error = local_candidates(&db.lock().unwrap(), later).unwrap_err();
+        assert!(error.contains("claude: desconectado") && error.contains("codex: desconectado"), "{error}");
     }
 
     #[test]

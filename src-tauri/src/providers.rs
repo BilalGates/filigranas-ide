@@ -44,9 +44,16 @@ pub fn health(conn: &rusqlite::Connection, id: &str) -> Health {
         .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| Health {id:id.into(), ..Health::default()})
 }
 
+/// Segundos tras los que una observación de salud deja de considerarse reciente.
+pub const HEALTH_TTL: i64 = 1800;
+
+pub fn store(conn: &rusqlite::Connection, value: &Health) -> CmdResult<()> {
+    db::set_setting(conn, &format!("provider-health:{}", value.id), &serde_json::to_string(value).map_err(err)?).map_err(err)
+}
+
 pub fn observe(app: &AppHandle, value: Health) -> CmdResult<()> {
     let state = app.state::<AppState>();
-    db::set_setting(&*state.db.lock().map_err(err)?, &format!("provider-health:{}", value.id), &serde_json::to_string(&value).map_err(err)?).map_err(err)?;
+    store(&*state.db.lock().map_err(err)?, &value)?;
     let _ = app.emit("provider-health", &value);
     Ok(())
 }
@@ -110,7 +117,7 @@ pub fn overview(state: &AppState) -> CmdResult<String> {
         let health=health(&conn,provider.id);
         let active: u32 = crate::runs::provider_active(&conn,provider.id,None).map_err(err)?;
         let last: Option<String>=conn.query_row("SELECT outcome FROM task_runs WHERE provider=?1 ORDER BY id DESC LIMIT 1",[provider.id],|r|r.get(0)).optional().map_err(err)?;
-        items.push(json!({"provider":provider,"connected":health.connected,"observedAt":health.observed_at,"stale":now()-health.observed_at>1800,
+        items.push(json!({"provider":provider,"connected":health.connected,"observedAt":health.observed_at,"stale":now()-health.observed_at>HEALTH_TTL,
             "options":health.config,"models":match provider.id {"codex"=>&codex_models,"claude"=>&claude_models,_=>&Value::Null},"capabilities":health.capabilities,"lastQuotaModel":health.quota_model,"quotaObservedAt":health.quota_observed_at,"lastOutcome":last,
             "activeExecutions":active,"concurrencyLimit":concurrency_limit(&conn,provider.id),"cost":null,"aggregateQuota":null}));
     }

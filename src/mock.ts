@@ -696,7 +696,13 @@ mockIPC(
       case 'brain_propose': {
         const draft = { ...a.draft, share: false };
         const existing = mockBrainInferences.find((entry) => entry.project === a.project && entry.draft.title === draft.title);
-        if (existing) return existing.id;
+        if (existing) {
+          // Igual que el backend (F40): mismo enunciado con otro contenido no se da por guardado.
+          if (JSON.stringify(existing.draft) !== JSON.stringify(draft)) {
+            fail('Ya hay una inferencia pendiente con ese enunciado y otro contenido. No se ha guardado: cambia el enunciado o edita la existente.');
+          }
+          return existing.id;
+        }
         const id = mockInferenceId++;
         mockBrainInferences.push({ id, draft, project: a.project, created: Math.floor(Date.now() / 1000) });
         return id;

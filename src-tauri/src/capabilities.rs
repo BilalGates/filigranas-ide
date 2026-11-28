@@ -190,7 +190,10 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            ext TEXT NOT NULL, verdict TEXT NOT NULL, note TEXT, revision TEXT,
            at INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY(run_id, ext)
          );",
-    )
+    )?;
+    // Ejecución que llevó el bloque completo (F10): solo cuenta como entregado
+    // cuando esa ejecución terminó bien.
+    db::add_columns(conn, "capability_context", &[("run_id", "INTEGER")])
 }
 
 fn log(conn: &Connection, ext: &str, action: &str, detail: &str) -> rusqlite::Result<()> {
@@ -815,8 +818,13 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
     let built = build(store, conn, &res, role, &methods, is_acp, subsession)?;
     let hash = hex(built.text.as_bytes());
     let provider_key = format!("{}:{}", s.engine, s.provider_session);
-    let previous: Option<(String, String, i64)> = conn.query_row("SELECT provider_key, hash, turns FROM capability_context WHERE session_id=?1", [s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(err)?;
-    let repeat = previous.as_ref().is_some_and(|(key, h, turns)| *key == provider_key && *h == hash && *turns < REFRESH_TURNS && !s.provider_session.is_empty());
+    // El bloque completo solo se da por entregado si la ejecución que lo llevó
+    // terminó completada (F10): un fallo de arranque o de escritura antes de
+    // entregarlo obliga a inyectarlo entero en el siguiente intento.
+    let previous: Option<(String, String, i64, bool)> = conn.query_row(
+        "SELECT c.provider_key, c.hash, c.turns, EXISTS(SELECT 1 FROM task_runs r WHERE r.id=c.run_id AND r.outcome='completed')
+         FROM capability_context c WHERE c.session_id=?1", [s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(err)?;
+    let repeat = previous.as_ref().is_some_and(|(key, h, turns, delivered)| *delivered && *key == provider_key && *h == hash && *turns < REFRESH_TURNS && !s.provider_session.is_empty());
     let block = if repeat {
         format!("Contexto administrado sin cambios desde el turno anterior (huella {}).", &hash[..12])
     } else {
@@ -825,8 +833,8 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
     if repeat {
         conn.execute("UPDATE capability_context SET turns=turns+1 WHERE session_id=?1", [s.id]).map_err(err)?;
     } else {
-        conn.execute("INSERT INTO capability_context(session_id,provider_key,hash,turns) VALUES(?1,?2,?3,0)
-            ON CONFLICT(session_id) DO UPDATE SET provider_key=excluded.provider_key, hash=excluded.hash, turns=0", params![s.id, provider_key, hash]).map_err(err)?;
+        conn.execute("INSERT INTO capability_context(session_id,provider_key,hash,turns,run_id) VALUES(?1,?2,?3,0,?4)
+            ON CONFLICT(session_id) DO UPDATE SET provider_key=excluded.provider_key, hash=excluded.hash, turns=0, run_id=excluded.run_id", params![s.id, provider_key, hash, run]).map_err(err)?;
     }
     for c in &built.choices {
         conn.execute("INSERT OR REPLACE INTO capability_runs(run_id,ext,name,version,commit_sha,policy,origin,state,reason,hash,tokens,kind,role)

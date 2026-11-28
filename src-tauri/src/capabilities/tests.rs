@@ -224,6 +224,28 @@ fn unchanged_context_is_not_repeated_and_a_new_provider_session_gets_it_again() 
 }
 
 #[test]
+fn f10_context_prepared_for_a_turn_that_failed_before_delivery_is_injected_again() {
+    let f = Fixture::new();
+    let (m, bytes) = manifest("mini", &["senior"], &["implementacion"], "mandatory", "Cuerpo largo de la extensión");
+    f.install(&m, &bytes);
+    let s = f.session("claude", Role::Senior);
+    // Primer turno: el bloque se prepara, pero el arranque o la escritura fallan
+    // antes de entregarlo; el envío marca la ejecución como fallida.
+    let failed = f.open_turn(&s, "Implementa A");
+    crate::runs::finish(&f.conn, failed, "failed").unwrap();
+    let (retry, _) = f.turn(&s, "Implementa A");
+    assert!(retry.contains("Cuerpo largo") && !retry.contains("sin cambios"), "el reintento recibe el bloque completo");
+    // Control positivo: tras una entrega completada el bloque no se repite.
+    let (next, _) = f.turn(&s, "Implementa B");
+    assert!(!next.contains("Cuerpo largo") && next.contains("sin cambios"));
+    // Un reintento que falla con «sin cambios» no invalida la entrega anterior.
+    let failed = f.open_turn(&s, "Implementa C");
+    crate::runs::finish(&f.conn, failed, "failed").unwrap();
+    let (after, _) = f.turn(&s, "Implementa C");
+    assert!(after.contains("sin cambios"));
+}
+
+#[test]
 fn acp_sessions_receive_the_fundamental_policies_first() {
     let f = Fixture::new();
     let mut s = f.session("agy", Role::Senior);

@@ -516,27 +516,41 @@ pub fn session_permission_mode(state: State<AppState>, id: Option<i64>, project:
 #[tauri::command]
 pub fn session_restore_permission_mode(state: State<AppState>, id: Option<i64>, project: Option<String>, mode: String) -> CmdResult<String> {
     let saved = Mode::parse(&mode).ok_or("nivel de permisos no válido")?;
-    let effective = match (id, project) {
-        (Some(id), _) => {
-            let effective = state.permissions.restore(Scope::Session(id), saved)?;
-            // Igual que al fijar el nivel: los hijos no quedan por encima y el PM Claude
-            // sincroniza el ámbito de proyecto, siempre sin elevar lo ya reducido.
-            let conn = state.db.lock().map_err(err)?;
-            for child in descendants(&conn, id)? { state.permissions.cap(child, effective)?; }
-            if crate::chat::is_pm(&conn, id).map_err(err)? {
-                if let Some(session) = crate::db::session(&conn, id).map_err(err)? {
-                    state.permissions.restore(Scope::Project(session.project), effective)?;
-                }
-            }
-            effective
-        }
-        (None, Some(project)) => {
-            let path = crate::workspace::project_path(&*state.db.lock().map_err(err)?, &project)?;
-            state.permissions.restore(Scope::Project(path), saved)?
-        }
+    let conn = state.db.lock().map_err(err)?;
+    let path = match (id, project) {
+        (Some(_), _) => None,
+        (None, Some(project)) => Some(crate::workspace::project_path(&conn, &project)?),
         (None, None) => return Err("falta la sesión o el proyecto".into()),
     };
-    Ok(effective.as_str().to_string())
+    Ok(restore_mode(&state.permissions, &conn, id, path, saved)?.as_str().to_string())
+}
+
+/// Igual que al fijar el nivel: los hijos no quedan por encima, y el PM Claude y el
+/// ámbito de su proyecto se sincronizan en ambos sentidos, siempre sin elevar lo reducido.
+fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, project_path: Option<String>, saved: Mode) -> CmdResult<Mode> {
+    match (id, project_path) {
+        (Some(id), _) => {
+            let effective = modes.restore(Scope::Session(id), saved)?;
+            for child in descendants(conn, id)? { modes.cap(child, effective)?; }
+            if crate::chat::is_pm(conn, id).map_err(err)? {
+                if let Some(session) = crate::db::session(conn, id).map_err(err)? {
+                    modes.restore(Scope::Project(session.project), effective)?;
+                }
+            }
+            Ok(effective)
+        }
+        (None, Some(path)) => {
+            let effective = modes.restore(Scope::Project(path.clone()), saved)?;
+            // Tras reiniciar puede montarse solo la vista del proyecto (PM Codex): el PM
+            // Claude y sus hijos reciben el mismo nivel efectivo que el setter les daría.
+            if let Some(pm) = crate::chat::pm_id(conn, &path).map_err(err)? {
+                let pm_mode = modes.restore(Scope::Session(pm), effective)?;
+                for child in descendants(conn, pm)? { modes.cap(child, pm_mode)?; }
+            }
+            Ok(effective)
+        }
+        (None, None) => Err("falta la sesión o el proyecto".into()),
+    }
 }
 
 #[tauri::command]
@@ -648,6 +662,32 @@ mod tests {
         modes.set(Scope::Session(12), Mode::Auto).unwrap();
         assert_eq!(modes.restore(Scope::Session(12), Mode::Ask).unwrap(), Mode::Ask);
         assert_eq!(modes.restore(Scope::Session(99), Mode::Full).unwrap(), Mode::Full);
+    }
+
+    #[test]
+    fn f03_restore_command_syncs_children_and_the_claude_pm() {
+        let dir = tmp();
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        crate::chat::migrate(&conn).unwrap();
+        let project = dir.to_string_lossy().into_owned();
+        let pm = crate::db::create_session(&conn, &project, "claude", "pm", &["PM"]).unwrap().id;
+        let child = crate::db::create_session(&conn, &project, "claude", "c", &["Hijo"]).unwrap().id;
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2", [pm, child]).unwrap();
+        conn.execute("INSERT INTO project_manager_claude(project,session_id,active) VALUES(?1,?2,1)", rusqlite::params![project, pm]).unwrap();
+        // Tras reiniciar solo se monta la vista del proyecto (PM Codex) con Solo lectura:
+        // el PM Claude y su hijo no quedan en el nivel por defecto ni por encima.
+        let modes = Modes::default();
+        modes.set(Scope::Session(child), Mode::Full).unwrap();
+        assert_eq!(restore_mode(&modes, &conn, None, Some(project.clone()), Mode::ReadOnly).unwrap(), Mode::ReadOnly);
+        assert_eq!(modes.get(pm), Mode::ReadOnly);
+        assert_eq!(modes.get(child), Mode::ReadOnly);
+        // Desde la sesión PM: recorta al hijo y no eleva el ámbito de proyecto ya reducido.
+        let modes = Modes::default();
+        modes.set(Scope::Project(project.clone()), Mode::Ask).unwrap();
+        modes.set(Scope::Session(child), Mode::Full).unwrap();
+        assert_eq!(restore_mode(&modes, &conn, Some(pm), None, Mode::Auto).unwrap(), Mode::Auto);
+        assert_eq!(modes.get(child), Mode::Auto);
+        assert_eq!(modes.restore(Scope::Project(project.clone()), Mode::Full).unwrap(), Mode::Ask);
     }
 
     #[test]

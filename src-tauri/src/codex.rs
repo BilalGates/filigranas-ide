@@ -694,7 +694,10 @@ impl Codex {
                     // explícita, con las rondas archivadas y pasadas al hilo nuevo.
                     if session.is_none() && has_history {
                         drop(conn);
-                        carried = crate::chat::archive_lost_thread(&mut *state.db.lock().map_err(err)?, path, id)? > 0;
+                        // Idempotente: si un intento anterior ya archivó y falló al crear el hilo,
+                        // el historial archivado se vuelve a pasar igualmente.
+                        crate::chat::archive_lost_thread(&mut *state.db.lock().map_err(err)?, path, id)?;
+                        carried = true;
                     }
                 }
             }

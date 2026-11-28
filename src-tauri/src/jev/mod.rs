@@ -729,7 +729,8 @@ pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::R
 }
 
 pub fn assign_provider(conn: &Connection, session: i64, parent: &str, trace: &Trace) -> CmdResult<()> {
-    conn.execute("INSERT INTO provider_assignments(session_id,parent_scope,trace) VALUES(?1,?2,?3)",rusqlite::params![session,parent,serde_json::to_string(trace).map_err(err)?]).map_err(err)?;
+    // Al retomar un intento (F27) se conserva la traza original de la elección.
+    conn.execute("INSERT INTO provider_assignments(session_id,parent_scope,trace) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",rusqlite::params![session,parent,serde_json::to_string(trace).map_err(err)?]).map_err(err)?;
     Ok(())
 }
 

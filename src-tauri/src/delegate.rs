@@ -354,7 +354,13 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
     let paths=validate_side_effects(&*state.db.lock().map_err(err)?,project,kind.as_deref(),&capabilities,args)?;
     // Retomar un intento que falló a mitad (F27): se reutilizan su tarea y su sesión.
     let resumed=match args["sesion"].as_str().filter(|q|!q.trim().is_empty()) {
-        Some(query)=>Some(resume_target(&*state.db.lock().map_err(err)?,project,parent,query)?),
+        Some(query)=>{
+            let target=resume_target(&*state.db.lock().map_err(err)?,project,parent,query)?;
+            if requested!="auto" && requested!=target.0.engine {
+                return Err(format!("la sesión #{} es de {}: al retomarla no se puede cambiar de agente",target.0.id,label(&target.0.engine)));
+            }
+            Some(target)
+        }
         None=>None,
     };
     let (session,task,engine,route)=match resumed {
@@ -403,7 +409,7 @@ fn late_failure(task: i64, session: i64, error: &str) -> String {
 /// abierta, ligada a una tarea y sin ningún turno todavía.
 fn resume_target(conn: &rusqlite::Connection, project: &str, parent: Option<i64>, query: &str) -> CmdResult<(db::Session, i64)> {
     let list=db::sessions(conn,project).map_err(err)?;
-    let session=find_project_session(&list,query).filter(|s|s.parent_session==parent).cloned()
+    let session=find_project_session(&list,query).filter(|s|s.parent_session==parent && s.delegated_by_pm).cloned()
         .ok_or("no hay una sesión abierta con ese nombre creada por esta conversación")?;
     let task=crate::tasks::linked(conn,session.id).map_err(err)?.ok_or("esa sesión no pertenece a ninguna delegación")?;
     let turns:i64=conn.query_row("SELECT count(*) FROM task_runs WHERE session_id=?1",[session.id],|r|r.get(0)).map_err(err)?;
@@ -507,8 +513,12 @@ mod tests {
         let conn=db::open(std::path::Path::new(":memory:")).unwrap();
         let parent=db::create_session(&conn,"/a","claude","pm",&["PM"]).unwrap().id;
         let child=db::create_session(&conn,"/a","claude","hija",&["Hija"]).unwrap().id;
-        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2",[parent,child]).unwrap();
+        db::set_session_delegated_by_pm(&conn,child,Some(parent),Some("Hija")).unwrap();
         conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(5,'/a','T','g','c','normal','low','ready');").unwrap();
+        // El intento original ya registró su proveedor: retomarlo no choca con esa fila.
+        let trace=crate::jev::Trace::default();
+        crate::jev::assign_provider(&conn,child,"pm",&trace).unwrap();
+        crate::jev::assign_provider(&conn,child,"pm",&trace).unwrap();
         crate::tasks::link(&conn,"/a",5,child).unwrap();
         // El error tardío identifica tarea y sesión y cómo retomarlas, sin borrarlas.
         let message=late_failure(5,child,"la ruta es un enlace simbólico");
@@ -519,8 +529,13 @@ mod tests {
         // Solo desde la conversación que la creó y mientras no haya recibido su encargo.
         assert!(resume_target(&conn,"/a",None,&child.to_string()).is_err());
         let other=db::create_session(&conn,"/a","claude","suelta",&["Suelta"]).unwrap().id;
-        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2",[parent,other]).unwrap();
+        db::set_session_delegated_by_pm(&conn,other,Some(parent),Some("Suelta")).unwrap();
         assert!(resume_target(&conn,"/a",Some(parent),&other.to_string()).unwrap_err().contains("ninguna delegación"));
+        // Una sesión creada a mano bajo el padre, con tarea, no se puede «retomar» como delegación.
+        let manual=db::create_session(&conn,"/a","claude","manual",&["Manual"]).unwrap().id;
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2",[parent,manual]).unwrap();
+        crate::tasks::link(&conn,"/a",5,manual).ok();
+        assert!(resume_target(&conn,"/a",Some(parent),&manual.to_string()).is_err());
         crate::runs::prepare(&conn,"/a",&crate::runs::session_scope(child),"claude",Some(child),Some(5),"p",false).unwrap();
         assert!(resume_target(&conn,"/a",Some(parent),&child.to_string()).unwrap_err().contains("continuar_sesion"));
     }

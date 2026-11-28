@@ -306,12 +306,12 @@ pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64>
     Ok(id)
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Rol ejecutor admitido para una tarea: el mismo registro que ofrece el PM y la UI, salvo `pm` (F06).
 pub fn executor_role(key: &str) -> Option<crate::skills::Role> {
     crate::skills::Role::parse(key).filter(|r| *r != crate::skills::Role::Pm)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn delegation(conn: &mut Connection, project: &str, parent: Option<i64>, title: &str, goal: &str, prompt: &str, agent: &str, role: &str) -> CmdResult<i64> {
     if let Some(parent)=parent { task_in(conn,project,parent)?; }
     let plan=create_plan(conn,project,PlanInput{title:title.into(),goal:goal.into(),criteria:"Validar el objetivo delegado y registrar el resultado comprobado.".into()})?;

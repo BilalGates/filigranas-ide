@@ -269,3 +269,31 @@ test('entregaStore aísla completamente el estado entre proyectos', () => {
   assert.equal(b.selectedCommit, null);
   assert.equal(b.historyScope, 'all');
 });
+
+test('F36: el detalle de otra PR no se ofrece bajo la PR seleccionada', async () => {
+  const { prDetailForSelection } = await import('../src/trama/entrega/prIdentity.ts');
+  const detailA = { number: 101, branch: 'feature-A', title: 'A' } as unknown as Parameters<typeof prDetailForSelection>[0];
+  const selectedB = { number: 202, branch: 'feature-B' };
+  const selectedA = { number: 101, branch: 'feature-A' };
+  assert.equal(prDetailForSelection(detailA, selectedB), null);
+  assert.equal(prDetailForSelection(detailA, { number: 101, branch: 'feature-B' }), null);
+  assert.equal(prDetailForSelection(detailA, null), null);
+  assert.equal(prDetailForSelection(null, selectedA), null);
+  // Control positivo: el detalle de la PR seleccionada se conserva.
+  assert.equal(prDetailForSelection(detailA, selectedA), detailA);
+});
+
+test('F36: solo la última solicitud de detalle puede aplicar su respuesta', async () => {
+  const { createLatestRequestGate } = await import('../src/trama/entrega/prIdentity.ts');
+  const gate = createLatestRequestGate();
+  const tokenA = gate.begin();
+  const tokenB = gate.begin();
+  // B responde primero y A después: A ya no es vigente.
+  assert.equal(gate.isCurrent(tokenB), true);
+  assert.equal(gate.isCurrent(tokenA), false);
+  // Cambiar de proyecto o quitar la selección invalida la solicitud en vuelo.
+  gate.invalidate();
+  assert.equal(gate.isCurrent(tokenB), false);
+  const tokenC = gate.begin();
+  assert.equal(gate.isCurrent(tokenC), true);
+});

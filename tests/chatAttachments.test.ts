@@ -42,3 +42,12 @@ test('la cola junta mensajes hasta el límite de adjuntos y deja el resto', () =
   assert.deepEqual(takeBatch(queue, (n) => n, 8, 1).batch.map((q) => q.id), [1]);
   assert.equal(takeBatch([{ id: 1, text: 'a', attachments: [] }, { id: 2, text: 'b', attachments: [] }], () => 0).text, 'a\n\nb');
 });
+
+test('F12: un envío fallido solo retira su propio mensaje local', async () => {
+  const { localMessageId, withoutMessage } = await import('../src/localMessages.ts');
+  const first = localMessageId();
+  const failed = localMessageId();
+  assert.notEqual(first, failed);
+  const list = [{ id: first, text: 'pregunta enviada' }, { id: 'a1', text: 'respuesta' }, { id: failed, text: 'envío fallido' }];
+  assert.deepEqual(withoutMessage(list, failed).map((m) => m.id), [first, 'a1']);
+});

@@ -1,4 +1,5 @@
 import { pushAgentCompletion } from './trama/notifications';
+import { localMessageId, withoutMessage } from './localMessages';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -181,10 +182,12 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
   const send = (text: string, attachments: ChatAttachment[]) => {
     setSubmitted(true);
     setError(null);
-    setItems((list) => [...list, { id: `local-${Date.now()}`, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }] }]);
+    const localId = localMessageId();
+    setItems((list) => [...list, { id: localId, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }] }]);
     return coordinator.send(project, text, selectedEffort, sessionId, task?.id ?? null, attachments).catch((e) => {
       setError(String(e));
-      setItems((list) => list.filter((it) => !it.id.startsWith('local-')));
+      // Solo se retira el mensaje de este envío fallido; los anteriores siguen en la conversación (F12).
+      setItems((list) => withoutMessage(list, localId));
       throw e;
     });
   };

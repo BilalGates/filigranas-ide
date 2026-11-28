@@ -45,6 +45,12 @@ export function BranchExplorer({
     queueMicrotask(() => { if (trigger?.isConnected) trigger.focus(); });
   };
 
+  // Al abrir el menú, el foco pasa a su primera opción para que las flechas funcionen (F43).
+  useEffect(() => {
+    if (!menuBranch) return;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [menuBranch]);
+
   useEffect(() => {
     if (!menuBranch) return;
     const onDocClick = (e: MouseEvent) => {
@@ -148,6 +154,7 @@ export function BranchExplorer({
             type="button"
             className="ent-brow-more"
             aria-label={`Acciones de rama ${b.name}`}
+            aria-haspopup="menu"
             aria-expanded={isMenuOpen}
             onClick={(e) => {
               e.stopPropagation();
@@ -166,12 +173,14 @@ export function BranchExplorer({
             role="menu"
             aria-label={`Acciones para ${b.name}`}
             onKeyDown={(e) => {
-              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+              if (e.key === 'Tab') { setMenuBranch(null); return; }
+              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
               const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
               if (items.length === 0) return;
               e.preventDefault();
               const at = items.indexOf(document.activeElement as HTMLElement);
-              const next = e.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
+              const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+                : e.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
               items[next].focus();
             }}
           >

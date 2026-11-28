@@ -695,7 +695,8 @@ mockIPC(
         return mockBrainInferences.filter((entry) => entry.project === a.project);
       case 'brain_propose': {
         const draft = { ...a.draft, share: false };
-        const existing = mockBrainInferences.find((entry) => entry.project === a.project && entry.draft.title === draft.title);
+        // El backend busca por el enunciado sin espacios extremos.
+        const existing = mockBrainInferences.find((entry) => entry.project === a.project && entry.draft.title.trim() === draft.title.trim());
         if (existing) {
           // Igual que el backend (F40): mismo enunciado con otro contenido no se da por guardado.
           if (JSON.stringify(existing.draft) !== JSON.stringify(draft)) {

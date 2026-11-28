@@ -46,11 +46,12 @@ export function AuditsView({ project, headSha, dirtyTree, runs, loadError = null
           status === 'resolved' ? 'Corregido' : 'Aceptado',
         );
       }
-      onRefresh();
     } catch (e) {
       setError(String(e));
     } finally {
       setBusyFp(null);
+      // Aunque falle a mitad, lo ya resuelto debe verse (revisión de F31).
+      onRefresh();
     }
   };
 

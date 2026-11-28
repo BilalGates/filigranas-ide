@@ -708,6 +708,8 @@ export type CleanupPreview = {
   headOid: string;
   mergeCommitOid: string | null;
   remoteBranchExists: boolean;
+  /** SHA de origin/<rama> revisado; la ejecución solo borra esa referencia (F01). */
+  remoteOid: string | null;
   localBranchExists: boolean;
   worktreePath: string | null;
   checks: CleanupCheck[];
@@ -722,7 +724,9 @@ export const deliveryAuto = {
     invoke<string>('delivery_request_autofix', { project, prNumber, headSha, failedChecks, reviewState }),
   cancelAutofix: (project: string, attemptId: number) => invoke<void>('delivery_cancel_autofix', { project, attemptId }),
   cleanupPreview: (project: string, prNumber: number) => invoke<CleanupPreview>('delivery_cleanup_preview', { project, prNumber }),
-  cleanupExecute: (project: string, prNumber: number) => invoke<CleanupOutcome>('delivery_cleanup_execute', { project, prNumber }),
+  /** `expectedRemoteOid`: SHA remoto de la vista previa ('' si no había rama remota). */
+  cleanupExecute: (project: string, prNumber: number, expectedRemoteOid: string | null) =>
+    invoke<CleanupOutcome>('delivery_cleanup_execute', { project, prNumber, expectedRemoteOid }),
 };
 
 // Herramientas externas que usa el IDE.

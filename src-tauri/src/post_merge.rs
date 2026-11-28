@@ -51,6 +51,8 @@ pub struct CleanupPreview {
     pub head_oid: String,
     pub merge_commit_oid: Option<String>,
     pub remote_branch_exists: bool,
+    /// SHA de origin/<rama> revisado (F01): solo esa referencia puede borrarse.
+    pub remote_oid: Option<String>,
     pub local_branch_exists: bool,
     pub worktree_path: Option<String>,
     pub checks: Vec<CleanupCheck>,
@@ -105,6 +107,27 @@ fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Comprueba que `oid` (rama local o remota) está integrado en la base o coincide con
+/// el SHA de la PR integrada mediante squash/rebase. Devuelve (ok, detalle).
+fn integration_of(repo: &Path, snap: &MergedPrSnapshot, is_merged: bool, base_target: &str, oid: &str, label: &str) -> (bool, String) {
+    let short = &oid[..oid.len().min(7)];
+    if is_ancestor(repo, oid, base_target) {
+        return (true, format!("El commit {label} {short} es ancestro de {}.", snap.base));
+    }
+    let same_or_behind_pr_head = !snap.head_oid.is_empty() && (oid == snap.head_oid || is_ancestor(repo, oid, &snap.head_oid));
+    let merge_commit_present = snap.merge_commit_oid.as_deref().map(|m| is_ancestor(repo, m, base_target)).unwrap_or(false);
+    if is_merged && same_or_behind_pr_head && merge_commit_present {
+        (true, format!("Commit {label} {short} coincide con el SHA integrado (squash/rebase en {}).", snap.base))
+    } else if !same_or_behind_pr_head {
+        (false, format!(
+            "La rama {label} ({short}) tiene commits más nuevos que el SHA integrado ({}): limpieza bloqueada.",
+            &snap.head_oid[..snap.head_oid.len().min(7)]
+        ))
+    } else {
+        (false, format!("No se pudo confirmar el commit de integración en origin/{}. Ejecuta fetch y vuelve a comprobar.", snap.base))
+    }
+}
+
 pub fn evaluate_cleanup_plan(
     repo: &Path,
     snap: &MergedPrSnapshot,
@@ -157,58 +180,37 @@ pub fn evaluate_cleanup_plan(
     let remote_ref = format!("refs/remotes/origin/{}", snap.branch);
     let base_remote_ref = format!("refs/remotes/origin/{}", snap.base);
     let local_oid = pr::value(repo, &["rev-parse", "--verify", "--quiet", &local_ref]).ok().filter(|s| !s.is_empty());
-    let remote_exists = pr::value(repo, &["rev-parse", "--verify", "--quiet", &remote_ref]).is_ok();
+    let remote_oid = pr::value(repo, &["rev-parse", "--verify", "--quiet", &remote_ref]).ok().filter(|s| !s.is_empty());
+    let remote_exists = remote_oid.is_some();
     let active_branch = pr::value(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().filter(|s| !s.is_empty());
     let worktree_path = worktree_for_branch(repo, &snap.branch);
 
-    // 4. Verificación de integración exacta (merge normal, squash o rebase) y ausencia de commits locales posteriores
-    let mut integration_ok = true;
-    let mut integration_detail = "La rama local ya no existe.".to_string();
-    if let Some(ref loid) = local_oid {
-        let base_target = if pr::value(repo, &["rev-parse", "--verify", "--quiet", &base_remote_ref]).is_ok() {
-            base_remote_ref.as_str()
-        } else {
-            snap.base.as_str()
-        };
-        let ancestor_of_base = is_ancestor(repo, loid, base_target);
-        if ancestor_of_base {
-            integration_detail = format!("El commit local {} es ancestro de {}.", &loid[..loid.len().min(7)], snap.base);
-        } else {
-            // Caso squash/rebase merge: la rama local NO debe tener commits posteriores al headRefOid integrado.
-            let same_or_behind_pr_head = !snap.head_oid.is_empty()
-                && (loid == &snap.head_oid || is_ancestor(repo, loid, &snap.head_oid));
-            let merge_commit_present = snap
-                .merge_commit_oid
-                .as_deref()
-                .map(|m| is_ancestor(repo, m, base_target))
-                .unwrap_or(false);
-            if is_merged && same_or_behind_pr_head && merge_commit_present {
-                integration_detail = format!(
-                    "Commit local {} coincide con el SHA integrado (squash/rebase en {}).",
-                    &loid[..loid.len().min(7)],
-                    snap.base
-                );
-            } else if !same_or_behind_pr_head {
-                integration_ok = false;
-                integration_detail = format!(
-                    "La rama local ({}) tiene commits más nuevos que el SHA integrado ({}): limpieza bloqueada.",
-                    &loid[..loid.len().min(7)],
-                    &snap.head_oid[..snap.head_oid.len().min(7)]
-                );
-            } else {
-                integration_ok = false;
-                integration_detail = format!(
-                    "No se pudo confirmar el commit de integración en origin/{}. Ejecuta fetch y vuelve a comprobar.",
-                    snap.base
-                );
-            }
-        }
-    }
+    // 4. Verificación de integración exacta (merge normal, squash o rebase) y ausencia de commits posteriores,
+    // tanto en la rama local como en la remota que se va a borrar (F01).
+    let base_target = if pr::value(repo, &["rev-parse", "--verify", "--quiet", &base_remote_ref]).is_ok() {
+        base_remote_ref.clone()
+    } else {
+        snap.base.clone()
+    };
+    let (integration_ok, integration_detail) = match local_oid {
+        Some(ref loid) => integration_of(repo, snap, is_merged, &base_target, loid, "local"),
+        None => (true, "La rama local ya no existe.".to_string()),
+    };
     checks.push(CleanupCheck {
         ok: integration_ok,
         code: "integration_verified".into(),
         label: "Integración verificada sin commits pendientes".into(),
         detail: integration_detail,
+    });
+    let (remote_ok, remote_detail) = match remote_oid {
+        Some(ref roid) => integration_of(repo, snap, is_merged, &base_target, roid, "remota"),
+        None => (true, format!("origin/{} ya no existe.", snap.branch)),
+    };
+    checks.push(CleanupCheck {
+        ok: remote_ok,
+        code: "remote_integrated".into(),
+        label: "Rama remota sin trabajo posterior".into(),
+        detail: remote_detail,
     });
 
     // 5. Árbol de trabajo limpio (tanto si la rama está activa en el repo como en un worktree)
@@ -238,7 +240,8 @@ pub fn evaluate_cleanup_plan(
     }
     planned_steps.push(format!("Actualizar «{}» con avance rápido (--ff-only) desde origin/{}", snap.base, snap.base));
     if remote_exists {
-        planned_steps.push(format!("Eliminar rama remota origin/{} (idempotente)", snap.branch));
+        let short = remote_oid.as_deref().map(|o| &o[..o.len().min(7)]).unwrap_or("");
+        planned_steps.push(format!("Eliminar rama remota origin/{} solo si sigue en {short}", snap.branch));
     } else {
         planned_steps.push(format!("Rama remota origin/{} ya eliminada por GitHub", snap.branch));
     }
@@ -259,6 +262,7 @@ pub fn evaluate_cleanup_plan(
         head_oid: snap.head_oid.clone(),
         merge_commit_oid: snap.merge_commit_oid.clone(),
         remote_branch_exists: remote_exists,
+        remote_oid,
         local_branch_exists: local_oid.is_some(),
         worktree_path,
         checks,
@@ -271,8 +275,18 @@ pub fn execute_cleanup_plan(
     snap: &MergedPrSnapshot,
     active_sessions: &[String],
     protected_extra: &[String],
+    expected_remote_oid: Option<&str>,
 ) -> CmdResult<(Vec<String>, Vec<String>)> {
     let preview = evaluate_cleanup_plan(repo, snap, active_sessions, protected_extra)?;
+    // La limpieza consentida en la vista previa solo cubre la referencia remota revisada (F01).
+    if let Some(expected) = expected_remote_oid {
+        if preview.remote_oid.as_deref() != Some(expected) && !(expected.is_empty() && preview.remote_oid.is_none()) {
+            return Err(format!(
+                "limpieza post-merge bloqueada: origin/{} cambió desde la vista previa; vuelve a comprobarla.",
+                snap.branch
+            ));
+        }
+    }
     if !preview.can_execute {
         let reasons: Vec<String> = preview
             .checks
@@ -326,14 +340,22 @@ pub fn execute_cleanup_plan(
     }
 
     // 3. Borrar rama remota de forma idempotente (ignora si GitHub ya la eliminó)
-    if preview.remote_branch_exists {
-        match pr::run(repo, "git", &["push", "origin", "--delete", "--", &snap.branch]) {
+    if let Some(ref remote_oid) = preview.remote_oid {
+        // --force-with-lease: si origin/<rama> avanzó desde la revisión, GitHub rechaza el borrado.
+        let lease = format!("--force-with-lease=refs/heads/{}:{remote_oid}", snap.branch);
+        match pr::run(repo, "git", &["push", &lease, "origin", "--delete", "--", &snap.branch]) {
             Ok(_) => steps.push(format!("Rama remota origin/{} eliminada", snap.branch)),
             Err(e) => {
                 // Si el remoto ya la había borrado, limpiamos la ref remota local tras verificar con ls-remote.
-                let still_there = pr::run(repo, "git", &["ls-remote", "--heads", "origin", &snap.branch])
-                    .map(|s| !s.trim().is_empty())
-                    .unwrap_or(true);
+                let listed = pr::run(repo, "git", &["ls-remote", "--heads", "origin", &snap.branch]);
+                let still_there = listed.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(true);
+                let advanced = listed.as_ref().is_ok_and(|s| !s.trim().is_empty() && !s.contains(remote_oid.as_str()));
+                if advanced {
+                    return Err(format!(
+                        "limpieza post-merge detenida: origin/{} avanzó después de la revisión y se conserva. {e}",
+                        snap.branch
+                    ));
+                }
                 if !still_there {
                     let _ = pr::run(repo, "git", &["fetch", "--prune", "origin"]);
                     steps.push(format!("Rama remota origin/{} ya había sido eliminada en GitHub", snap.branch));
@@ -413,7 +435,7 @@ pub async fn delivery_cleanup_preview(app: AppHandle, project: String, pr_number
 }
 
 #[tauri::command]
-pub async fn delivery_cleanup_execute(app: AppHandle, project: String, pr_number: u64) -> CmdResult<CleanupOutcome> {
+pub async fn delivery_cleanup_execute(app: AppHandle, project: String, pr_number: u64, expected_remote_oid: Option<String>) -> CmdResult<CleanupOutcome> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _gate = state.publication.try_lock().map_err(|_| "ya hay una operación Git en curso")?;
@@ -422,7 +444,7 @@ pub async fn delivery_cleanup_execute(app: AppHandle, project: String, pr_number
         pr::run(dir, "git", &["fetch", "--all", "--prune"])?;
         let snap = fetch_pr_snapshot(dir, pr_number)?;
         let active = active_sessions_on_branch(&state, &dir_str, &snap.branch)?;
-        let (executed_steps, warnings) = execute_cleanup_plan(dir, &snap, &active, &[])?;
+        let (executed_steps, warnings) = execute_cleanup_plan(dir, &snap, &active, &[], expected_remote_oid.as_deref())?;
         let notes = if warnings.is_empty() {
             Some(executed_steps.join(" · "))
         } else {
@@ -540,7 +562,7 @@ mod tests {
         assert!(!evaluate_cleanup_plan(&repo, &snap, &["Agente 1".into()], &[]).unwrap().can_execute);
 
         // Limpio y sin agentes: ejecuta correctamente.
-        let (steps, warnings) = execute_cleanup_plan(&repo, &snap, &[], &[]).unwrap();
+        let (steps, warnings) = execute_cleanup_plan(&repo, &snap, &[], &[], None).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(!steps.is_empty());
         assert_eq!(pr::value(&repo, &["branch", "--show-current"]).unwrap(), "main");
@@ -578,6 +600,102 @@ mod tests {
         let preview = evaluate_cleanup_plan(&repo, &snap, &[], &[]).unwrap();
         assert!(!preview.can_execute);
         assert!(preview.checks.iter().any(|c| c.code == "integration_verified" && !c.ok));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Prepara feat/remote integrada en main (merge normal) y devuelve (base, repo, otro clon, snapshot).
+    fn merged_branch_with_other_clone() -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, MergedPrSnapshot) {
+        let (base, repo) = setup_repo_with_remote();
+        let run = |args: &[&str]| git(&repo, args).unwrap();
+        run(&["switch", "-c", "feat/remote"]);
+        std::fs::write(repo.join("r.txt"), "A\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "A"]);
+        run(&["push", "-u", "origin", "feat/remote"]);
+        let head_a = pr::value(&repo, &["rev-parse", "HEAD"]).unwrap();
+        let other = base.join("otra-sesion");
+        git(&base, &["clone", "-q", base.join("origin.git").to_str().unwrap(), other.to_str().unwrap()]).unwrap();
+        git(&other, &["config", "user.email", "o@t"]).unwrap();
+        git(&other, &["config", "user.name", "o"]).unwrap();
+        git(&other, &["merge", "--no-ff", "-qm", "Merge #7", "origin/feat/remote"]).unwrap();
+        let merge_oid = pr::value(&other, &["rev-parse", "HEAD"]).unwrap();
+        git(&other, &["push", "-q", "origin", "main"]).unwrap();
+        run(&["switch", "-q", "main"]);
+        let snap = MergedPrSnapshot {
+            number: 7,
+            state: "MERGED".into(),
+            branch: "feat/remote".into(),
+            base: "main".into(),
+            head_oid: head_a,
+            merged_at: Some("2026-11-28T12:00:00Z".into()),
+            merge_commit_oid: Some(merge_oid),
+        };
+        (base, repo, other, snap)
+    }
+
+    fn push_new_remote_work(other: &Path) -> String {
+        git(other, &["switch", "-q", "-c", "feat/remote", "origin/feat/remote"]).unwrap();
+        std::fs::write(other.join("r.txt"), "A\nB\n").unwrap();
+        git(other, &["commit", "-qam", "B posterior"]).unwrap();
+        git(other, &["push", "-q", "origin", "feat/remote"]).unwrap();
+        pr::value(other, &["rev-parse", "HEAD"]).unwrap()
+    }
+
+    #[test]
+    fn f01_blocks_cleanup_when_remote_branch_advanced_after_merge() {
+        let (base, repo, other, snap) = merged_branch_with_other_clone();
+        let head_b = push_new_remote_work(&other);
+        git(&repo, &["fetch", "-q", "--all", "--prune"]).unwrap();
+        let preview = evaluate_cleanup_plan(&repo, &snap, &[], &[]).unwrap();
+        assert_eq!(preview.remote_oid.as_deref(), Some(head_b.as_str()));
+        assert!(!preview.can_execute, "{:?}", preview.checks);
+        assert!(preview.checks.iter().any(|c| c.code == "remote_integrated" && !c.ok));
+        assert!(execute_cleanup_plan(&repo, &snap, &[], &[], None).is_err());
+        let listed = git(&repo, &["ls-remote", "--heads", "origin", "feat/remote"]).unwrap();
+        assert!(String::from_utf8_lossy(&listed).contains(&head_b), "B se conserva en el remoto");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn f01_lease_preserves_remote_that_advances_between_review_and_delete() {
+        let (base, repo, other, snap) = merged_branch_with_other_clone();
+        git(&repo, &["fetch", "-q", "--all", "--prune"]).unwrap();
+        let preview = evaluate_cleanup_plan(&repo, &snap, &[], &[]).unwrap();
+        assert!(preview.can_execute, "{:?}", preview.checks);
+        let reviewed = preview.remote_oid.clone().unwrap();
+        // Otra sesión añade B después de la revisión; el clon local no ha vuelto a hacer fetch.
+        let head_b = push_new_remote_work(&other);
+        let result = execute_cleanup_plan(&repo, &snap, &[], &[], Some(&reviewed));
+        assert!(result.is_err(), "{result:?}");
+        let listed = git(&repo, &["ls-remote", "--heads", "origin", "feat/remote"]).unwrap();
+        assert!(String::from_utf8_lossy(&listed).contains(&head_b), "B se conserva en el remoto");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn f01_rejects_execute_when_remote_differs_from_reviewed_preview() {
+        let (base, repo, other, snap) = merged_branch_with_other_clone();
+        git(&repo, &["fetch", "-q", "--all", "--prune"]).unwrap();
+        let reviewed = evaluate_cleanup_plan(&repo, &snap, &[], &[]).unwrap().remote_oid.unwrap();
+        let head_b = push_new_remote_work(&other);
+        git(&repo, &["fetch", "-q", "--all", "--prune"]).unwrap();
+        let err = execute_cleanup_plan(&repo, &snap, &[], &[], Some(&reviewed)).unwrap_err();
+        assert!(err.contains("bloqueada"), "{err}");
+        let listed = git(&repo, &["ls-remote", "--heads", "origin", "feat/remote"]).unwrap();
+        assert!(String::from_utf8_lossy(&listed).contains(&head_b));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn f01_control_deletes_unchanged_integrated_remote_branch() {
+        let (base, repo, _other, snap) = merged_branch_with_other_clone();
+        git(&repo, &["fetch", "-q", "--all", "--prune"]).unwrap();
+        let preview = evaluate_cleanup_plan(&repo, &snap, &[], &[]).unwrap();
+        assert!(preview.can_execute, "{:?}", preview.checks);
+        let (steps, warnings) = execute_cleanup_plan(&repo, &snap, &[], &[], preview.remote_oid.as_deref()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?} {steps:?}");
+        let listed = git(&repo, &["ls-remote", "--heads", "origin", "feat/remote"]).unwrap();
+        assert!(String::from_utf8_lossy(&listed).trim().is_empty(), "la rama integrada se elimina");
         std::fs::remove_dir_all(base).unwrap();
     }
 }

@@ -340,7 +340,7 @@ fn resolve(cwd: &Path, path: &str) -> Option<(PathBuf, PathBuf)> {
     let mut existing = clean.clone();
     let mut rest = Vec::new();
     while !existing.exists() {
-        let Some(name) = existing.file_name().map(|n| n.to_owned()) else { return None };
+        let name = existing.file_name().map(|n| n.to_owned())?;
         rest.push(name);
         if !existing.pop() { return None; }
     }

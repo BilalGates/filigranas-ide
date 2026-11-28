@@ -764,6 +764,7 @@ export default function Session({ session, project, hidden, switching, providerS
             assist={{ project, session: manager ? null : session.id, task: manager?.task?.id ?? null, items: [...history.items, ...items] }}
             disabled={switching === true}
             running={running}
+            sessionPaused={!!paused}
             efforts={claudeEfforts}
             effort={effort}
             onEffort={setEffort}

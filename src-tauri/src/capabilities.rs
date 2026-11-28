@@ -178,6 +178,13 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            at INTEGER NOT NULL DEFAULT (unixepoch()), name TEXT NOT NULL, detail TEXT
          );
          CREATE INDEX IF NOT EXISTS capability_tools_run ON capability_tools(run_id);
+         -- Evidencia fijada al terminar la ejecución (D03, F08): objeto, revisión y
+         -- contrato usados. Consultas posteriores no la recalculan con el estado actual.
+         CREATE TABLE IF NOT EXISTS capability_evidence (
+           run_id INTEGER NOT NULL REFERENCES task_runs(id) ON DELETE CASCADE,
+           ext TEXT NOT NULL, state TEXT NOT NULL, notes TEXT NOT NULL, revision TEXT,
+           contract TEXT, evaluated_ms INTEGER NOT NULL, PRIMARY KEY(run_id, ext)
+         );
          CREATE TABLE IF NOT EXISTS capability_verifications (
            run_id INTEGER NOT NULL REFERENCES task_runs(id) ON DELETE CASCADE,
            ext TEXT NOT NULL, verdict TEXT NOT NULL, note TEXT, revision TEXT,
@@ -898,7 +905,7 @@ pub struct Usage {
     pub stale: bool,
 }
 
-fn walk_recent(root: &Path, since: std::time::SystemTime, filter: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
+fn walk_recent(root: &Path, since: std::time::SystemTime, until: Option<std::time::SystemTime>, filter: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     let mut seen = 0;
@@ -911,7 +918,8 @@ fn walk_recent(root: &Path, since: std::time::SystemTime, filter: &dyn Fn(&str) 
             if name.starts_with('.') || ["node_modules", "target", "dist", "build"].contains(&name.as_str()) { continue; }
             let Ok(meta) = item.metadata() else { continue };
             if meta.is_dir() { stack.push(item.path()); continue; }
-            if meta.modified().is_ok_and(|m| m >= since) && filter(&name.to_lowercase()) { out.push(item.path()); }
+            // Solo artefactos de la ventana de la ejecución: uno posterior no la acredita (F08).
+            if meta.modified().is_ok_and(|m| m >= since && until.is_none_or(|u| m <= u)) && filter(&name.to_lowercase()) { out.push(item.path()); }
         }
     }
     out
@@ -988,16 +996,59 @@ fn diff_stat(root: &Path) -> Option<(u64, u64, usize)> {
     Some((add, del, files))
 }
 
+/// SVG bien formado (etiquetas equilibradas) con `viewBox` de cuatro números (F23).
+/// Es una comprobación de sintaxis, no de calidad visual ni de metodología.
+pub(crate) fn svg_well_formed(text: &str) -> bool {
+    let body = text.trim();
+    let Some(open) = body.find("<svg") else { return false };
+    let tag_end = body[open..].find('>').map(|i| open + i);
+    let Some(tag_end) = tag_end else { return false };
+    let head = &body[open..tag_end];
+    let view_box = head.split("viewBox=").nth(1).and_then(|rest| {
+        let quote = rest.chars().next()?;
+        if quote != '"' && quote != '\'' { return None; }
+        rest[1..].split(quote).next()
+    });
+    let numeric = view_box.is_some_and(|v| {
+        let parts: Vec<&str> = v.split(|c: char| c.is_whitespace() || c == ',').filter(|p| !p.is_empty()).collect();
+        parts.len() == 4 && parts.iter().all(|p| p.parse::<f64>().is_ok())
+    });
+    if !numeric { return false; }
+    // Equilibrio de etiquetas: ignora comentarios, CDATA, instrucciones y autocierres.
+    let mut stack: Vec<&str> = Vec::new();
+    let mut rest = &body[open..];
+    while let Some(start) = rest.find('<') {
+        rest = &rest[start..];
+        if let Some(after) = rest.strip_prefix("<!--") { match after.find("-->") { Some(i) => { rest = &after[i + 3..]; continue } None => return false } }
+        if let Some(after) = rest.strip_prefix("<![CDATA[") { match after.find("]]>") { Some(i) => { rest = &after[i + 3..]; continue } None => return false } }
+        let Some(end) = rest.find('>') else { return false };
+        let tag = &rest[1..end];
+        rest = &rest[end + 1..];
+        if tag.starts_with('?') || tag.starts_with('!') { continue; }
+        if let Some(name) = tag.strip_prefix('/') {
+            if stack.pop() != Some(name.trim()) { return false; }
+        } else if !tag.trim_end().ends_with('/') {
+            let name = tag.split(|c: char| c.is_whitespace()).next().unwrap_or("");
+            if name.is_empty() { return false; }
+            stack.push(name);
+        }
+        if stack.is_empty() { return rest.trim().is_empty(); }
+    }
+    false
+}
+
 /// Evalúa el contrato de evidencia de una capacidad cargada en un turno.
 /// Solo usa artefactos y eventos observados, nunca la autodeclaración del agente.
-fn evaluate(conn: &Connection, m: &Manifest, run: i64, cwd: &Path, started_ms: i64, tools: &[String]) -> (Vec<String>, bool, bool) {
+fn evaluate(conn: &Connection, m: &Manifest, run: i64, cwd: &Path, started_ms: i64, ended_ms: Option<i64>, tools: &[String]) -> (Vec<String>, bool, bool) {
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(started_ms.max(0) as u64);
+    // Margen para la escritura final del agente, que el sistema de archivos fecha al cerrar.
+    let until = ended_ms.map(|e| std::time::UNIX_EPOCH + std::time::Duration::from_millis(e.max(0) as u64 + 2_000));
     let mut notes = Vec::new();
     let (mut evidenced, mut verified) = (false, false);
     match m.evidence.kind.as_str() {
         "report" => {
             let needle = m.evidence.glob.clone().unwrap_or_default();
-            for file in walk_recent(cwd, since, &|n| n.ends_with(".md") && n.contains(&needle)).into_iter().take(5) {
+            for file in walk_recent(cwd, since, until, &|n| n.ends_with(".md") && n.contains(&needle)).into_iter().take(5) {
                 let rel = file.strip_prefix(cwd).unwrap_or(&file).display().to_string();
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
                 evidenced = true;
@@ -1017,10 +1068,11 @@ fn evaluate(conn: &Connection, m: &Manifest, run: i64, cwd: &Path, started_ms: i
         }
         "files" => {
             let ext = format!(".{}", m.evidence.ext.clone().unwrap_or_default());
-            for file in walk_recent(cwd, since, &|n| n.ends_with(&ext)).into_iter().take(12) {
+            for file in walk_recent(cwd, since, until, &|n| n.ends_with(&ext)).into_iter().take(12) {
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
-                let ok = text.contains("<svg") && text.contains("viewBox") && text.trim_end().ends_with("</svg>");
-                notes.push(format!("{} · {}", file.strip_prefix(cwd).unwrap_or(&file).display(), if ok { "SVG válido con viewBox" } else { "SVG incompleto" }));
+                let ok = svg_well_formed(&text);
+                notes.push(format!("{} · {}", file.strip_prefix(cwd).unwrap_or(&file).display(),
+                    if ok { "sintaxis SVG correcta con viewBox numérico (comprobación automática)" } else { "SVG mal formado o sin viewBox numérico" }));
                 evidenced = true;
                 verified |= ok;
             }
@@ -1039,21 +1091,41 @@ fn evaluate(conn: &Connection, m: &Manifest, run: i64, cwd: &Path, started_ms: i
             }
         }
         "egm" => {
-            let parent: Option<i64> = conn.query_row("SELECT session_id FROM task_runs WHERE id=?1", [run], |r| r.get(0)).ok().flatten();
-            let spec = walk_recent(cwd, since, &|n| n.ends_with(".md") && (n.contains("spec") || n.contains("especific")));
-            let reviews: i64 = parent.and_then(|p| conn.query_row(
-                "SELECT count(DISTINCT s.id) FROM sessions s JOIN task_runs r ON r.session_id=s.id
-                 WHERE s.skill_role='auditor2' AND r.outcome='completed' AND r.started_ms>=?2
-                   AND s.project=(SELECT project FROM sessions WHERE id=?1)", params![p, started_ms], |r| r.get(0)).ok()).unwrap_or(0);
+            // Las revisiones cuentan solo si son de la misma tarea o plan y citan la
+            // especificación concreta; la resolución también debe citarla (F22, D03).
+            let (parent, task): (Option<i64>, Option<i64>) = conn.query_row("SELECT session_id, task_id FROM task_runs WHERE id=?1", [run], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((None, None));
+            let spec = walk_recent(cwd, since, until, &|n| n.ends_with(".md") && (n.contains("spec") || n.contains("especific")));
+            let spec_name = spec.first().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().to_string());
+            let reviews: i64 = match (parent, task, spec_name.as_deref()) {
+                (Some(p), Some(task), Some(name)) => conn.query_row(
+                    "SELECT count(DISTINCT s.id) FROM sessions s JOIN task_runs r ON r.session_id=s.id LEFT JOIN tasks t ON t.id=r.task_id
+                     WHERE s.skill_role='auditor2' AND r.outcome='completed' AND r.started_ms>=?2 AND s.id!=?1
+                       AND s.project=(SELECT project FROM sessions WHERE id=?1)
+                       AND (r.task_id=?3 OR (t.plan_id IS NOT NULL AND t.plan_id=(SELECT plan_id FROM tasks WHERE id=?3)))
+                       AND instr(coalesce(r.result,'')||' '||coalesce(r.prompt,''), ?4)>0",
+                    params![p, started_ms, task, name], |r| r.get(0)).unwrap_or(0),
+                _ => 0,
+            };
             if let Some(file) = spec.first() { notes.push(format!("especificación {}", file.strip_prefix(cwd).unwrap_or(file).display())); }
-            notes.push(format!("{reviews} revisiones independientes completadas"));
-            let resolution = walk_recent(cwd, since, &|n| n.ends_with(".md") && (n.contains("resol") || n.contains("hallazgos")));
+            if task.is_none() { notes.push("la ejecución no tiene tarea: las revisiones no se pueden ligar a su encargo".into()); }
+            notes.push(format!("{reviews} revisiones independientes de esta tarea o plan que citan la especificación"));
+            let resolution = walk_recent(cwd, since, None, &|n| n.ends_with(".md") && (n.contains("resol") || n.contains("hallazgos")))
+                .into_iter().filter(|f| spec_name.as_deref().is_some_and(|name| std::fs::read_to_string(f).is_ok_and(|t| t.contains(name)))).count();
+            if resolution > 0 { notes.push("resolución que cita la especificación".into()); }
             evidenced = !spec.is_empty() || reviews > 0;
-            verified = !spec.is_empty() && reviews >= 2 && !resolution.is_empty();
+            verified = !spec.is_empty() && reviews >= 2 && resolution > 0;
+        }
+        "manual" => {
+            // Skills importadas: la evidencia la aporta una persona con su veredicto (F24, D03).
+            if ended_ms.is_some() {
+                evidenced = true;
+                notes.push("requiere evidencia manual: acepta o rechaza con una nota que describa el resultado".into());
+            }
         }
         "captures" => {
             let shots: i64 = conn.query_row("SELECT count(*) FROM design_shots d JOIN design_screens s ON s.id=d.screen
-                WHERE s.project=(SELECT project FROM task_runs WHERE id=?1) AND d.observed*1000 >= ?2", params![run, started_ms], |r| r.get(0)).unwrap_or(0);
+                WHERE s.project=(SELECT project FROM task_runs WHERE id=?1) AND d.observed*1000 >= ?2
+                  AND (?3 IS NULL OR d.observed*1000 <= ?3 + 2000)", params![run, started_ms, ended_ms], |r| r.get(0)).unwrap_or(0);
             if shots > 0 { evidenced = true; notes.push(format!("{shots} capturas de Studio posteriores al turno")); }
         }
         _ => {}
@@ -1061,14 +1133,38 @@ fn evaluate(conn: &Connection, m: &Manifest, run: i64, cwd: &Path, started_ms: i
     (notes, evidenced, verified)
 }
 
+/// Manifiesto del contrato con el que se cargó la capacidad (misma versión fijada), o
+/// `None` si ya no está disponible: entonces no se reevalúa con otro contrato (F08).
+fn contract_for(installed: &BTreeMap<String, Installed>, catalog: &BTreeMap<String, Manifest>, ext: &str, commit: Option<&str>) -> Option<Manifest> {
+    let item = installed.get(ext);
+    let candidates = item.map(|i| i.manifest.clone()).into_iter()
+        .chain(item.and_then(|i| i.previous.as_deref()).and_then(|p| serde_json::from_str::<Manifest>(p).ok()))
+        .chain(catalog.get(ext).cloned());
+    let mut first = None;
+    for m in candidates {
+        match commit {
+            Some(c) if m.source.commit == c => return Some(m),
+            None => return Some(m),
+            _ => { first.get_or_insert(m); }
+        }
+    }
+    // Sin versión registrada (datos antiguos) se usa el contrato vigente; con otra versión, ninguno.
+    commit.map_or(first, |_| None)
+}
+
+/// Estados (D03): `loaded` cargada · `evidenced` aplicación observada · `checked`
+/// comprobación automática superada · `verified` aceptada por una persona ·
+/// `rejected` rechazada por una persona. El rechazo humano prevalece siempre.
 pub fn usage_for_runs(conn: &Connection, runs: &[i64]) -> CmdResult<Vec<Usage>> {
     let installed = installed(conn)?;
     let catalog: BTreeMap<String, Manifest> = catalog().into_iter().map(|m| (m.id.clone(), m)).collect();
     let mut out = Vec::new();
     for &run in runs {
-        let info: Option<(Option<i64>, i64, String)> = conn.query_row("SELECT session_id, started_ms, outcome FROM task_runs WHERE id=?1", [run], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(err)?;
-        let Some((session, started, outcome)) = info else { continue };
-        let cwd = session.and_then(|id| db::session(conn, id).ok().flatten()).map(|s| PathBuf::from(s.cwd()));
+        let info: Option<(Option<i64>, i64, Option<i64>, String)> = conn.query_row("SELECT session_id, started_ms, ended_ms, outcome FROM task_runs WHERE id=?1", [run], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(err)?;
+        let Some((session, started, ended, outcome)) = info else { continue };
+        let finished = ended.is_some() && !matches!(outcome.as_str(), "running" | "preparing" | "queued");
+        // Carpeta de trabajo de la ejecución, también si la sesión ya se cerró (F08).
+        let cwd: Option<PathBuf> = session.and_then(|id| conn.query_row("SELECT coalesce(worktree, project) FROM sessions WHERE id=?1", [id], |r| r.get::<_, String>(0)).optional().ok().flatten()).map(PathBuf::from);
         let tools: Vec<String> = {
             let mut stmt = conn.prepare("SELECT name, detail FROM capability_tools WHERE run_id=?1 ORDER BY id").map_err(err)?;
             let rows = stmt.query_map([run], |r| Ok(format!("{} {}", r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default()))).map_err(err)?;
@@ -1079,23 +1175,48 @@ pub fn usage_for_runs(conn: &Connection, runs: &[i64]) -> CmdResult<Vec<Usage>> 
             run_id: run, ext: r.get(0)?, name: r.get(1)?, version: r.get(2)?, commit: r.get(3)?, policy: r.get(4)?, origin: r.get(5)?,
             state: r.get(6)?, reason: r.get(7)?, kind: r.get(8)?, role: r.get(9)?, tokens: r.get(10)?,
             evidence: Vec::new(), tools: Vec::new(), verification: None, stale: false,
-        })).map_err(err)?;
-        for row in rows {
-            let mut u = row.map_err(err)?;
-            let manifest = installed.get(&u.ext).map(|i| i.manifest.clone()).or_else(|| catalog.get(&u.ext).cloned());
-            if let (Some(m), Some(cwd), "loaded") = (manifest.as_ref(), cwd.as_ref(), u.state.as_str()) {
-                let (notes, evidenced, verified) = if outcome == "running" { (vec!["turno en marcha".into()], false, false) } else { evaluate(conn, m, run, cwd, started, &tools) };
-                u.evidence = notes;
-                u.tools = tools.iter().filter(|t| m.evidence.names.iter().any(|n| t.to_lowercase().contains(&n.to_lowercase()))).take(8).cloned().collect();
-                if evidenced { u.state = "evidenced".into(); }
-                if verified { u.state = "verified".into(); u.verification = Some("comprobación automática del contrato".into()); }
-                else if evidenced { u.evidence.push("pendiente de verificación independiente".into()); }
-                else { u.evidence.push("cargada sin aplicación demostrable todavía".into()); }
+        })).map_err(err)?.collect::<Result<Vec<_>, _>>().map_err(err)?;
+        for mut u in rows {
+            let contract = contract_for(&installed, &catalog, &u.ext, u.commit.as_deref());
+            if u.state == "loaded" {
+                let snapshot: Option<(String, String)> = conn.query_row("SELECT state, notes FROM capability_evidence WHERE run_id=?1 AND ext=?2", params![run, u.ext], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
+                if let Some((state, notes)) = snapshot {
+                    u.state = state;
+                    u.evidence = serde_json::from_str(&notes).unwrap_or_default();
+                } else if !finished {
+                    u.evidence = vec!["turno en marcha".into()];
+                } else if let (Some(m), Some(cwd)) = (contract.as_ref(), cwd.as_ref()) {
+                    let (notes, evidenced, checked) = evaluate(conn, m, run, cwd, started, ended, &tools);
+                    u.evidence = notes;
+                    if checked { u.state = "checked".into(); } else if evidenced { u.state = "evidenced".into(); }
+                    u.evidence.push(match u.state.as_str() {
+                        "checked" => "comprobación automática superada; falta la aceptación de una persona".into(),
+                        "evidenced" => "pendiente de verificación independiente".into(),
+                        _ => "cargada sin aplicación demostrable en esta ejecución".into(),
+                    });
+                    // La evidencia se fija con su revisión y contrato. EGM sigue abierta a revisiones
+                    // posteriores de la misma tarea, ligadas por identidad.
+                    if m.evidence.kind != "egm" {
+                        conn.execute("INSERT OR IGNORE INTO capability_evidence(run_id,ext,state,notes,revision,contract,evaluated_ms) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                            params![run, u.ext, u.state, serde_json::to_string(&u.evidence).map_err(err)?, head(cwd), format!("{}@{}", m.version, m.source.commit), crate::runs::now()]).map_err(err)?;
+                    }
+                } else if contract.is_none() {
+                    u.evidence = vec![format!("el contrato de la versión usada ({}) ya no está disponible: no se reevalúa con otra versión", u.version.as_deref().unwrap_or("desconocida"))];
+                } else {
+                    u.evidence = vec!["la carpeta de la ejecución ya no está disponible".into()];
+                }
+                if let Some(m) = contract.as_ref() {
+                    u.tools = tools.iter().filter(|t| m.evidence.names.iter().any(|n| t.to_lowercase().contains(&n.to_lowercase()))).take(8).cloned().collect();
+                }
+                if u.state == "checked" { u.verification = Some("comprobación automática del contrato".into()); }
             }
             let manual: Option<(String, Option<String>, Option<String>)> = conn.query_row("SELECT verdict, note, revision FROM capability_verifications WHERE run_id=?1 AND ext=?2", params![run, u.ext], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(err)?;
             if let Some((verdict, note, revision)) = manual {
-                if verdict == "passed" && matches!(u.state.as_str(), "evidenced" | "verified") { u.state = "verified".into(); }
-                u.verification = Some(format!("{verdict}{}", note.map(|n| format!(": {n}")).unwrap_or_default()));
+                // El veredicto humano decide: aceptar eleva lo evidenciado; rechazar prevalece
+                // sobre cualquier comprobación automática (F23, D03).
+                if verdict == "failed" { u.state = "rejected".into(); }
+                else if verdict == "passed" && matches!(u.state.as_str(), "evidenced" | "checked") { u.state = "verified".into(); }
+                u.verification = Some(format!("{} por una persona{}", if verdict == "passed" { "aceptada" } else { "rechazada" }, note.map(|n| format!(": {n}")).unwrap_or_default()));
                 u.stale = cwd.as_ref().and_then(|c| head(c)).zip(revision).is_some_and(|(h, r)| h != r);
             }
             out.push(u);

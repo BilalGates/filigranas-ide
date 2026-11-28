@@ -37,7 +37,7 @@ pub fn session_scope(id: i64) -> String {
     format!("session:{id}")
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
 }
 

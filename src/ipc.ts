@@ -877,7 +877,7 @@ export type CapabilitySession = {
 };
 export type CapabilityUsage = {
   runId: number; ext: string; name: string; version: string | null; commit: string | null; policy: CapabilityPolicy; origin: string;
-  state: 'selected' | 'blocked' | 'skipped' | 'failed' | 'loaded' | 'evidenced' | 'verified'; reason: string | null;
+  state: 'selected' | 'blocked' | 'skipped' | 'failed' | 'loaded' | 'evidenced' | 'checked' | 'verified' | 'rejected'; reason: string | null;
   kind: string | null; role: SkillRole | null; tokens: number | null; evidence: string[]; tools: string[]; verification: string | null; stale: boolean;
 };
 export const TASK_KINDS = ['implementacion', 'correccion', 'refactorizacion', 'revision', 'threat_model', 'arquitectura', 'planificacion', 'revision_independiente', 'diseno', 'frontend', 'auditoria_visual', 'logo', 'efectos', 'investigacion', 'config_repo', 'estadistica', 'verificacion'] as const;

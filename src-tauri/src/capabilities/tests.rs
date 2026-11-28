@@ -68,6 +68,18 @@ impl Fixture {
         (out, run)
     }
 
+    /// Turno abierto: los artefactos del agente se crean antes de cerrarlo con `finish`.
+    fn open_turn(&self, s: &db::Session, text: &str) -> i64 {
+        let run = self.run(s);
+        self.conn.execute("UPDATE task_runs SET started_ms=?2 WHERE id=?1", params![run, crate::runs::now() - 5_000]).unwrap();
+        prepare(&self.conn, Some(&self.store.0), None, &s.project, s, run, text.into()).unwrap();
+        run
+    }
+
+    fn finish(&self, run: i64) {
+        self.conn.execute("UPDATE task_runs SET outcome='completed', ended_ms=?2 WHERE id=?1", params![run, crate::runs::now()]).unwrap();
+    }
+
     fn states(&self, run: i64) -> BTreeMap<String, (String, String, String)> {
         let mut stmt = self.conn.prepare("SELECT ext,state,origin,reason FROM capability_runs WHERE run_id=?1").unwrap();
         stmt.query_map([run], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))).unwrap().map(Result::unwrap)
@@ -342,18 +354,102 @@ fn evidence_requires_artifacts_not_self_declaration() {
     std::fs::create_dir_all(f.project.0.join("src")).unwrap();
     std::fs::write(f.project.0.join("src/auth.rs"), "fn a() {}\nfn b() {}\n").unwrap();
     let s = f.session("claude", Role::Security);
-    let (_, run) = f.turn(&s, "Haz un threat model del login");
-    let usage = usage_for_runs(&f.conn, &[run]).unwrap();
-    let grim = usage.iter().find(|u| u.ext == "grim").unwrap();
+    // Sin informe durante la ejecución: cargada, sin aplicación demostrable.
+    let run = f.open_turn(&s, "Haz un threat model del login");
+    f.finish(run);
+    let grim = usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "grim").unwrap();
     assert_eq!(grim.state, "loaded");
     assert!(grim.evidence.iter().any(|e| e.contains("sin aplicación demostrable")));
+    // Un informe creado después no acredita esa ejecución terminada (F08).
+    std::fs::write(f.project.0.join("threat-model.md"), "Riesgo en `src/auth.rs:2`").unwrap();
+    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "loaded");
+    // Informe con una referencia inexistente dentro de la ejecución: evidenciada, no comprobada.
+    let run = f.open_turn(&s, "Haz un threat model del login");
     std::fs::write(f.project.0.join("threat-model.md"), "Riesgo en `src/auth.rs:2` y en src/auth.rs:99").unwrap();
-    let usage = usage_for_runs(&f.conn, &[run]).unwrap();
-    let grim = usage.iter().find(|u| u.ext == "grim").unwrap();
+    f.finish(run);
+    let grim = usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "grim").unwrap();
     assert_eq!(grim.state, "evidenced", "una referencia no existe: no se verifica");
     assert!(grim.evidence.iter().any(|e| e.contains("1 de 2")));
+    // Todas las referencias existen: comprobación automática, pendiente de aceptación humana.
+    let run = f.open_turn(&s, "Haz un threat model del login");
     std::fs::write(f.project.0.join("threat-model.md"), "Riesgo en `src/auth.rs:2`").unwrap();
-    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "verified");
+    f.finish(run);
+    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "checked");
+    // La evidencia queda fijada: cambiar después el código o cerrar la sesión no la recalcula (F08).
+    std::fs::write(f.project.0.join("src/auth.rs"), "fn a() {}\n").unwrap();
+    f.conn.execute("UPDATE sessions SET closed=1 WHERE id=?1", [s.id]).unwrap();
+    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "checked");
+    // El rechazo humano prevalece sobre la comprobación automática (F23).
+    verify(&f.conn, run, "grim", "failed", None).unwrap();
+    let grim = usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "grim").unwrap();
+    assert_eq!(grim.state, "rejected");
+    assert!(grim.verification.unwrap().starts_with("rechazada"));
+}
+
+#[test]
+fn f23_svg_check_validates_structure_and_numeric_view_box() {
+    assert!(svg_well_formed(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g><path d="M0 0"/></g></svg>"#));
+    assert!(svg_well_formed("<?xml version=\"1.0\"?>\n<!-- icono --><svg viewBox='0,0,10,10'><rect/></svg>\n"));
+    // El caso de la auditoría: viewBox no numérico y etiquetas desequilibradas.
+    assert!(!svg_well_formed(r#"<svg viewBox="nonsense"><g></svg>"#));
+    assert!(!svg_well_formed(r#"<svg viewBox="0 0 10 10"><g></svg>"#));
+    assert!(!svg_well_formed(r#"<svg viewBox="0 0 10"></svg>"#));
+    assert!(!svg_well_formed(r#"<svg width="10"></svg>"#));
+}
+
+#[test]
+fn f24_imported_manual_contract_can_be_accepted_with_a_human_verdict() {
+    let f = Fixture::new();
+    let (mut m, bytes) = manifest("importada", &["senior"], &[], "mandatory", "Skill importada");
+    m.evidence = Evidence { kind: "manual".into(), detail: "verificación manual".into(), ..Default::default() };
+    f.install(&m, &bytes);
+    let s = f.session("claude", Role::Senior);
+    assign(&f.conn, s.id, None, &["importada".into()], "pm").unwrap();
+    let run = f.open_turn(&s, "Aplica la skill");
+    f.finish(run);
+    let u = usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "importada").unwrap();
+    assert_eq!(u.state, "evidenced", "la UI ofrece aceptar o rechazar");
+    assert!(u.evidence.iter().any(|e| e.contains("evidencia manual")));
+    verify(&f.conn, run, "importada", "passed", Some("Resultado revisado en la PR".into())).unwrap();
+    let u = usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "importada").unwrap();
+    assert_eq!(u.state, "verified");
+    assert!(u.verification.unwrap().contains("Resultado revisado en la PR"));
+}
+
+#[test]
+fn f22_egm_counts_only_reviews_of_the_same_task_that_cite_the_specification() {
+    let f = Fixture::new();
+    let (mut m, bytes) = manifest("egm", &["senior"], &[], "mandatory", "EGM");
+    m.evidence = Evidence { kind: "egm".into(), detail: "egm".into(), ..Default::default() };
+    f.install(&m, &bytes);
+    let project = f.project.0.to_str().unwrap().to_string();
+    f.conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES
+        (1,'P','Especificar','g','c','normal','low','ready'),(2,'P','Otra','g','c','normal','low','ready');").unwrap();
+    f.conn.execute("UPDATE tasks SET project=?1", [&project]).unwrap();
+    let s = f.session("claude", Role::Senior);
+    assign(&f.conn, s.id, None, &["egm".into()], "pm").unwrap();
+    let run = f.open_turn(&s, "Escribe la especificación");
+    f.conn.execute("UPDATE task_runs SET task_id=1 WHERE id=?1", [run]).unwrap();
+    std::fs::write(f.project.0.join("spec-login.md"), "Especificación").unwrap();
+    f.finish(run);
+    let review = |name: &str, task: i64, result: &str| {
+        let a = db::create_session(&f.conn, &project, "claude", name, &[name]).unwrap();
+        crate::skills::assign_session(&f.conn, a.id, Role::Auditor2).unwrap();
+        f.conn.execute("INSERT INTO task_runs(session_id,task_id,scope,project,provider,started_ms,ended_ms,retry,outcome,result) VALUES(?1,?2,?3,?4,'claude',?5,?5,0,'completed',?6)",
+            params![a.id, task, format!("session:{}", a.id), project, crate::runs::now(), result]).unwrap();
+    };
+    // Dos revisiones de otra tarea y una de la misma tarea que no cita la especificación: no cuentan.
+    review("Auditor A", 2, "Revisé spec-login.md");
+    review("Auditor B", 2, "Revisé spec-login.md");
+    review("Auditor C", 1, "Revisé otra cosa");
+    std::fs::write(f.project.0.join("resolucion-hallazgos.md"), "Resuelto spec-login.md").unwrap();
+    let u = usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "egm").unwrap();
+    assert_ne!(u.state, "checked");
+    assert!(u.evidence.iter().any(|e| e.starts_with("0 revisiones")), "{:?}", u.evidence);
+    // Dos revisiones de esta tarea que citan la especificación, con resolución: comprobada.
+    review("Auditor D", 1, "Hallazgos sobre spec-login.md");
+    review("Auditor E", 1, "Revisión independiente de spec-login.md");
+    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "egm").unwrap().state, "checked");
 }
 
 #[test]
@@ -364,14 +460,14 @@ fn tool_evidence_comes_from_observed_invocations() {
     f.install(&m, &bytes);
     let s = f.session("codex", Role::Researcher);
     assign(&f.conn, s.id, None, &["reach".into()], "pm").unwrap();
-    let (_, run) = f.turn(&s, "Busca documentación");
-    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap()[0].state, "loaded");
+    let run = f.open_turn(&s, "Busca documentación");
+    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap()[0].evidence, ["turno en marcha"]);
     f.conn.execute("INSERT INTO capability_tools(run_id,name,detail) VALUES(?1,'commandExecution','agent-reach read https://github.com/x/y')", [run]).unwrap();
+    f.finish(run);
     let usage = usage_for_runs(&f.conn, &[run]).unwrap();
     assert_eq!(usage[0].state, "evidenced");
     assert_eq!(usage[0].tools.len(), 1);
     assert!(verify(&f.conn, run, "reach", "dudoso", None).is_err());
-    f.conn.execute("UPDATE task_runs SET outcome='completed', ended_ms=1 WHERE id=?1", [run]).unwrap();
     verify(&f.conn, run, "reach", "passed", Some("fuentes contrastadas".into())).unwrap();
     assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap()[0].state, "verified");
     // El resultado verificado llega a Brain como propuesta pendiente, con procedencia y sin el texto de la extensión.

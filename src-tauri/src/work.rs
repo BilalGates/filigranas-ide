@@ -183,6 +183,15 @@ fn overlap(a: &str, b: &str) -> bool {
     a == "." || b == "." || Path::new(&a).starts_with(&b) || Path::new(&b).starts_with(&a)
 }
 
+/// Comprueba una asignación de rutas antes de crear la sesión que la recibirá (F27).
+pub fn validate_paths(conn: &Connection, project: &str, paths: &[String]) -> CmdResult<()> {
+    if let Some(work) = current(conn, project)?.filter(|w| w.state != "finished") {
+        if work.state != "active" { return Err("reanuda la sesión antes de cambiar el reparto".into()); }
+        normalize_paths(paths.to_vec())?;
+    }
+    Ok(())
+}
+
 pub fn assign(conn: &Connection, project: &str, session: i64, paths: Vec<String>) -> CmdResult<()> {
     let work = active(conn, project)?;
     if work.state != "active" { return Err("reanuda la sesión antes de cambiar el reparto".into()); }

@@ -301,22 +301,30 @@ pub fn classify(text: &str) -> Option<(&'static str, &'static str)> {
     KEYWORDS.iter().find_map(|(kind, words)| words.iter().find(|w| folded.contains(*w)).map(|w| (*kind, *w)))
 }
 
-pub fn assign(conn: &Connection, session: i64, kind: Option<&str>, requested: &[String], origin: &str) -> CmdResult<()> {
-    if let Some(kind) = kind {
-        if !KINDS.contains(&kind) {
-            return Err(format!("tipo de trabajo desconocido: {kind}"));
-        }
-        conn.execute("INSERT INTO session_capabilities(session_id,kind,origin) VALUES(?1,?2,?3)
-            ON CONFLICT(session_id) DO UPDATE SET kind=excluded.kind, origin=excluded.origin", params![session, kind, origin]).map_err(err)?;
+/// Comprueba el tipo y que existan todas las capacidades pedidas, sin escribir nada (F27).
+pub fn validate_assignment(conn: &Connection, kind: Option<&str>, requested: &[String]) -> CmdResult<()> {
+    if let Some(kind) = kind.filter(|k| !KINDS.contains(k)) {
+        return Err(format!("tipo de trabajo desconocido: {kind}"));
     }
     let known: BTreeSet<String> = catalog().into_iter().map(|m| m.id).chain(installed(conn)?.into_keys()).collect();
-    for ext in requested {
-        if !known.contains(ext) {
-            return Err(format!("capacidad desconocida: {ext}"));
-        }
-        conn.execute("INSERT OR REPLACE INTO capability_requests(session_id,ext,origin) VALUES(?1,?2,?3)", params![session, ext, origin]).map_err(err)?;
+    if let Some(ext) = requested.iter().find(|ext| !known.contains(*ext)) {
+        return Err(format!("capacidad desconocida: {ext}"));
     }
     Ok(())
+}
+
+/// Atómico: una solicitud inválida no deja el tipo ni solicitudes parciales (F27).
+pub fn assign(conn: &Connection, session: i64, kind: Option<&str>, requested: &[String], origin: &str) -> CmdResult<()> {
+    validate_assignment(conn, kind, requested)?;
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    if let Some(kind) = kind {
+        tx.execute("INSERT INTO session_capabilities(session_id,kind,origin) VALUES(?1,?2,?3)
+            ON CONFLICT(session_id) DO UPDATE SET kind=excluded.kind, origin=excluded.origin", params![session, kind, origin]).map_err(err)?;
+    }
+    for ext in requested {
+        tx.execute("INSERT OR REPLACE INTO capability_requests(session_id,ext,origin) VALUES(?1,?2,?3)", params![session, ext, origin]).map_err(err)?;
+    }
+    tx.commit().map_err(err)
 }
 
 // ---------------------------------------------------------------- resolución

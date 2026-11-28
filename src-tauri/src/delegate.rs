@@ -328,6 +328,15 @@ fn capability_args(args: &Value) -> CmdResult<(Option<String>, Vec<String>)> {
     Ok((kind, requested))
 }
 
+/// Valida capacidades y rutas antes del primer efecto persistente o de Git de la
+/// delegación, para que un error no deje tarea, sesión ni worktree residuales (F27).
+fn validate_side_effects(conn: &rusqlite::Connection, project: &str, kind: Option<&str>, capabilities: &[String], args: &Value) -> CmdResult<Option<Vec<String>>> {
+    crate::capabilities::validate_assignment(conn,kind,capabilities)?;
+    let paths=args["archivos"].as_array().map(|paths|paths.iter().map(|p|p.as_str().map(str::to_owned).ok_or("ruta no válida")).collect::<Result<Vec<_>,_>>()).transpose()?;
+    if let Some(paths)=&paths { crate::work::validate_paths(conn,project,paths)?; }
+    Ok(paths)
+}
+
 /// Both PM providers use this path: independent task, plan and linked session.
 fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, parent_task: Option<i64>, args: &Value) -> CmdResult<String> {
     let state=app.state::<AppState>();
@@ -341,6 +350,7 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
     let (kind,capabilities)=capability_args(args)?;
     let routing=crate::routing::Request::from_args(args)?;
     if routing.modelo.is_some() && requested=="auto" { return Err("indica agente al solicitar un modelo concreto".into()); }
+    let paths=validate_side_effects(&*state.db.lock().map_err(err)?,project,kind.as_deref(),&capabilities,args)?;
     let (chosen,route)=crate::jev::provider_choice(&state,requested,parsed_role)?;
     let engine=chosen.as_str();
     let task={let mut conn=state.db.lock().map_err(err)?;crate::tasks::delegation(&mut conn,project,parent_task,&title,goal,prompt,engine,role)?};
@@ -348,8 +358,7 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
     crate::jev::assign_provider(&*state.db.lock().map_err(err)?,session.id,&parent.map(crate::runs::session_scope).unwrap_or_else(|| project.to_owned()),&route)?;
     crate::capabilities::assign(&*state.db.lock().map_err(err)?,session.id,kind.as_deref(),&capabilities,if parent.is_some(){"sesión padre"}else{"pm"})?;
     db::set_session_option(&*state.db.lock().map_err(err)?,session.id,"pm-routing",&serde_json::to_string(&routing).map_err(err)?).map_err(err)?;
-    if let Some(paths)=args["archivos"].as_array() {
-        let paths=paths.iter().map(|p|p.as_str().map(str::to_owned).ok_or("ruta no válida")).collect::<Result<Vec<_>,_>>()?;
+    if let Some(paths)=paths {
         let conn=state.db.lock().map_err(err)?;
         if crate::work::current(&conn,project)?.is_some_and(|w|w.state!="finished") {crate::work::assign(&conn,project,session.id,paths)?;}
     }
@@ -449,6 +458,28 @@ mod tests {
             assert!(claude.as_array().unwrap().iter().any(|t|t["name"]==*name));
         }
         assert_eq!(codex.as_array().unwrap().len(),claude.as_array().unwrap().len());
+    }
+
+    #[test]
+    fn f27_unknown_capability_is_rejected_before_effects_and_assign_is_atomic() {
+        let conn=db::open(std::path::Path::new(":memory:")).unwrap();
+        let valid=crate::capabilities::catalog().into_iter().next().expect("catálogo integrado").id;
+        let args=serde_json::json!({"tarea":"t","tipo":"logo","capacidades":[valid,"no-existe"]});
+        let (kind,capabilities)=capability_args(&args).unwrap();
+        let error=validate_side_effects(&conn,"/a",kind.as_deref(),&capabilities,&args).unwrap_err();
+        assert!(error.contains("no-existe"),"{error}");
+        let bad_path=serde_json::json!({"tarea":"t","archivos":[1]});
+        assert!(validate_side_effects(&conn,"/a",None,&[],&bad_path).is_err());
+        let ok=serde_json::json!({"tarea":"t","capacidades":[valid],"archivos":["src"]});
+        assert_eq!(validate_side_effects(&conn,"/a",None,std::slice::from_ref(&valid),&ok).unwrap(),Some(vec!["src".to_owned()]));
+        let session=db::create_session(&conn,"/a","claude","s",&["one"]).unwrap();
+        assert!(crate::capabilities::assign(&conn,session.id,Some("logo"),&capabilities,"pm").is_err());
+        let kinds:i64=conn.query_row("SELECT count(*) FROM session_capabilities WHERE session_id=?1",[session.id],|r|r.get(0)).unwrap();
+        let requests:i64=conn.query_row("SELECT count(*) FROM capability_requests WHERE session_id=?1",[session.id],|r|r.get(0)).unwrap();
+        assert_eq!((kinds,requests),(0,0),"una capacidad inválida no deja tipo ni solicitudes parciales");
+        crate::capabilities::assign(&conn,session.id,Some("logo"),std::slice::from_ref(&valid),"pm").unwrap();
+        let requests:i64=conn.query_row("SELECT count(*) FROM capability_requests WHERE session_id=?1",[session.id],|r|r.get(0)).unwrap();
+        assert_eq!(requests,1);
     }
 
     #[test]

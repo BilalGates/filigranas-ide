@@ -806,7 +806,7 @@ export default function Entrega({
             <div className="ent-warn-banner" role="alert">
               <Icon name="warn" size={13} />
               <span className="grow">
-                No se pudo leer: {failedSections.map((k) => LOCAL_SECTION_LABEL[k]).join(', ')}. Se muestran los últimos datos leídos, sin actualizar.
+                No se pudo leer: {failedSections.map((k) => LOCAL_SECTION_LABEL[k]).join(', ')}. Esas secciones muestran lo último leído o «desconocido», no una ausencia de datos.
               </span>
               <button type="button" className="btn sm ghost" onClick={() => void loadLocal()}>
                 Reintentar

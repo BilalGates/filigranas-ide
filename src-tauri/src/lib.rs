@@ -165,6 +165,7 @@ pub fn run() {
             let conn = db::open(&data_dir.join("filigranas.db"))?;
             runs::recovery(&conn)?;
             let root = db::get_setting(&conn, "root")?;
+            let permissions = autoapprove::Modes::load(&conn);
             app.manage(AppState {
                 _profile_lock: profile_lock,
                 db: Mutex::new(conn),
@@ -179,7 +180,7 @@ pub fn run() {
                 tracker: Default::default(),
                 publication: Default::default(),
                 approvals: Default::default(),
-                permissions: Default::default(),
+                permissions,
                 sysmon: Default::default(),
                 jev_gate: Default::default(),
                 flow_dispatch: Default::default(),

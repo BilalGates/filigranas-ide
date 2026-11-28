@@ -85,6 +85,49 @@ impl Modes {
         self.0.lock().ok().and_then(|m| m.get(&Scope::Session(session)).copied()).unwrap_or_default()
     }
 
+    /// Al arrancar (F03, D02): recupera los niveles efectivos guardados y aplica el
+    /// techo de cada padre a sus hijas, aunque no se monte ninguna vista. Así un turno
+    /// en cola, una subsesión nueva o una delegación del PM nunca arrancan por encima.
+    pub fn load(conn: &rusqlite::Connection) -> Self {
+        let modes = Self::default();
+        let Ok(mut map) = modes.0.lock() else { return modes };
+        let rows = |sql: &str| -> Vec<(i64, Option<i64>, Option<String>)> {
+            conn.prepare(sql).and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
+                .unwrap_or_default()
+        };
+        let sessions = rows("SELECT s.id, s.parent_session, m.mode FROM sessions s
+            LEFT JOIN session_permission_modes m ON m.session_id=s.id
+            WHERE m.mode IS NOT NULL OR s.parent_session IS NOT NULL");
+        for (id, _, mode) in &sessions {
+            if let Some(mode) = mode.as_deref().and_then(Mode::parse) { map.insert(Scope::Session(*id), mode); }
+        }
+        // Propaga techos por el árbol hasta que no cambie nada (la profundidad es pequeña).
+        for _ in 0..sessions.len().max(1) {
+            let mut changed = false;
+            for (id, parent, _) in &sessions {
+                let Some(parent) = parent else { continue };
+                let roof = map.get(&Scope::Session(*parent)).copied().unwrap_or_default();
+                let own = map.get(&Scope::Session(*id)).copied().unwrap_or_default();
+                if own.rank() > roof.rank() {
+                    map.insert(Scope::Session(*id), roof);
+                    changed = true;
+                }
+            }
+            if !changed { break; }
+        }
+        // El ámbito del proyecto (del que heredan las delegaciones) sigue al PM Claude.
+        if let Ok(mut st) = conn.prepare("SELECT p.project, m.mode FROM project_manager_claude p
+            JOIN session_permission_modes m ON m.session_id=p.session_id WHERE p.active=1") {
+            let pms: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .and_then(|r| r.collect()).unwrap_or_default();
+            for (project, mode) in pms {
+                if let Some(mode) = Mode::parse(&mode) { map.insert(Scope::Project(project), mode); }
+            }
+        }
+        drop(map);
+        modes
+    }
+
     pub fn has_session(&self, session: i64) -> bool {
         self.0.lock().ok().is_some_and(|m| m.contains_key(&Scope::Session(session)))
     }
@@ -526,7 +569,7 @@ fn apply_session(modes: &Modes, conn: &rusqlite::Connection, id: i64, wanted: Mo
     remember(conn, id, effective)?;
     for child in descendants(conn, id)? {
         modes.cap(child, effective)?;
-        remember(conn, child, modes.get(child))?;
+        if modes.has_session(child) { remember(conn, child, modes.get(child))?; }
     }
     Ok(effective)
 }
@@ -575,7 +618,7 @@ fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, pro
             let effective = lower(modes.restore(Scope::Session(id), saved)?, ceiling(modes, conn, id)?);
             modes.set(Scope::Session(id), effective)?;
             remember(conn, id, effective)?;
-            for child in descendants(conn, id)? { modes.cap(child, effective)?; remember(conn, child, modes.get(child))?; }
+            for child in descendants(conn, id)? { modes.cap(child, effective)?; if modes.has_session(child) { remember(conn, child, modes.get(child))?; } }
             if crate::chat::is_pm(conn, id).map_err(err)? {
                 if let Some(session) = crate::db::session(conn, id).map_err(err)? {
                     modes.restore(Scope::Project(session.project), effective)?;
@@ -590,7 +633,7 @@ fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, pro
             if let Some(pm) = crate::chat::pm_id(conn, &path).map_err(err)? {
                 let pm_mode = modes.restore(Scope::Session(pm), effective)?;
                 remember(conn, pm, pm_mode)?;
-                for child in descendants(conn, pm)? { modes.cap(child, pm_mode)?; remember(conn, child, modes.get(child))?; }
+                for child in descendants(conn, pm)? { modes.cap(child, pm_mode)?; if modes.has_session(child) { remember(conn, child, modes.get(child))?; } }
                 // Si el PM ya estaba más reducido, el proyecto (del que heredan las
                 // delegaciones nuevas) tampoco queda por encima de él.
                 if pm_mode != effective { return modes.restore(Scope::Project(path), pm_mode); }
@@ -765,6 +808,37 @@ mod tests {
         // Control: con el padre en Control total, la hija recupera su preferencia.
         set_mode(&restarted, &conn, Some(parent), None, Mode::Full).unwrap();
         assert_eq!(restore_mode(&Modes::default(), &conn, Some(child), None, Mode::Auto).unwrap(), Mode::Auto);
+    }
+
+    #[test]
+    fn f03_what_runs_after_a_restart_respects_the_saved_ceiling_without_any_view() {
+        let dir = tmp();
+        let conn = crate::db::open(&dir.join("t.db")).unwrap();
+        let project = dir.to_string_lossy().into_owned();
+        let mk = |name: &str| crate::db::create_session(&conn, &project, "claude", name, &[name]).unwrap().id;
+        let (parent, child, grandchild) = (mk("p"), mk("c"), mk("n"));
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2", [parent, child]).unwrap();
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2", [child, grandchild]).unwrap();
+        let modes = Modes::default();
+        set_mode(&modes, &conn, Some(child), None, Mode::ReadOnly).unwrap();
+        // Otro proceso sin la hija en memoria: cambiar al padre no pisa su nivel guardado
+        // con el valor por defecto.
+        set_mode(&Modes::default(), &conn, Some(parent), None, Mode::Auto).unwrap();
+        let stored: String = conn.query_row("SELECT mode FROM session_permission_modes WHERE session_id=?1", [child], |r| r.get(0)).unwrap();
+        assert_eq!(stored, "readonly");
+        set_mode(&modes, &conn, Some(parent), None, Mode::ReadOnly).unwrap();
+        // Reinicio: sin montar vistas, lo que leen los turnos (get) y la herencia ya están limitados.
+        let restarted = Modes::load(&conn);
+        assert_eq!(restarted.get(parent), Mode::ReadOnly);
+        assert_eq!(restarted.get(child), Mode::ReadOnly, "un turno en cola de la hija no arranca en Preguntar");
+        assert_eq!(restarted.get(grandchild), Mode::ReadOnly, "el techo llega a la nieta");
+        restarted.inherit(parent, 999);
+        assert_eq!(restarted.get(999), Mode::ReadOnly, "una subsesión nueva hereda el techo guardado");
+        // Control: con el padre en Control total, la hija conserva lo que eligió.
+        set_mode(&restarted, &conn, Some(parent), None, Mode::Full).unwrap();
+        set_mode(&restarted, &conn, Some(child), None, Mode::Auto).unwrap();
+        assert_eq!(Modes::load(&conn).get(child), Mode::Auto);
+        assert_eq!(Modes::load(&conn).get(grandchild), Mode::ReadOnly, "la nieta conserva su nivel guardado");
     }
 
     #[test]

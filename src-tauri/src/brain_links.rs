@@ -16,20 +16,23 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     // única sin proyecto se reconstruye conservando todas sus filas.
     let old: Option<String> = conn.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='brain_links'", [], |r| r.get(0)).optional()?;
     if old.is_some_and(|sql| sql.contains("UNIQUE(from_entry, to_entry, kind)")) {
-        conn.execute_batch(
-            "BEGIN;
-             ALTER TABLE brain_links RENAME TO brain_links_old;
+        // Todo o nada: si algo falla, la transacción se revierte al soltarla.
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "ALTER TABLE brain_links RENAME TO brain_links_old;
              DROP INDEX IF EXISTS brain_links_scope;
              DROP INDEX IF EXISTS brain_links_target_kind;",
         )?;
-        create(conn)?;
-        conn.execute_batch(
+        create(&tx)?;
+        // Relaciones huérfanas (posibles en bases creadas sin claves foráneas activas):
+        // no se pueden copiar a la tabla nueva y no deben impedir el arranque.
+        tx.execute_batch(
             "INSERT INTO brain_links(id,project,from_entry,to_entry,kind,note,created)
-               SELECT id,project,from_entry,to_entry,kind,note,created FROM brain_links_old;
-             DROP TABLE brain_links_old;
-             COMMIT;",
+               SELECT id,project,from_entry,to_entry,kind,note,created FROM brain_links_old
+               WHERE from_entry IN (SELECT id FROM brain_entries) AND to_entry IN (SELECT id FROM brain_entries);
+             DROP TABLE brain_links_old;",
         )?;
-        return Ok(());
+        return tx.commit();
     }
     create(conn)
 }
@@ -201,10 +204,16 @@ mod tests {
            kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL DEFAULT(unixepoch()),
            CHECK(from_entry <> to_entry), UNIQUE(from_entry, to_entry, kind));").unwrap();
         conn.execute("INSERT INTO brain_links(project,from_entry,to_entry,kind,note) VALUES('web',?1,?2,'refina','antigua')", [g1, g2]).unwrap();
+        // Fila huérfana de una base creada sin claves foráneas activas.
+        conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        conn.execute("INSERT INTO brain_links(project,from_entry,to_entry,kind) VALUES('web',?1,99999,'depende')", [g1]).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
         drop(conn);
         let conn = crate::db::open(&path).unwrap();
         migrate(&conn).unwrap();
-        assert_eq!(list(&conn, "web").unwrap()[0].note, "antigua");
+        let links = list(&conn, "web").unwrap();
+        assert_eq!(links.len(), 1, "la huérfana no impide migrar ni se copia");
+        assert_eq!(links[0].note, "antigua");
         save(&conn, "other", &link(g1, g2, "refina")).unwrap();
         assert_eq!(list(&conn, "other").unwrap().len(), 1);
         // Borrar el recuerdo sigue borrando sus relaciones tras la migración.

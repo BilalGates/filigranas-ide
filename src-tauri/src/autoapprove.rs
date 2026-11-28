@@ -147,6 +147,8 @@ fn simple_tokens(cmd: &str) -> Option<Vec<&str>> {
 fn is_query(t: &[&str]) -> bool {
     match t.first().copied() {
         Some("pwd") => t.len() == 1,
+        // `file -C`/`--compile` escribe un archivo .mgc: no es una consulta (F02).
+        Some("file") if t.iter().skip(1).any(|v| *v == "--compile" || (v.starts_with('-') && !v.starts_with("--") && v.contains('C'))) => false,
         Some("ls" | "cat" | "head" | "tail" | "wc" | "rg" | "grep" | "file" | "stat") =>
             !t.iter().skip(1).any(|v| v.starts_with('-') &&
                 (v.contains("pre") || v.contains("hostname") || v.contains("files-with") || v.contains("follow"))),
@@ -209,8 +211,13 @@ pub fn protected_operation_reason(cmd: &str) -> Option<&'static str> {
 /// Archivos que controlan Git, los agentes o la ejecución de herramientas.
 /// Editarlos cambia lo que harán después órdenes ya aprobadas.
 fn guards_execution(cwd: &Path, path: &str, strict: bool) -> bool {
-    let raw = Path::new(path);
-    let rel = raw.strip_prefix(cwd).unwrap_or(raw);
+    // Se comprueban la ruta escrita y su destino real: un alias o enlace dentro del
+    // proyecto no debe cambiar la decisión sobre el mismo archivo protegido (F02).
+    let textual = guards_parts(Path::new(path).strip_prefix(cwd).unwrap_or(Path::new(path)), strict);
+    textual || resolve(cwd, path).is_some_and(|(root, real)| guards_parts(real.strip_prefix(&root).unwrap_or(&real), strict))
+}
+
+fn guards_parts(rel: &Path, strict: bool) -> bool {
     let parts: Vec<String> = rel.components().filter_map(|c| match c { Component::Normal(s) => s.to_str().map(str::to_lowercase), _ => None }).collect();
     let agents = parts.iter().any(|p| matches!(p.as_str(), ".git" | ".claude" | ".codex" | ".agents" | ".mcp.json" | ".gitmodules" | ".husky" | ".githooks"));
     let name = parts.last().map(String::as_str).unwrap_or("");
@@ -218,6 +225,14 @@ fn guards_execution(cwd: &Path, path: &str, strict: bool) -> bool {
         || name.starts_with(".env") || name.contains(".config.") || name == "tauri.conf.json"
         || parts.first().is_some_and(|p| p == ".github" || p == ".vscode");
     agents || (strict && build)
+}
+
+/// Una orden simple que crea, copia o mueve archivos hacia (o desde) una ruta protegida
+/// conserva la misma protección que una edición directa (F02).
+fn writes_protected(cwd: &Path, cmd: &str, strict: bool) -> bool {
+    let Some(t) = simple_tokens(cmd) else { return false };
+    matches!(t.first().copied(), Some("mkdir" | "touch" | "cp" | "mv"))
+        && t.iter().skip(1).filter(|a| !a.starts_with('-')).any(|a| guards_execution(cwd, a, strict))
 }
 
 /// Evalúa la decisión de permisos efectiva para cualquier proveedor (Claude, Codex, ACP).
@@ -269,7 +284,9 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
                 Kind::Exec => {
                     let cmd = command.unwrap_or_default();
                     let allowed = if full { simple_tokens(cmd).is_some_and(|t| is_full_command(&t)) } else { is_auto_safe_command(cmd) };
-                    if allowed { PolicyDecision::Allow }
+                    if allowed && writes_protected(cwd, cmd, !full) {
+                        ask(origin, "La orden escribe en un archivo que controla Git, los agentes o la ejecución de herramientas; requiere confirmación.")
+                    } else if allowed { PolicyDecision::Allow }
                     else { ask(origin, protected_operation_reason(cmd).unwrap_or("Comando fuera de la política automática (lectura, build, lint y tests locales).")) }
                 }
                 Kind::Other => ask(origin, "Herramienta sin clasificar: requiere confirmación."),
@@ -287,7 +304,12 @@ pub fn approves(mode: Mode, cwd: &Path, kind: Kind, paths: &[String]) -> bool {
 /// `path` (absoluta o relativa a `cwd`) queda dentro de `cwd`, siguiendo
 /// enlaces simbólicos de la parte que ya existe.
 pub(crate) fn inside(cwd: &Path, path: &str) -> bool {
-    let Ok(root) = std::fs::canonicalize(cwd) else { return false };
+    resolve(cwd, path).is_some_and(|(root, real)| real.starts_with(&root))
+}
+
+/// Raíz canónica y destino real de `path`, siguiendo enlaces de la parte existente.
+fn resolve(cwd: &Path, path: &str) -> Option<(PathBuf, PathBuf)> {
+    let Ok(root) = std::fs::canonicalize(cwd) else { return None };
     let raw = Path::new(path);
     let joined = if raw.is_absolute() { raw.to_path_buf() } else { cwd.join(raw) };
     let mut clean = PathBuf::new();
@@ -296,7 +318,7 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> bool {
             // `..` actúa sobre el destino real: un enlace simbólico se resuelve antes de subir.
             Component::ParentDir => {
                 if let Ok(real) = std::fs::canonicalize(&clean) { clean = real; }
-                if !clean.pop() { return false; }
+                if !clean.pop() { return None; }
             }
             Component::CurDir => {}
             other => clean.push(other),
@@ -305,15 +327,15 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> bool {
     let mut existing = clean.clone();
     let mut rest = Vec::new();
     while !existing.exists() {
-        let Some(name) = existing.file_name().map(|n| n.to_owned()) else { return false };
+        let Some(name) = existing.file_name().map(|n| n.to_owned()) else { return None };
         rest.push(name);
-        if !existing.pop() { return false; }
+        if !existing.pop() { return None; }
     }
-    let Ok(mut real) = std::fs::canonicalize(&existing) else { return false };
+    let Ok(mut real) = std::fs::canonicalize(&existing) else { return None };
     for name in rest.into_iter().rev() {
         real.push(name);
     }
-    real.starts_with(&root)
+    Some((root, real))
 }
 
 /// Petición `can_use_tool` de Claude Code.
@@ -608,6 +630,56 @@ mod tests {
             assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[p(rel)], None), PolicyDecision::Allow, "{rel}");
         }
         assert_eq!(evaluate(Mode::Auto, &dir, Kind::Edit, &[p("src/main.rs")], None), PolicyDecision::Allow);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn f02_alias_to_protected_file_keeps_the_direct_path_decision() {
+        let dir = tmp();
+        std::fs::create_dir_all(dir.join(".git/hooks")).unwrap();
+        std::fs::write(dir.join(".git/config"), "").unwrap();
+        // Alias interno: un enlace dentro del proyecto que apunta a .git.
+        std::os::unix::fs::symlink(dir.join(".git"), dir.join("meta")).unwrap();
+        let direct = dir.join(".git/config").to_string_lossy().into_owned();
+        let alias = dir.join("meta/config").to_string_lossy().into_owned();
+        for mode in [Mode::Auto, Mode::Full] {
+            let a = evaluate(mode, &dir, Kind::Edit, std::slice::from_ref(&direct), None);
+            let b = evaluate(mode, &dir, Kind::Edit, std::slice::from_ref(&alias), None);
+            assert!(matches!(a, PolicyDecision::Ask { .. }), "{mode:?} directo");
+            assert_eq!(a, b, "{mode:?}: alias y ruta directa deciden igual");
+        }
+        // Control positivo: un archivo ordinario sigue aprobándose.
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[dir.join("src/a.rs").to_string_lossy().into_owned()], None), PolicyDecision::Allow);
+    }
+
+    #[test]
+    fn f02_exec_writes_to_protected_files_keep_protection() {
+        let dir = tmp();
+        std::fs::create_dir_all(dir.join(".git/hooks")).unwrap();
+        std::fs::write(dir.join("src/a.sh"), "").unwrap();
+        for cmd in ["cp src/a.sh .git/hooks/pre-commit", "mv src/a.sh .git/hooks/pre-push", "touch .claude/settings.json", "mkdir .githooks", "cp src/a.sh .mcp.json"] {
+            for mode in [Mode::Auto, Mode::Full] {
+                assert!(matches!(evaluate(mode, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{mode:?} {cmd}");
+            }
+        }
+        // Automático también protege manifiestos; Control total los admite como en Edit.
+        assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh .git/config")), PolicyDecision::Ask { .. }));
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh package.json")), PolicyDecision::Allow);
+        // Controles positivos: copias ordinarias dentro del proyecto siguen aprobándose.
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh src/b.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("mkdir src/nuevo")), PolicyDecision::Allow);
+    }
+
+    #[test]
+    fn f02_readonly_queries_are_checked_by_their_arguments() {
+        let dir = tmp();
+        for cmd in ["file -C -m magic", "file --compile -m magic", "file -zC -m magic"] {
+            assert!(matches!(evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::DenyPolicy { .. }), "{cmd}");
+            assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. }), "{cmd}");
+        }
+        // Control positivo: file como consulta sigue admitido.
+        assert_eq!(evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some("file src")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some("file -b src")), PolicyDecision::Allow);
     }
 
     #[test]

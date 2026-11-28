@@ -161,12 +161,19 @@ fn is_query(t: &[&str]) -> bool {
     match t.first().copied() {
         Some("pwd") => t.len() == 1,
         // `file -C`/`--compile` escribe un archivo .mgc: no es una consulta (F02).
-        Some("file") if t.iter().skip(1).any(|v| *v == "--compile" || (v.starts_with('-') && !v.starts_with("--") && v.contains('C'))) => false,
+        // getopt_long acepta prefijos únicos (`--comp`, `--co`): cualquier prefijo cuenta.
+        Some("file") if t.iter().skip(1).any(|v| is_long_prefix(v, "--compile") || (v.starts_with('-') && !v.starts_with("--") && v.contains('C'))) => false,
         Some("ls" | "cat" | "head" | "tail" | "wc" | "rg" | "grep" | "file" | "stat") =>
             !t.iter().skip(1).any(|v| v.starts_with('-') &&
                 (v.contains("pre") || v.contains("hostname") || v.contains("files-with") || v.contains("follow"))),
         _ => false,
     }
+}
+
+/// `arg` es una forma abreviada (o completa) de la opción larga `long`.
+fn is_long_prefix(arg: &str, long: &str) -> bool {
+    let name = arg.split_once('=').map_or(arg, |(n, _)| n);
+    name.len() >= 3 && long.starts_with(name)
 }
 
 /// Consultas de Git sin opciones globales (`-c`, `-C`, alias…). Ejecutan la
@@ -245,7 +252,20 @@ fn guards_parts(rel: &Path, strict: bool) -> bool {
 fn writes_protected(cwd: &Path, cmd: &str, strict: bool) -> bool {
     let Some(t) = simple_tokens(cmd) else { return false };
     matches!(t.first().copied(), Some("mkdir" | "touch" | "cp" | "mv"))
-        && t.iter().skip(1).filter(|a| !a.starts_with('-')).any(|a| guards_execution(cwd, a, strict))
+        && t.iter().skip(1).flat_map(|a| write_targets(a)).any(|a| guards_execution(cwd, a, strict))
+}
+
+/// Rutas que un argumento puede nombrar como destino: el propio argumento, el valor
+/// de `--opcion=valor` y cualquier valor pegado a una opción corta (`-t.git/hooks`,
+/// `-avt.git/hooks`). Revisar todos los sufijos de un grupo corto es conservador.
+fn write_targets(arg: &str) -> Vec<&str> {
+    if let Some(long) = arg.strip_prefix("--") {
+        return long.split_once('=').map(|(_, v)| vec![v]).unwrap_or_default();
+    }
+    if let Some(short) = arg.strip_prefix('-') {
+        return short.char_indices().skip(1).map(|(i, _)| &short[i..]).collect();
+    }
+    vec![arg]
 }
 
 /// Evalúa la decisión de permisos efectiva para cualquier proveedor (Claude, Codex, ACP).
@@ -725,15 +745,23 @@ mod tests {
         // Automático también protege manifiestos; Control total los admite como en Edit.
         assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh .git/config")), PolicyDecision::Ask { .. }));
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh package.json")), PolicyDecision::Allow);
+        // El destino también puede ir dentro de una opción (revisión de F02).
+        for cmd in ["cp --target-directory=.git/hooks src/a.sh", "cp -t.git/hooks src/a.sh", "cp -avt.git/hooks src/a.sh", "mv --target-directory=.claude src/a.sh", "cp -t .git/hooks src/a.sh"] {
+            for mode in [Mode::Auto, Mode::Full] {
+                assert!(matches!(evaluate(mode, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{mode:?} {cmd}");
+            }
+        }
         // Controles positivos: copias ordinarias dentro del proyecto siguen aprobándose.
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh src/b.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp -t src src/a.sh")), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp --target-directory=src src/a.sh")), PolicyDecision::Allow);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("mkdir src/nuevo")), PolicyDecision::Allow);
     }
 
     #[test]
     fn f02_readonly_queries_are_checked_by_their_arguments() {
         let dir = tmp();
-        for cmd in ["file -C -m magic", "file --compile -m magic", "file -zC -m magic"] {
+        for cmd in ["file -C -m magic", "file --compile -m magic", "file -zC -m magic", "file --comp -m magic", "file --co -m magic", "file --compile=x -m magic"] {
             assert!(matches!(evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::DenyPolicy { .. }), "{cmd}");
             assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. }), "{cmd}");
         }

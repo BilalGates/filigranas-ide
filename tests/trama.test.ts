@@ -45,3 +45,22 @@ test('los hallazgos de varios revisores de un mismo informe se agrupan con quié
   assert.deepEqual(openFindings([run(6, 'Codex', 'new:0', []), runs[0]]), []);
   assert.deepEqual(openFindings(null), []);
 });
+
+test('F31: una nota agrupada conserva la ejecución y la huella de cada revisor que la señala', async () => {
+  const { openFindings } = await import('../src/trama/findings.ts');
+  const finding = (fingerprint: string, status = 'open') =>
+    ({ fingerprint, path: 'src/a.ts', line: 4, rule: 'r1', title: null, severity: 'warning', previous: false, status, resolution: '' });
+  const run = (id: number, tool: string, findings: ReturnType<typeof finding>[]) =>
+    ({ id, task: null, tool, version: null, source: 'SARIF 2.1.0', revision: null, digest: null, outcome: 'findings', observed: 0, findings });
+  // La ejecución más reciente (20, revisor B) y otra anterior (19, revisor A) señalan la misma regla.
+  const runs = [run(20, 'reviewer-B', [finding('fp-B')]), run(19, 'reviewer-A', [finding('fp-A')])];
+  const [note] = openFindings(runs);
+  assert.deepEqual(note.who, ['reviewer-A', 'reviewer-B']);
+  assert.deepEqual(note.sources, [{ run: 19, fingerprint: 'fp-A' }, { run: 20, fingerprint: 'fp-B' }]);
+  // Una nota de un solo revisor que no es el último run apunta a su propio run, no a runs[0].
+  const single = openFindings([run(30, 'git', []), run(19, 'reviewer-A', [finding('fp-A')])]);
+  assert.deepEqual(single[0].sources, [{ run: 19, fingerprint: 'fp-A' }]);
+  // Un registro ya resuelto de un revisor no se vuelve a resolver ni queda como origen.
+  const mixed = openFindings([run(20, 'reviewer-B', [finding('fp-B', 'resolved')]), run(19, 'reviewer-A', [finding('fp-A')])]);
+  assert.deepEqual(mixed[0].sources, [{ run: 19, fingerprint: 'fp-A' }]);
+});

@@ -1,7 +1,11 @@
 import type { HealthFinding, HealthRun } from '../ipc';
 
-/** Hallazgo con los revisores que lo señalan en la misma importación. */
-export type ReviewNote = HealthFinding & { who?: string[] };
+/** Registro concreto (ejecución y huella) que respalda una nota visible (F31). */
+export type NoteSource = { run: number; fingerprint: string };
+
+/** Hallazgo con los revisores que lo señalan y los registros de origen de cada uno:
+ * resolver o aceptar la nota actúa exactamente sobre esos registros (F31). */
+export type ReviewNote = HealthFinding & { who?: string[]; sources?: NoteSource[] };
 
 const SEVERITY: Record<string, number> = { error: 0, warning: 1 };
 
@@ -31,9 +35,11 @@ export function openFindings(runs: HealthRun[] | null): ReviewNote[] {
     if (item.status !== 'open') continue;
     const key = JSON.stringify([item.path, item.line, item.rule]);
     const seen = merged.get(key);
-    if (!seen) merged.set(key, { ...item, who: [run.tool] });
+    const source = { run: run.id, fingerprint: item.fingerprint };
+    if (!seen) merged.set(key, { ...item, who: [run.tool], sources: [source] });
     else {
       if (!seen.who!.includes(run.tool)) seen.who!.push(run.tool);
+      if (!seen.sources!.some((s) => s.run === source.run && s.fingerprint === source.fingerprint)) seen.sources!.push(source);
       if ((SEVERITY[item.severity] ?? 2) < (SEVERITY[seen.severity] ?? 2)) seen.severity = item.severity;
       seen.title ??= item.title;
     }

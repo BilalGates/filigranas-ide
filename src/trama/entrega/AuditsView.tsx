@@ -27,18 +27,23 @@ export function AuditsView({ project, headSha, dirtyTree, runs, onOpenFinding, o
   );
 
   const resolveNote = async (note: ReviewNote, status: 'resolved' | 'accepted') => {
-    if (!latestRun) return;
+    // F31: la nota agrupada se resuelve sobre la ejecución y la huella de cada revisor
+    // que la señala, no sobre la última ejecución global.
+    const sources = note.sources ?? [];
+    if (!sources.length) return;
     setBusyFp(note.fingerprint);
     setError(null);
     try {
-      await health.resolve(
-        project,
-        null,
-        latestRun.id,
-        note.fingerprint,
-        status,
-        status === 'resolved' ? 'Corregido' : 'Aceptado',
-      );
+      for (const source of sources) {
+        await health.resolve(
+          project,
+          null,
+          source.run,
+          source.fingerprint,
+          status,
+          status === 'resolved' ? 'Corregido' : 'Aceptado',
+        );
+      }
       onRefresh();
     } catch (e) {
       setError(String(e));

@@ -307,3 +307,32 @@ test('F37: Abrir en editor resuelve la ruta de Git contra el proyecto', async ()
   // Control: una ruta ya absoluta se conserva.
   assert.equal(projectFilePath('/repos/B', '/repos/B/src/x.ts'), '/repos/B/src/x.ts');
 });
+
+import { testsSummary } from '../src/trama/entrega/entregaStore.ts';
+const hrun = (id: number, tool: string, outcome: string, revision: string | null = 'H', findings: unknown[] = []) =>
+  ({ id, task: null, tool, version: null, source: 'local', revision, digest: null, outcome, observed: id, findings }) as never;
+
+test('F11: incompleto o desconocido nunca se resume como correcto', () => {
+  assert.deepEqual(testsSummary([hrun(2, 'test', 'incomplete')], 'H', false, 0), { status: 'blocked', detail: 'incompleto' });
+  assert.deepEqual(testsSummary([hrun(2, 'test', 'unknown')], 'H', false, 0), { status: 'blocked', detail: 'incompleto' });
+});
+
+test('F11: otra comprobación que pasa no oculta un fallo vigente', () => {
+  // Más reciente primero: diff --check pasa después de que falle pnpm test.
+  const runs = [hrun(3, 'diff', 'passed'), hrun(2, 'test', 'failed')];
+  assert.deepEqual(testsSummary(runs, 'H', false, 0), { status: 'failed', detail: '1 falló' });
+  // Al volver a pasar la misma comprobación, sí se resuelve.
+  assert.deepEqual(testsSummary([hrun(4, 'test', 'passed'), ...runs], 'H', false, 0), { status: 'done', detail: 'correcto' });
+});
+
+test('F11: sin revisión no se presenta como confirmado sobre HEAD', () => {
+  assert.deepEqual(testsSummary([hrun(1, 'test', 'passed', null)], 'H', false, 0), { status: 'blocked', detail: 'sin revisión' });
+  assert.deepEqual(testsSummary([hrun(1, 'test', 'passed', 'OLD')], 'H', false, 0), { status: 'blocked', detail: 'obsoleta' });
+});
+
+test('F11: un fallo de otra revisión se marca obsoleto, no vigente ni correcto', () => {
+  const runs = [hrun(3, 'diff', 'passed'), hrun(2, 'test', 'failed', 'OLD')];
+  assert.deepEqual(testsSummary(runs, 'H', false, 0), { status: 'blocked', detail: 'obsoleta · falló en otra revisión' });
+  // El mismo fallo sobre HEAD con cambios sin confirmar sigue siendo un fallo.
+  assert.deepEqual(testsSummary([hrun(2, 'test', 'failed')], 'H', true, 0), { status: 'failed', detail: '1 falló' });
+});

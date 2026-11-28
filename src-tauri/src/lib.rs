@@ -13,6 +13,7 @@ mod brain_links;
 mod browser;
 mod chat;
 mod claude;
+mod close_guard;
 mod cli;
 mod codex;
 mod composer;
@@ -131,12 +132,24 @@ fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // macOS: ⌘Q pasa por la protección de archivos sin guardar (F09).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(close_guard::app_menu);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .manage(updates::UpdateOperation::default())
         .manage(browser::Browsers::default())
+        .on_menu_event(close_guard::on_menu)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && close_guard::request(window.app_handle()) {
+                    api.prevent_close();
+                }
+            }
+        })
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -151,7 +164,9 @@ pub fn run() {
             };
             let conn = db::open(&data_dir.join("filigranas.db"))?;
             runs::recovery(&conn)?;
+            if let Err(e) = capabilities::snapshot_pending(&conn) { eprintln!("evidencia de capacidades: {e}"); }
             let root = db::get_setting(&conn, "root")?;
+            let permissions = autoapprove::Modes::load(&conn);
             app.manage(AppState {
                 _profile_lock: profile_lock,
                 db: Mutex::new(conn),
@@ -166,7 +181,7 @@ pub fn run() {
                 tracker: Default::default(),
                 publication: Default::default(),
                 approvals: Default::default(),
-                permissions: Default::default(),
+                permissions,
                 sysmon: Default::default(),
                 jev_gate: Default::default(),
                 flow_dispatch: Default::default(),
@@ -418,10 +433,17 @@ pub fn run() {
             containers::container_logs,
             sysmon::system_metrics,
             window::window_backdrop,
+            close_guard::editor_unsaved,
+            close_guard::close_confirmed,
         ]))
         .build(tauri::generate_context!())
         .expect("error al iniciar Filigranas")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                if close_guard::request(app) {
+                    api.prevent_exit();
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.services.shutdown();

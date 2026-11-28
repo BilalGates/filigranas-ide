@@ -8,11 +8,24 @@ const SEVERITY: Record<string, number> = { error: 0, warning: 1 };
 /** Hallazgos abiertos de la última importación. Un mismo informe SARIF puede
  * traer una ejecución por revisor: se agrupan por archivo, línea y regla y se
  * conserva quién los señala. */
+/** Última ejecución de cada comprobación (por herramienta): una comprobación distinta
+ * no sustituye ni oculta el resultado de otra que no ha vuelto a evaluarse (F11). */
+export function latestPerTool(runs: HealthRun[] | null): HealthRun[] {
+  const seen = new Set<string>();
+  return (runs ?? []).filter((run) => !seen.has(run.tool) && (seen.add(run.tool), true));
+}
+
+/** Texto del resultado de una ejecución, sin depender del color (F11). */
+export function outcomeLabel(outcome: string): string {
+  if (outcome === 'ok' || outcome === 'passed') return 'Correcta';
+  if (outcome === 'failed') return 'Falló';
+  if (outcome === 'incomplete') return 'Incompleta';
+  return 'Resultado desconocido';
+}
+
 export function openFindings(runs: HealthRun[] | null): ReviewNote[] {
-  const last = runs?.[0];
-  if (!last) return [];
-  const batch = last.digest?.split(':')[0];
-  const latest = batch && last.digest?.includes(':') ? runs!.filter((run) => run.digest?.split(':')[0] === batch) : [last];
+  const latest = latestPerTool(runs);
+  if (!latest.length) return [];
   const merged = new Map<string, ReviewNote>();
   for (const run of [...latest].reverse()) for (const item of run.findings) {
     if (item.status !== 'open') continue;

@@ -15,6 +15,7 @@ export function CapabilitiesPanel({ runs, title = 'Capacidades' }: { runs: numbe
   // Las filas se guardan con la selección que las pidió: una respuesta de otra
   // tarea nunca se muestra ni se acciona bajo la selección vigente (F07).
   const [loaded, setLoaded] = useState<LoadedCapabilities | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const key = capabilityRunsKey(runs);
   const seq = useRef(0);
   const load = useCallback(() => {
@@ -35,7 +36,9 @@ export function CapabilitiesPanel({ runs, title = 'Capacidades' }: { runs: numbe
   const verify = (u: CapabilityUsage, verdict: 'passed' | 'failed') => {
     // El veredicto solo se emite para un run que sigue perteneciendo a la selección visible.
     if (!canVerifyCapability(u, runs)) return Promise.resolve();
-    return capabilities.verify(u.runId, u.ext, verdict, null).then(load);
+    const key = `${u.runId}:${u.ext}`;
+    const note = notes[key]?.trim() || null;
+    return capabilities.verify(u.runId, u.ext, verdict, note).then(() => { setNotes((n) => ({ ...n, [key]: '' })); load(); });
   };
   return <div className="sec cap-panel" aria-label={title}>
     <div className="row"><Icon name="facets" size={14} /><b>{title}</b></div>
@@ -57,7 +60,10 @@ export function CapabilitiesPanel({ runs, title = 'Capacidades' }: { runs: numbe
         {u.tools.map((t, i) => <li key={`t${i}`} className="mono">{t}</li>)}
       </ul>}
       {u.verification && <div className="cap-meta">Verificación: {u.verification}</div>}
-      {u.state === 'evidenced' && <div className="cap-verify">
+      {(u.state === 'evidenced' || u.state === 'checked') && <div className="cap-verify">
+        {/* La nota es la evidencia manual (skills importadas) o el motivo del veredicto (D03). */}
+        <input className="in" aria-label={`Nota del veredicto sobre ${u.name}`} placeholder="Nota o evidencia (opcional)"
+          value={notes[`${u.runId}:${u.ext}`] ?? ''} onChange={(e) => { const v = e.currentTarget.value; setNotes((n) => ({ ...n, [`${u.runId}:${u.ext}`]: v })); }} />
         <button className="btn sm" onClick={() => void verify(u, 'passed')}><Icon name="check" size={11} /> Aceptar</button>
         <button className="btn sm ghost" onClick={() => void verify(u, 'failed')}>Rechazar</button>
       </div>}

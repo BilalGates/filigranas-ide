@@ -11,7 +11,7 @@ import {
   type HealthRun,
   type PullDetail,
 } from '../../ipc';
-import type { ReviewNote } from '../findings';
+import { outcomeLabel, type ReviewNote } from '../findings';
 import { Icon } from '../icons';
 import { AuditsView } from './AuditsView';
 
@@ -202,8 +202,10 @@ export function ChecksView({
                       {run.revision && <span className="mut mono"> · {run.revision.slice(0, 7)}</span>}
                     </span>
                   </div>
-                  <span className={`ent-inline-tag tone-${stale ? 'amber' : 'mint'}`}>
-                    {stale ? 'Obsoleta' : 'Vigente'}
+                  {/* Resultado y frescura en texto, por separado (F11). */}
+                  <span className={`ent-inline-tag tone-${tone}`}>{outcomeLabel(run.outcome)}</span>
+                  <span className={`ent-inline-tag tone-${stale || !run.revision ? 'amber' : 'mint'}`}>
+                    {!run.revision ? 'Sin revisión' : stale ? 'Obsoleta' : 'Vigente'}
                   </span>
                   <span className="ent-mono-meta mono">{run.findings.length} hallazgos</span>
                 </div>

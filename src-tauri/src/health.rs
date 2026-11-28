@@ -245,7 +245,11 @@ fn stored_scope(conn: &Connection, project: &str, session: Option<i64>) -> CmdRe
 fn list(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<Vec<Run>> {
     let mut runs = conn.prepare(
         "SELECT id,task,tool,version,source,revision,digest,outcome,observed
-         FROM health_runs WHERE project=?1 AND session IS ?2 ORDER BY id DESC LIMIT 15",
+         FROM health_runs WHERE project=?1 AND session IS ?2
+           AND (id IN (SELECT id FROM health_runs WHERE project=?1 AND session IS ?2 ORDER BY id DESC LIMIT 15)
+             -- La última de cada herramienta siempre llega, aunque haya muchas más recientes (F11).
+             OR id IN (SELECT max(id) FROM health_runs WHERE project=?1 AND session IS ?2 GROUP BY tool))
+         ORDER BY id DESC",
     ).map_err(err)?;
     let mut finding_query = conn.prepare(
         "SELECT f.fingerprint,f.path,f.line,f.rule,f.severity,COALESCE(s.status,'open'),COALESCE(s.resolution,''),
@@ -473,6 +477,20 @@ mod tests {
         assert!(!serde_json::to_string(&rows).unwrap().contains("SECRET SAMPLE"));
         assert!(relative("../outside").is_none());
         assert!(report_path("%2e%2e/outside", None, Path::new("/tmp/project")).is_none());
+    }
+
+    #[test]
+    fn f11_the_latest_run_of_each_tool_is_listed_even_after_many_other_checks() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        let ev = |tool: &str, outcome: &'static str| vec![Evidence {
+            tool: tool.into(), version: None, source: "local".into(), revision: Some("H".into()),
+            digest: None, outcome, findings: vec![],
+        }];
+        save(&conn, "fixture", None, None, ev("pnpm test", "failed")).unwrap();
+        for _ in 0..20 { save(&conn, "fixture", None, None, ev("git diff --check", "passed")).unwrap(); }
+        let rows = list(&conn, "fixture", None).unwrap();
+        assert!(rows.iter().any(|r| r.tool == "pnpm test" && r.outcome == "failed"), "el fallo no sale de la ventana");
+        assert_eq!(rows.len(), 16, "las 15 últimas más la última de cada herramienta");
     }
 
     #[test]

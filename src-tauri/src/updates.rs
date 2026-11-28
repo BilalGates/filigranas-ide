@@ -192,6 +192,10 @@ fn blockers(state: &AppState, conn: &rusqlite::Connection) -> CmdResult<Vec<Stri
     if crate::cli::updates_running() {
         reasons.push("actualización de herramientas en curso".into());
     }
+    let unsaved = crate::close_guard::GUARD.unsaved();
+    if unsaved > 0 {
+        reasons.push(format!("{unsaved} archivos sin guardar en el editor"));
+    }
     if state.ptys.has_open()? {
         reasons.push("terminales abiertos".into());
     }

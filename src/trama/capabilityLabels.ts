@@ -27,10 +27,11 @@ export const ORIGIN_NAMES: Record<string, string> = {
 
 export const STATE_NAMES: Record<CapabilityUsage['state'], string> = {
   selected: 'Seleccionada', blocked: 'Bloqueada', skipped: 'Descartada', failed: 'Error de carga',
-  loaded: 'Cargada', evidenced: 'Aplicación evidenciada', verified: 'Verificada',
+  // D03: comprobación automática, aceptación humana y rechazo humano son estados distintos.
+  loaded: 'Cargada', evidenced: 'Aplicación evidenciada', checked: 'Comprobada automáticamente', verified: 'Aceptada por una persona', rejected: 'Rechazada por una persona',
 };
 export const STATE_TONE: Record<CapabilityUsage['state'], string> = {
-  selected: '', blocked: 'coral', skipped: 'dash', failed: 'coral', loaded: 'sky', evidenced: 'amber', verified: 'mint',
+  selected: '', blocked: 'coral', skipped: 'dash', failed: 'coral', loaded: 'sky', evidenced: 'amber', checked: 'sky', verified: 'mint', rejected: 'coral',
 };
 
 export const PROVIDER_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };

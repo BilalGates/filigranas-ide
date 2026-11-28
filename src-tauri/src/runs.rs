@@ -37,7 +37,7 @@ pub fn session_scope(id: i64) -> String {
     format!("session:{id}")
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
 }
 
@@ -195,8 +195,9 @@ pub fn for_turn(conn: &Connection, scope: &str, turn: &str) -> rusqlite::Result<
 
 pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
-    if tx.execute("UPDATE task_runs SET ended_ms=?2,outcome=?3,waiting_permissions=0 WHERE id=?1 AND ended_ms IS NULL",
-        params![run,now(),outcome])? > 0
+    let ended = tx.execute("UPDATE task_runs SET ended_ms=?2,outcome=?3,waiting_permissions=0 WHERE id=?1 AND ended_ms IS NULL",
+        params![run,now(),outcome])? > 0;
+    if ended
     {
         let next = match outcome {
             "completed" => {
@@ -217,7 +218,11 @@ pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()
             params![run,next],
         )?;
     }
-    tx.commit()
+    tx.commit()?;
+    // La evidencia de las capacidades se fija al terminar, con lo que dejó esta
+    // ejecución, y no cuando alguien abra el panel (F08, D03).
+    if ended { let _ = crate::capabilities::usage_for_runs(conn, &[run]); }
+    Ok(())
 }
 
 pub fn recovery(conn: &Connection) -> rusqlite::Result<()> {
@@ -592,6 +597,20 @@ mod tests {
         assert!(tasks::unqueueable("cancelled").unwrap().contains("reábrela"));
         assert!(tasks::unqueueable("ready").is_none());
         drop(conn); std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn f04_stopping_a_turn_cannot_leave_a_queued_attempt_of_that_session_to_start_alone() {
+        // Revisión: con Detener la tarea queda en ready; un intento en cola de la misma
+        // sesión no puede coexistir con el turno en marcha, así que no arranca solo.
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/a','Task','g','c','normal','low','ready');").unwrap();
+        let session=technical_session(&conn,"/a","agent");
+        let run=prepare(&conn,"/a",&session_scope(session),"claude",Some(session),Some(1),"prompt",false).unwrap();
+        assert!(prepare(&conn,"/a",&session_scope(session),"claude",Some(session),Some(1),"en cola",false).is_err(),
+            "no se encola un segundo intento mientras el primero sigue activo");
+        finish(&conn,run,"cancelled").unwrap();
+        assert_eq!(claim_queued(&conn).unwrap(),None,"tras detener no queda nada que arranque solo");
     }
 
     #[test]

@@ -8,6 +8,7 @@ import './trama/artifact.css';
 import './trama/shell.css';
 import App from './App';
 import WindowControls from './WindowControls';
+import CloseGuard from './CloseGuard';
 import { restoreLayout } from './Splitter';
 
 // La barra de título y los márgenes cambian entre macOS y Windows.
@@ -45,6 +46,7 @@ async function start() {
     <StrictMode>
       <App />
       {native && html.dataset.platform === 'win' && <WindowControls />}
+      {native && <CloseGuard />}
     </StrictMode>,
   );
 }

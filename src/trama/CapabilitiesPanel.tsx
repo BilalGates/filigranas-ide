@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { capabilities, type CapabilityUsage } from '../ipc';
+import { canVerifyCapability, capabilityRowsForSelection, capabilityRunsKey, type LoadedCapabilities } from './capabilitySelection';
 import { KIND_NAMES, ORIGIN_NAMES, POLICY_NAMES, ROLE_NAMES, STATE_NAMES, STATE_TONE, shortSha } from './capabilityLabels';
 import { Icon } from './icons';
 import './extensions.css';
@@ -11,21 +12,31 @@ import './extensions.css';
  * o herramientas observadas) y verificada. Nada procede de la autodeclaración.
  */
 export function CapabilitiesPanel({ runs, title = 'Capacidades' }: { runs: number[]; title?: string }) {
-  const [items, setItems] = useState<CapabilityUsage[] | null>(null);
-  const key = runs.join(',');
+  // Las filas se guardan con la selección que las pidió: una respuesta de otra
+  // tarea nunca se muestra ni se acciona bajo la selección vigente (F07).
+  const [loaded, setLoaded] = useState<LoadedCapabilities | null>(null);
+  const key = capabilityRunsKey(runs);
+  const seq = useRef(0);
   const load = useCallback(() => {
-    if (!key) { setItems([]); return; }
-    capabilities.runs(key.split(',').map(Number)).then(setItems, () => setItems([]));
+    const token = ++seq.current;
+    if (!key) { setLoaded({ key, items: [] }); return; }
+    const apply = (items: CapabilityUsage[]) => { if (token === seq.current) setLoaded({ key, items }); };
+    capabilities.runs(key.split(',').map(Number)).then(apply, () => apply([]));
   }, [key]);
   useEffect(() => {
     load();
     let stop: (() => void) | undefined;
     let alive = true;
     void listen('tasks-changed', load).then((un) => { if (alive) stop = un; else un(); }).catch(() => {});
-    return () => { alive = false; stop?.(); };
+    return () => { alive = false; seq.current += 1; stop?.(); };
   }, [load]);
+  const items = capabilityRowsForSelection(loaded, runs);
   if (!items || !items.length) return null;
-  const verify = (u: CapabilityUsage, verdict: 'passed' | 'failed') => capabilities.verify(u.runId, u.ext, verdict, null).then(load);
+  const verify = (u: CapabilityUsage, verdict: 'passed' | 'failed') => {
+    // El veredicto solo se emite para un run que sigue perteneciendo a la selección visible.
+    if (!canVerifyCapability(u, runs)) return Promise.resolve();
+    return capabilities.verify(u.runId, u.ext, verdict, null).then(load);
+  };
   return <div className="sec cap-panel" aria-label={title}>
     <div className="row"><Icon name="facets" size={14} /><b>{title}</b></div>
     {items.map((u) => <div key={`${u.runId}:${u.ext}`} className="cap-row">

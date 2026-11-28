@@ -5,6 +5,7 @@ import { dependencyLevels } from './graph';
 import { ConversationCard } from './ConversationCards';
 import { AgDot, sessionAgents, useAgentsActivity } from './kit';
 import { Icon } from './icons';
+import { planTitle, planView } from './conversationPlanModel';
 
 const HEIGHT = 140;
 const COLORS: Record<string, string> = {
@@ -50,8 +51,9 @@ export default function ConversationPlan({ items, limit, onOpen }: { items: Task
     return () => resize.disconnect();
   }, [items.length > 0]);
 
+  const view = useMemo(() => planView(items), [items]);
   const model = useMemo(() => {
-    const shown = items.slice(0, 8);
+    const shown = view.shown;
     const levels = dependencyLevels(shown.map((task) => ({ id: String(task.id), deps: task.dependencies.map(String) })));
     const columns = new Map<number, Task[]>();
     for (const task of shown) {
@@ -64,12 +66,15 @@ export default function ConversationPlan({ items, limit, onOpen }: { items: Task
     return new Map([...columns].flatMap(([level, group]) => group.map((task, i) => [task.id, {
       task, x: Math.min(100, width / 4) + Math.max(0, width - Math.min(200, width / 2)) * level / last, y: HEIGHT * (i + 1) / (group.length + 1),
     }] as const)));
-  }, [items, width]);
+  }, [view, width]);
 
-  if (!items.length) return null;
+  if (!view.tasks.length) return null;
   return (
-    <ConversationCard label="Plan de trabajo" icon="flow" title={`Plan · ${items.length} ${items.length === 1 ? 'tarea' : 'tareas'}`}
-      detail={limit != null && <span className="muted">{limit} en paralelo</span>}
+    <ConversationCard label={view.scope === 'plan' ? 'Plan de trabajo' : 'Tareas del proyecto'} icon="flow" title={planTitle(view)}
+      detail={<>
+        {limit != null && <span className="muted">{limit} en paralelo</span>}
+        {view.hidden > 0 && <span className="muted"> · se muestran {view.shown.length}; {view.hidden} más en Flow</span>}
+      </>}
       action={<button className="co-btn" onClick={() => onOpen()}>Abrir en Flow <Icon name="chev" size={13} /></button>}>
       <div ref={preview} className="co-plan-graph">
         {width > 48 && <svg width={width} height={HEIGHT} aria-label="Dependencias del plan">

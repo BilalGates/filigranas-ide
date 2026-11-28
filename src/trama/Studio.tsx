@@ -85,9 +85,10 @@ export default function Studio({ project, projectName, agentSessions, view, onVi
   };
   const changeRegion = (next: DesignRegion) => { setSelector(null); setRegion(next); };
 
+  /** Ejecuta una acción y resuelve `true` solo si terminó sin error (F14). */
   const act = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true); setError(null); setNotice(null);
-    try { await fn(); if (done) setNotice(done); } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    try { await fn(); if (done) setNotice(done); return true; } catch (e) { setError(String(e)); return false; } finally { setBusy(false); }
   };
   const loadScreens = useCallback(async () => {
     if (!project) return;
@@ -385,18 +386,33 @@ const STUDIO_PHASES: [StudioPhase, string, string][] = [
 
 function StudioComposer({ project, shot, baseline, region, cmp, busy, agentSessions, locks, selected, references, onCmp, onClear, onOpenSession, onNewSession, reviewable, onReview, onSend }: {
   project: string; screen: DesignScreen; shot: DesignShot; baseline: DesignShot | null; region: DesignRegion; cmp: Cmp; busy: boolean; agentSessions: Session[]; locks: Lock[]; selected: DesignComponent | null; references: number;
-  onNewSession: () => void; reviewable: boolean; onCmp: (c: Cmp) => void; onClear: () => void; onOpenSession: (id: number) => void; onReview: (approve: boolean) => void; onSend: (session: number, text: string, compare: boolean, phase: StudioPhase) => void;
+  onNewSession: () => void; reviewable: boolean; onCmp: (c: Cmp) => void; onClear: () => void; onOpenSession: (id: number) => void; onReview: (approve: boolean) => void; onSend: (session: number, text: string, compare: boolean, phase: StudioPhase) => Promise<boolean>;
 }) {
   const [phase, setPhase] = useState<StudioPhase>('implementacion');
   const designers = agentSessions.filter((s) => s.project === project && s.engine === 'claude');
   const [session, setSession] = useState<number | null>(designers[0]?.id ?? null);
+  // La sesión elegida desapareció (cerrada o de otro motor): hay que elegir otra a mano (F14).
+  const [lost, setLost] = useState(false);
   const [models, setModels] = useState<{ id: string; label: string }[]>([]);
   const [model, setModel] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [approve, setApprove] = useState(false);
   const [ok, setOk] = useState(false);
-  useEffect(() => { if (session == null && designers[0]) setSession(designers[0].id); }, [designers, session]);
-  useEffect(() => { if (session != null) sessionApi.claudeOptions(session).then((o) => { setModels(o.models); setModel(o.pinnedModel); }, () => setModels([])); }, [session]);
+  const available = session != null && designers.some((d) => d.id === session);
+  useEffect(() => {
+    // El valor visible y el destino del envío siempre coinciden: si la sesión elegida
+    // ya no está, no se sustituye en silencio por otra (F14).
+    if (session != null && !available) { setSession(null); setLost(true); setOk(false); }
+    else if (session == null && !lost && designers[0]) setSession(designers[0].id);
+  }, [designers, session, available, lost]);
+  const chooseSession = (id: number) => { setSession(id); setLost(false); setOk(false); };
+  // El borrador solo se vacía cuando el envío se confirma, y solo si no se ha editado mientras tanto (F14).
+  const submit = async (compare: boolean, sendPhase: StudioPhase) => {
+    if (session == null || !available) return;
+    const sentText = text;
+    if (await onSend(session, sentText, compare, sendPhase)) setText((current) => (current === sentText ? '' : current));
+  };
+  useEffect(() => { if (session != null && available) sessionApi.claudeOptions(session).then((o) => { setModels(o.models); setModel(o.pinnedModel); }, () => setModels([])); }, [session, available]);
   useEffect(() => { setOk(false); setApprove(false); }, [shot.id, region, baseline?.id, references]);
   const reviewActions = shot.status === 'candidate' && <div className="studio-review row wrap">
     <label className="row"><input type="checkbox" checked={approve} disabled={!reviewable || busy} onChange={(e) => setApprove(e.target.checked)} /> Revisé la captura y sus restricciones</label>
@@ -431,14 +447,15 @@ function StudioComposer({ project, shot, baseline, region, cmp, busy, agentSessi
       </div>
       <textarea rows={2} value={text} onChange={(e) => { setText(e.currentTarget.value); setOk(false); }} placeholder={isFull(region) ? 'Qué cambiar en la pantalla (o pulsa R y marca una región)' : 'Qué cambiar en esta región'} aria-label="Encargo de diseño" className="in" style={{ width: '100%', marginTop: 8 }} />
       <div className="row wrap" style={{ marginTop: 6 }}>
-        <label className="fsel"><select value={session ?? ''} onChange={(e) => { setSession(Number(e.currentTarget.value)); setOk(false); }} aria-label="Sesión">{designers.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.branch ?? 'proyecto'}</option>)}</select><Icon name="down" size={11} /></label>
-        {models.length > 0 && <label className="fsel"><select value={model ?? ''} onChange={(e) => { const v = e.currentTarget.value; sessionApi.setOption(session!, 'model', v).then(() => setModel(v || null)); }} aria-label="Modelo"><option value="">Modelo predeterminado</option>{models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</select><Icon name="down" size={11} /></label>}
+        <label className="fsel"><select value={available ? session! : ''} onChange={(e) => chooseSession(Number(e.currentTarget.value))} aria-label="Sesión">{!available && <option value="" disabled>Elige una sesión</option>}{designers.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.branch ?? 'proyecto'}</option>)}</select><Icon name="down" size={11} /></label>
+        {lost && !available && <span className="mut2" role="status">La sesión elegida ya no está disponible; elige otra.</span>}
+        {available && models.length > 0 && <label className="fsel"><select value={model ?? ''} onChange={(e) => { const v = e.currentTarget.value; sessionApi.setOption(session!, 'model', v).then(() => setModel(v || null)); }} aria-label="Modelo"><option value="">Modelo predeterminado</option>{models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</select><Icon name="down" size={11} /></label>}
         <label className="fsel" title="La fase decide qué capacidades visuales recibe el agente en este encargo"><select value={phase} onChange={(e) => setPhase(e.currentTarget.value as StudioPhase)} aria-label="Fase creativa">{STUDIO_PHASES.map(([id, name, cap]) => <option key={id} value={id}>{name} · {cap}</option>)}</select><Icon name="down" size={11} /></label>
         <label className="row" style={{ fontSize: 12 }}><input type="checkbox" checked={ok} onChange={(e) => setOk(e.currentTarget.checked)} /> Enviar captura y protecciones{references ? ` con ${references} ${references === 1 ? 'referencia' : 'referencias'}` : ''}</label>
         <span className="grow" />
-        <button className="btn sm ghost" onClick={() => session != null && onOpenSession(session)}>Conversación</button>
-        <button className="btn sm" disabled={busy || !ok || !text.trim() || !selectable || session == null || !baseline || baseline.id === shot.id} onClick={() => { onSend(session!, text, true, 'revision'); setText(''); }} title="Comparar con la referencia sin editar archivos">Comparar</button>
-        <button className="btn sm pearl" disabled={busy || !ok || !text.trim() || !selectable || session == null} onClick={() => { onSend(session!, text, false, phase); setText(''); }}><Icon name="spark" size={12} /> Pedir cambio</button>
+        <button className="btn sm ghost" disabled={!available} onClick={() => available && onOpenSession(session!)}>Conversación</button>
+        <button className="btn sm" disabled={busy || !ok || !text.trim() || !selectable || !available || !baseline || baseline.id === shot.id} onClick={() => void submit(true, 'revision')} title="Comparar con la referencia sin editar archivos">Comparar</button>
+        <button className="btn sm pearl" disabled={busy || !ok || !text.trim() || !selectable || !available} onClick={() => void submit(false, phase)}><Icon name="spark" size={12} /> Pedir cambio</button>
       </div>
       {reviewActions}
     </div>

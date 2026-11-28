@@ -297,3 +297,13 @@ test('F36: solo la última solicitud de detalle puede aplicar su respuesta', asy
   const tokenC = gate.begin();
   assert.equal(gate.isCurrent(tokenC), true);
 });
+
+test('F37: Abrir en editor resuelve la ruta de Git contra el proyecto', async () => {
+  const { projectFilePath } = await import('../src/trama/entrega/entregaStore.ts');
+  assert.equal(projectFilePath('/repos/B', 'src/shared.ts'), '/repos/B/src/shared.ts');
+  assert.equal(projectFilePath('/repos/A', 'src/shared.ts'), '/repos/A/src/shared.ts');
+  assert.equal(projectFilePath('/repos/B/', './src/x.ts'), '/repos/B/src/x.ts');
+  assert.equal(projectFilePath('C:\\repos\\B', 'src/x.ts'), 'C:\\repos\\B\\src\\x.ts');
+  // Control: una ruta ya absoluta se conserva.
+  assert.equal(projectFilePath('/repos/B', '/repos/B/src/x.ts'), '/repos/B/src/x.ts');
+});

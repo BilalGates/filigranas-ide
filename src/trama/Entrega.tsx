@@ -49,6 +49,7 @@ import {
   type TimelineStageId,
   type TreeFileItem,
   type TreePerspective,
+  projectFilePath,
 } from './entrega/entregaStore';
 import { PullRequestView } from './entrega/PullRequestView';
 import { createLatestRequestGate, prDetailForSelection } from './entrega/prIdentity';
@@ -878,7 +879,7 @@ export default function Entrega({
               }
               onStage={doStage}
               onUnstage={doUnstage}
-              onOpenEditor={(path) => onFile(path, null, project)}
+              onOpenEditor={(path) => onFile(projectFilePath(project, path), null, project)}
             />
           </div>
 
@@ -954,7 +955,7 @@ export default function Entrega({
                     <button
                       type="button"
                       className="btn sm ghost"
-                      onClick={() => onFile(diffTarget.path, null, project)}
+                      onClick={() => onFile(projectFilePath(project, diffTarget.path), null, project)}
                       title="Abrir archivo en el editor"
                     >
                       <Icon name="code" size={11} /> Editor

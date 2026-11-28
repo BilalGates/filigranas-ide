@@ -33,10 +33,15 @@ test('los hallazgos de varios revisores de un mismo informe se agrupan con quié
     run(1, 'Antiguo', 'old:0', [finding('f9', 'a.rs', 1, 'error')]),
   ];
   const merged = openFindings(runs);
+  // F11: cada revisor conserva sus hallazgos abiertos hasta que él mismo vuelva a evaluar;
+  // el informe antiguo de otro revisor no desaparece por una importación distinta.
   assert.deepEqual(merged.map((item) => [item.rule, item.who, item.severity]), [
-    ['f1', ['Claude Opus', 'Codex'], 'error'], ['f2', ['Claude Opus'], 'warning'], ['f3', ['Codex'], 'warning'],
+    ['f9', ['Antiguo'], 'error'], ['f1', ['Claude Opus', 'Codex'], 'error'], ['f2', ['Claude Opus'], 'warning'], ['f3', ['Codex'], 'warning'],
   ]);
-  assert.equal(merged[0].title, 'push sin protección');
-  assert.deepEqual(openFindings([run(5, 'git', null, [finding('x', 'b.ts', 2, 'note')]), runs[0]]).map((item) => item.who), [['git']]);
+  assert.equal(merged[1].title, 'push sin protección');
+  // Una comprobación diferente (git) no oculta los hallazgos de Codex.
+  assert.deepEqual(openFindings([run(5, 'git', null, [finding('x', 'b.ts', 2, 'note')]), runs[0]]).map((item) => item.who), [['Codex'], ['Codex'], ['git']]);
+  // Una nueva evaluación del mismo revisor sí sustituye la anterior.
+  assert.deepEqual(openFindings([run(6, 'Codex', 'new:0', []), runs[0]]), []);
   assert.deepEqual(openFindings(null), []);
 });

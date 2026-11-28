@@ -1,3 +1,4 @@
+import { latestPerTool } from '../findings.ts';
 import type {
   AutomationStatus,
   BranchEntry,
@@ -280,9 +281,7 @@ export function computeTimelineStages(input: {
   const isActiveBranch = branch?.active ?? true;
   const dirtyCount = isActiveBranch ? (status?.changes.length ?? 0) : 0;
   const stagedCount = isActiveBranch ? (status?.changes.filter((c) => c.staged).length ?? 0) : 0;
-  const latestRun = healthRuns[0] ?? null;
   const headSha = branch?.headOid ?? status?.headSha ?? null;
-  const checkStale = Boolean(latestRun && headSha && latestRun.revision && latestRun.revision !== headSha) || dirtyCount > 0;
 
   // 1. Tareas
   const openTasks = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled');
@@ -334,15 +333,7 @@ export function computeTimelineStages(input: {
         : 'limpio';
 
   // 4. Tests
-  let testsStatus: StageStatus = 'pending';
-  let testsDetail = 'sin ejecutar';
-  if (latestRun?.outcome === 'failed' || openFindingsCount > 0) {
-    testsStatus = 'failed';
-    testsDetail = openFindingsCount > 0 ? `${openFindingsCount} hallazgos` : 'falló';
-  } else if (latestRun) {
-    testsStatus = checkStale ? 'blocked' : 'done';
-    testsDetail = checkStale ? 'obsoleta' : latestRun.outcome === 'ok' || latestRun.outcome === 'passed' ? 'correcto' : latestRun.outcome;
-  }
+  const { status: testsStatus, detail: testsDetail } = testsSummary(healthRuns, headSha, dirtyCount > 0, openFindingsCount);
 
   // 5. Commit
   let commitStatus: StageStatus = 'pending';
@@ -555,4 +546,23 @@ export function projectFilePath(project: string, path: string): string {
   // En Windows se usan los mismos separadores que el árbol de archivos para no duplicar el modelo.
   const rel = sep === '\\' ? trimmed.replace(/\//g, '\\') : trimmed;
   return project.endsWith('/') || project.endsWith('\\') ? `${project}${rel}` : `${project}${sep}${rel}`;
+}
+
+/**
+ * Resumen de la etapa Tests (F11, D03). Considera la última ejecución de cada
+ * comprobación: un fallo o un hallazgo abierto no lo oculta otra comprobación que
+ * pase. Incompleto, desconocido o sin revisión nunca se presentan como correcto.
+ */
+export function testsSummary(runs: HealthRun[], headSha: string | null, dirty: boolean, openFindingsCount: number): { status: StageStatus; detail: string } {
+  const latest = latestPerTool(runs);
+  if (!latest.length) return { status: 'pending', detail: 'sin ejecutar' };
+  const failed = latest.filter((r) => r.outcome === 'failed').length;
+  if (failed > 0 || openFindingsCount > 0) {
+    return { status: 'failed', detail: openFindingsCount > 0 ? `${openFindingsCount} hallazgos` : failed === 1 ? '1 falló' : `${failed} fallaron` };
+  }
+  const passed = (r: HealthRun) => r.outcome === 'ok' || r.outcome === 'passed';
+  if (latest.some((r) => !passed(r))) return { status: 'blocked', detail: 'incompleto' };
+  if (latest.some((r) => !r.revision)) return { status: 'blocked', detail: 'sin revisión' };
+  if (dirty || latest.some((r) => headSha && r.revision !== headSha)) return { status: 'blocked', detail: 'obsoleta' };
+  return { status: 'done', detail: 'correcto' };
 }

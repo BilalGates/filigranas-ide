@@ -108,7 +108,7 @@ pub fn overview(state: &AppState) -> CmdResult<String> {
     let mut items=Vec::new();
     for provider in &PROVIDERS {
         let health=health(&conn,provider.id);
-        let active: u32=conn.query_row("SELECT count(*) FROM task_runs WHERE provider=?1 AND ended_ms IS NULL",[provider.id],|r|r.get(0)).map_err(err)?;
+        let active: u32 = crate::runs::provider_active(&conn,provider.id,None).map_err(err)?;
         let last: Option<String>=conn.query_row("SELECT outcome FROM task_runs WHERE provider=?1 ORDER BY id DESC LIMIT 1",[provider.id],|r|r.get(0)).optional().map_err(err)?;
         items.push(json!({"provider":provider,"connected":health.connected,"observedAt":health.observed_at,"stale":now()-health.observed_at>1800,
             "options":health.config,"models":match provider.id {"codex"=>&codex_models,"claude"=>&claude_models,_=>&Value::Null},"capabilities":health.capabilities,"lastQuotaModel":health.quota_model,"quotaObservedAt":health.quota_observed_at,"lastOutcome":last,

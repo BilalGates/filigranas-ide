@@ -626,7 +626,7 @@ pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::R
         for provider in &crate::providers::PROVIDERS {
             let health = crate::providers::health(&conn,provider.id);
             if health.connected != Some(true) || crate::providers::now()-health.observed_at > 1800 { continue; }
-            let active: u32 = conn.query_row("SELECT count(*) FROM task_runs WHERE provider=?1 AND ended_ms IS NULL",[provider.id],|r|r.get(0)).map_err(err)?;
+            let active: u32 = crate::runs::provider_active(&conn,provider.id,None).map_err(err)?;
             if active >= crate::providers::concurrency_limit(&conn,provider.id) { continue; }
             let last: Option<(String,Option<i64>)> = conn.query_row("SELECT outcome,ended_ms FROM task_runs WHERE provider=?1 ORDER BY id DESC LIMIT 1",[provider.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;
             let previous_quota = last.as_ref().is_some_and(|(outcome,_)|outcome=="paused_quota") || health.quota_model.is_some();

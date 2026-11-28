@@ -4,10 +4,24 @@ import { listen } from '@tauri-apps/api/event';
 import { api } from './ipc';
 import { shortcut } from './ui';
 import { loadMonaco } from './monacoLoader';
+import { dropDrafts, localDraftStore, markClean, markDirty, recovery, storedDraft } from './drafts';
 
 // Los modelos de Monaco sobreviven al componente para conservar el historial
 // de deshacer. La versión guardada también debe pertenecer a cada modelo.
 const saved = new WeakMap<Monaco.editor.ITextModel, { version: number | null; disk: string }>();
+
+/** Anota en el registro de borradores si el modelo tiene cambios sin guardar. */
+function track(model: Monaco.editor.ITextModel, path: string, session: number | null) {
+  const dirty = model.getAlternativeVersionId() !== saved.get(model)?.version;
+  if (dirty) markDirty({ path, session, content: () => model.getValue(), disk: () => saved.get(model)!.disk });
+  else markClean(path);
+  return dirty;
+}
+
+function replaceAll(model: Monaco.editor.ITextModel, text: string) {
+  // Como una edición: se puede deshacer para volver al texto anterior.
+  model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
+}
 
 /**
  * Editor del archivo seleccionado. Guarda con ⌘S / Ctrl+S y marca con un
@@ -21,6 +35,7 @@ export default function Editor({ path, root, session = null, onError }: { path: 
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<{ model: Monaco.editor.ITextModel; text: string } | null>(null);
+  const [recovered, setRecovered] = useState<Monaco.editor.ITextModel | null>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
 
@@ -45,6 +60,7 @@ export default function Editor({ path, root, session = null, onError }: { path: 
     let alive = true;
     setError(null);
     setConflict(null);
+    setRecovered(null);
     Promise.all([loadMonaco(), api.readText(path, session)]).then(
       ([{ monaco, languageFor }, text]) => {
         if (!alive) return;
@@ -53,6 +69,14 @@ export default function Editor({ path, root, session = null, onError }: { path: 
         if (!model) {
           model = monaco.editor.createModel(text, languageFor(path), uri);
           saved.set(model, { version: model.getAlternativeVersionId(), disk: text });
+          // Borrador conservado al cerrar la app (F09): se recupera como
+          // cambio sin guardar; si el disco cambió, se presenta como conflicto.
+          const rec = recovery(storedDraft(localDraftStore(), path), text);
+          if (rec) {
+            replaceAll(model, rec.content);
+            if (rec.conflict) saved.set(model, { version: null, disk: rec.base });
+            setRecovered(model);
+          }
         } else if (model.getAlternativeVersionId() === saved.get(model)?.version || model.getValue() === text) {
           // Sin cambios locales: tomar la versión del disco.
           if (model.getValue() !== text) model.setValue(text);
@@ -62,8 +86,9 @@ export default function Editor({ path, root, session = null, onError }: { path: 
         if (!ed) return;
         if (!saved.has(model)) saved.set(model, { version: model.getAlternativeVersionId(), disk: text });
         ed.setModel(model);
-        setDirty(model.getAlternativeVersionId() !== saved.get(model)?.version);
-        const sub = model.onDidChangeContent(() => setDirty(model!.getAlternativeVersionId() !== saved.get(model!)?.version));
+        const sync = () => setDirty(track(model!, path, session));
+        sync();
+        const sub = model.onDidChangeContent(sync);
         let saving = false;
         let readId = 0;
         const save = ed.addAction({
@@ -79,9 +104,12 @@ export default function Editor({ path, root, session = null, onError }: { path: 
             try {
               await api.writeText(path, content, session, saved.get(model)!.disk);
               saved.set(model, { version, disk: content });
+              dropDrafts(localDraftStore(), [path]);
+              const still = track(model, path, session);
               if (alive) {
-                setDirty(model.getAlternativeVersionId() !== version);
+                setDirty(still);
                 setConflict(null);
+                setRecovered(null);
               }
             } catch (e) {
               onErrorRef.current(String(e));
@@ -108,13 +136,13 @@ export default function Editor({ path, root, session = null, onError }: { path: 
               }
               if (now === model.getValue()) {
                 saved.set(model, { version: model.getAlternativeVersionId(), disk: now });
-                setDirty(false);
+                sync();
                 setConflict(null);
               } else if (model.getAlternativeVersionId() === base.version) {
                 const view = ed.saveViewState();
                 model.setValue(now);
                 saved.set(model, { version: model.getAlternativeVersionId(), disk: now });
-                setDirty(false);
+                sync();
                 setConflict(null);
                 if (view) ed.restoreViewState(view);
               } else {
@@ -157,8 +185,19 @@ export default function Editor({ path, root, session = null, onError }: { path: 
     if (!conflict || editor.current?.getModel() !== conflict.model) return;
     const isSaved = conflict.model.getValue() === conflict.text;
     saved.set(conflict.model, { disk: conflict.text, version: isSaved ? conflict.model.getAlternativeVersionId() : null });
-    setDirty(!isSaved);
+    setDirty(track(conflict.model, path, session));
     setConflict(null);
+  };
+  const discardRecovered = () => {
+    const model = editor.current?.getModel();
+    if (!recovered || model !== recovered) return;
+    const disk = conflict?.model === model ? conflict.text : saved.get(model)!.disk;
+    replaceAll(model, disk);
+    saved.set(model, { version: model.getAlternativeVersionId(), disk });
+    dropDrafts(localDraftStore(), [path]);
+    setDirty(track(model, path, session));
+    setConflict(null);
+    setRecovered(null);
   };
 
   return (
@@ -168,6 +207,10 @@ export default function Editor({ path, root, session = null, onError }: { path: 
         <span>{rel.slice(sep)}</span>
         {dirty && <span className="dirty" role="img" aria-label="sin guardar" title={shortcut('sin guardar · ⌘S')} />}
       </div>
+      {recovered && <div className="viewer-recovered" role="status">
+        Borrador recuperado del cierre anterior; el archivo no se ha modificado. Guarda con {shortcut('⌘S')} o{' '}
+        <button className="co-btn" onClick={discardRecovered}>Descartar borrador</button>
+      </div>}
       {conflict && <details className="share-file-conflict">
         <summary>Hay cambios guardados. Ver versión actual</summary>
         <pre>{conflict.text}</pre>

@@ -13,6 +13,7 @@ mod brain_links;
 mod browser;
 mod chat;
 mod claude;
+mod close_guard;
 mod cli;
 mod codex;
 mod composer;
@@ -137,6 +138,13 @@ pub fn run() {
         .manage(updates::Updates::default())
         .manage(updates::UpdateOperation::default())
         .manage(browser::Browsers::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && close_guard::request(window.app_handle()) {
+                    api.prevent_close();
+                }
+            }
+        })
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
@@ -418,10 +426,17 @@ pub fn run() {
             containers::container_logs,
             sysmon::system_metrics,
             window::window_backdrop,
+            close_guard::editor_unsaved,
+            close_guard::close_confirmed,
         ]))
         .build(tauri::generate_context!())
         .expect("error al iniciar Filigranas")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                if close_guard::request(app) {
+                    api.prevent_exit();
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.services.shutdown();

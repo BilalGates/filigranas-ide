@@ -195,8 +195,9 @@ pub fn for_turn(conn: &Connection, scope: &str, turn: &str) -> rusqlite::Result<
 
 pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
-    if tx.execute("UPDATE task_runs SET ended_ms=?2,outcome=?3,waiting_permissions=0 WHERE id=?1 AND ended_ms IS NULL",
-        params![run,now(),outcome])? > 0
+    let ended = tx.execute("UPDATE task_runs SET ended_ms=?2,outcome=?3,waiting_permissions=0 WHERE id=?1 AND ended_ms IS NULL",
+        params![run,now(),outcome])? > 0;
+    if ended
     {
         let next = match outcome {
             "completed" => {
@@ -217,7 +218,11 @@ pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()
             params![run,next],
         )?;
     }
-    tx.commit()
+    tx.commit()?;
+    // La evidencia de las capacidades se fija al terminar, con lo que dejó esta
+    // ejecución, y no cuando alguien abra el panel (F08, D03).
+    if ended { let _ = crate::capabilities::usage_for_runs(conn, &[run]); }
+    Ok(())
 }
 
 pub fn recovery(conn: &Connection) -> rusqlite::Result<()> {

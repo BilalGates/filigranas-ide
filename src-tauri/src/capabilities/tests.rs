@@ -77,7 +77,7 @@ impl Fixture {
     }
 
     fn finish(&self, run: i64) {
-        self.conn.execute("UPDATE task_runs SET outcome='completed', ended_ms=?2 WHERE id=?1", params![run, crate::runs::now()]).unwrap();
+        crate::runs::finish(&self.conn, run, "completed").unwrap();
     }
 
     fn states(&self, run: i64) -> BTreeMap<String, (String, String, String)> {
@@ -357,12 +357,12 @@ fn evidence_requires_artifacts_not_self_declaration() {
     // Sin informe durante la ejecución: cargada, sin aplicación demostrable.
     let run = f.open_turn(&s, "Haz un threat model del login");
     f.finish(run);
+    // Un informe creado después, aunque nadie haya abierto el panel todavía, no
+    // acredita esa ejecución terminada: la evidencia se fijó al terminar (F08).
+    std::fs::write(f.project.0.join("threat-model.md"), "Riesgo en `src/auth.rs:2`").unwrap();
     let grim = usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "grim").unwrap();
     assert_eq!(grim.state, "loaded");
     assert!(grim.evidence.iter().any(|e| e.contains("sin aplicación demostrable")));
-    // Un informe creado después no acredita esa ejecución terminada (F08).
-    std::fs::write(f.project.0.join("threat-model.md"), "Riesgo en `src/auth.rs:2`").unwrap();
-    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "loaded");
     // Informe con una referencia inexistente dentro de la ejecución: evidenciada, no comprobada.
     let run = f.open_turn(&s, "Haz un threat model del login");
     std::fs::write(f.project.0.join("threat-model.md"), "Riesgo en `src/auth.rs:2` y en src/auth.rs:99").unwrap();
@@ -374,11 +374,10 @@ fn evidence_requires_artifacts_not_self_declaration() {
     let run = f.open_turn(&s, "Haz un threat model del login");
     std::fs::write(f.project.0.join("threat-model.md"), "Riesgo en `src/auth.rs:2`").unwrap();
     f.finish(run);
-    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "checked");
     // La evidencia queda fijada: cambiar después el código o cerrar la sesión no la recalcula (F08).
     std::fs::write(f.project.0.join("src/auth.rs"), "fn a() {}\n").unwrap();
     f.conn.execute("UPDATE sessions SET closed=1 WHERE id=?1", [s.id]).unwrap();
-    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "checked");
+    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "checked", "sin consultar antes, se evalúa lo que había al terminar");
     // El rechazo humano prevalece sobre la comprobación automática (F23).
     verify(&f.conn, run, "grim", "failed", None).unwrap();
     let grim = usage_for_runs(&f.conn, &[run]).unwrap().into_iter().find(|u| u.ext == "grim").unwrap();
@@ -574,4 +573,25 @@ fn measure_context() {
         let ext: u32 = catalog().iter().filter(|m| m.roles.iter().any(|r| r == role.key()) && kind.is_some_and(|k| m.task_kinds.iter().any(|t| t == k)) && m.default_policy != "manual").map(|m| m.entry_tokens).sum();
         println!("{} | {} | {} | {}", role.key(), tokens(&built.text) + 30, tokens("Contexto administrado sin cambios desde el turno anterior (huella 0123456789ab)."), ext);
     }
+}
+
+#[test]
+fn f08_runs_finished_before_snapshots_are_fixed_at_startup_while_their_contract_exists() {
+    let f = Fixture::new();
+    let (mut m, bytes) = manifest("grim", &["security"], &["threat_model"], "mandatory", "Modela amenazas");
+    m.evidence = Evidence { kind: "report".into(), glob: Some("threat".into()), code_refs: true, detail: "informe".into(), ..Default::default() };
+    f.install(&m, &bytes);
+    std::fs::create_dir_all(f.project.0.join("src")).unwrap();
+    std::fs::write(f.project.0.join("src/auth.rs"), "fn a() {}\nfn b() {}\n").unwrap();
+    let s = f.session("claude", Role::Security);
+    let run = f.open_turn(&s, "Haz un threat model del login");
+    std::fs::write(f.project.0.join("threat-model.md"), "Riesgo en `src/auth.rs:2`").unwrap();
+    // Ejecución terminada con la versión anterior: sin instantánea.
+    f.conn.execute("UPDATE task_runs SET outcome='completed', ended_ms=?2 WHERE id=?1", params![run, crate::runs::now()]).unwrap();
+    snapshot_pending(&f.conn).unwrap();
+    let fixed: String = f.conn.query_row("SELECT state FROM capability_evidence WHERE run_id=?1 AND ext='grim'", [run], |r| r.get(0)).unwrap();
+    assert_eq!(fixed, "checked");
+    // Aunque luego cambie el contrato disponible, se muestra lo fijado.
+    f.conn.execute("UPDATE capability_runs SET commit_sha='otro' WHERE run_id=?1", [run]).unwrap();
+    assert_eq!(usage_for_runs(&f.conn, &[run]).unwrap().iter().find(|u| u.ext == "grim").unwrap().state, "checked");
 }

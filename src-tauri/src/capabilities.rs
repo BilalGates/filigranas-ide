@@ -1155,6 +1155,22 @@ fn contract_for(installed: &BTreeMap<String, Installed>, catalog: &BTreeMap<Stri
 /// Estados (D03): `loaded` cargada · `evidenced` aplicación observada · `checked`
 /// comprobación automática superada · `verified` aceptada por una persona ·
 /// `rejected` rechazada por una persona. El rechazo humano prevalece siempre.
+/// Al arrancar: fija la evidencia de ejecuciones terminadas que aún no la tienen
+/// (anteriores a fijarla al terminar), mientras su contrato siga disponible. Así una
+/// actualización posterior del catálogo no deja esas ejecuciones sin evaluar (F08).
+pub fn snapshot_pending(conn: &Connection) -> CmdResult<()> {
+    let runs: Vec<i64> = {
+        let mut stmt = conn.prepare("SELECT DISTINCT c.run_id FROM capability_runs c JOIN task_runs r ON r.id=c.run_id
+            WHERE c.state='loaded' AND r.ended_ms IS NOT NULL AND r.outcome NOT IN ('running','preparing','queued')
+            AND NOT EXISTS (SELECT 1 FROM capability_evidence e WHERE e.run_id=c.run_id AND e.ext=c.ext)
+            ORDER BY c.run_id DESC LIMIT 500").map_err(err)?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    for chunk in runs.chunks(50) { usage_for_runs(conn, chunk)?; }
+    Ok(())
+}
+
 pub fn usage_for_runs(conn: &Connection, runs: &[i64]) -> CmdResult<Vec<Usage>> {
     let installed = installed(conn)?;
     let catalog: BTreeMap<String, Manifest> = catalog().into_iter().map(|m| (m.id.clone(), m)).collect();

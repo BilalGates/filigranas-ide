@@ -164,6 +164,7 @@ pub fn run() {
             };
             let conn = db::open(&data_dir.join("filigranas.db"))?;
             runs::recovery(&conn)?;
+            if let Err(e) = capabilities::snapshot_pending(&conn) { eprintln!("evidencia de capacidades: {e}"); }
             let root = db::get_setting(&conn, "root")?;
             let permissions = autoapprove::Modes::load(&conn);
             app.manage(AppState {

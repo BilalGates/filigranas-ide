@@ -178,6 +178,7 @@ export default function Attention({
       onSettings();
     }
     else if (target === 'entrega') onEntrega('tarea');
+    else if (target === 'catalog') window.dispatchEvent(new CustomEvent('catalog-retry'));
     else onHome();
   };
 

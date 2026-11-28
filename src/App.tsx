@@ -72,6 +72,7 @@ import {
   resolveProjectEntry,
   sameSelection,
   savePersistedContext,
+  loadCatalogInBatches,
   selectionKey,
   type ActiveSelection,
 } from './trama/workspaceContext';
@@ -150,6 +151,9 @@ export default function App() {
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, Session[]>>({});
   const [pmClaudeByProject, setPmClaudeByProject] = useState<Record<string, Session | null>>({});
   const [catalogLoaded, setCatalogLoaded] = useState(false);
+  // Fallo del catálogo: los datos siguen siendo desconocidos (no vacíos) y se reintenta.
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const loadedProjectsRef = useRef<Set<string>>(new Set());
   const [file, setFile] = useState<string | null>(null);
   const [diff, setDiff] = useState<DiffTarget | null>(null);
@@ -508,7 +512,7 @@ export default function App() {
       return;
     }
     let alive = true;
-    sessions.catalog(missing).then(
+    loadCatalogInBatches(missing, sessions.catalog).then(
       (cat) => {
         if (!alive) return;
         for (const p of missing) loadedProjectsRef.current.add(p);
@@ -541,16 +545,34 @@ export default function App() {
             return next;
           });
         }
+        setCatalogFailed(false);
         setCatalogLoaded(true);
       },
       (e) => {
         if (!alive) return;
-        setError(String(e));
-        setCatalogLoaded(true);
+        // Sin catálogo no se sabe si la sesión guardada existe: se conserva la
+        // selección (catalogLoaded sigue en false) y se ofrece reintentar.
+        setCatalogFailed(true);
+        pushOperationalError(`No se pudo cargar el catálogo de sesiones: ${String(e)}`, {
+          source: 'Sesiones',
+          action: { label: 'Reintentar', target: 'catalog' },
+        });
       },
     );
     return () => { alive = false; };
-  }, [startupConfirmed, ws?.root, validProjectsKey]);
+  }, [startupConfirmed, ws?.root, validProjectsKey, catalogAttempt]);
+
+  // Reintento del catálogo: acción explícita de la notificación o volver a la ventana.
+  useEffect(() => {
+    if (!catalogFailed) return;
+    const retry = () => setCatalogAttempt((n) => n + 1);
+    window.addEventListener('catalog-retry', retry);
+    window.addEventListener('focus', retry);
+    return () => {
+      window.removeEventListener('catalog-retry', retry);
+      window.removeEventListener('focus', retry);
+    };
+  }, [catalogFailed]);
 
   // Suscripción única global: actualiza solo el proyecto afectado sin recargar el catálogo completo.
   useEffect(() => {

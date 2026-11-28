@@ -12,6 +12,7 @@ import { createCodeComponents, FlowContext } from './trama/codeBlock';
 import { MarkdownBody } from './trama/markdown';
 import { copyToClipboard } from './trama/clipboard';
 import { beep, shortcut } from './ui';
+import { foreignDialogOwnsKeys } from './shortcutScope';
 import { splitAttachments, takeBatch, type Queued, type ShownAttachment } from './chatAttachments';
 
 // Piezas comunes a las conversaciones del coordinador y de las sesiones de
@@ -202,6 +203,8 @@ export function ConversationLog({ items, asks, agent, project, onDiff, workflow,
     const on = (e: KeyboardEvent) => {
       const a = queue[0];
       if (e.defaultPrevented || !a || !mod(e) || e.shiftKey || !shown(log.current)) return;
+      // Con el foco en un diálogo de otra herramienta, Y/N son del diálogo (F42).
+      if (foreignDialogOwnsKeys(e.target, log.current)) return;
       if (e.code === 'KeyY') {
         e.preventDefault();
         a.decide(a.agent ? 'acceptForSession' : 'accept');
@@ -826,6 +829,7 @@ export function Composer({ disabled, running, efforts = [], effort = '', onEffor
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
     if (!mod(e) || !shown(root.current)) return;
+    if (foreignDialogOwnsKeys(e.target, root.current)) return;
     if (e.code === 'Period' && running) {
       e.preventDefault();
       onInterrupt();

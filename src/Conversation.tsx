@@ -13,7 +13,7 @@ import { MarkdownBody } from './trama/markdown';
 import { copyToClipboard } from './trama/clipboard';
 import { beep, shortcut } from './ui';
 import { foreignDialogOwnsKeys } from './shortcutScope';
-import { splitAttachments, takeBatch, type Queued, type ShownAttachment } from './chatAttachments';
+import { takeBatch, userMessageParts, type Queued, type ShownAttachment } from './chatAttachments';
 
 // Piezas comunes a las conversaciones del coordinador y de las sesiones de
 // agentes: cada motor traduce sus mensajes a `CItem` y a `Ask`, y aquí se
@@ -58,8 +58,6 @@ export function buildEffortOptions(efforts: string[], autoHint?: string) {
     hint: e === 'auto' ? autoHint ?? EFFORT_HINT.auto : EFFORT_HINT[e],
   }));
 }
-const CONTEXT_MARKER = '\n\n[Filigranas IDE: historial del proveedor anterior]\n';
-
 export function useChatHistory(project: string, session: number | null | undefined) {
   const [items, setItems] = useState<CItem[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -285,8 +283,7 @@ function ItemView({ it, agent, rel, onDiff, onOpenFlow, plan, attached, streamin
 }) {
   switch (it.type) {
     case 'userMessage': {
-      const raw = (it.content ?? []).map((c) => c.text ?? '').join('\n').split('\n\n[Filigranas IDE: skills administradas del turno]\n', 1)[0].split(CONTEXT_MARKER, 1)[0];
-      const { text, attachments } = splitAttachments(raw);
+      const { text, attachments } = userMessageParts(it.content);
       return (
         <div className="co-msg is-user">
           <div className="co-by">tú</div>

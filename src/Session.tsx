@@ -1,6 +1,7 @@
 import { pushAgentCompletion, pushOperationalError } from './trama/notifications';
 import { isTerminalResponseError } from './permissionResponse';
-import { localMessageId, withoutMessage } from './localMessages';
+import { localMessageId, mergeLateHistory, withoutMessage } from './localMessages';
+import { userMessageParts } from './chatAttachments';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -185,6 +186,8 @@ export default function Session({ session, project, hidden, switching, providerS
   const isCodex = session.engine === 'codex';
   const history = useChatHistory(project, isClaude ? (manager ? null : session.id) : undefined);
   const [items, setItems] = useState<CItem[]>([]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const [pending, setPending] = useState<Pending[]>([]);
   const [providerRunning, setRunning] = useState(session.status === 'trabajando');
   const [directState, setDirectState] = useState('inactiva');
@@ -451,9 +454,13 @@ export default function Session({ session, project, hidden, switching, providerS
   useEffect(() => {
     if (isCodex) return;
     if (!isClaude && session.providerSession) setStarting(true);
+    // Lo que llegue mientras la lectura está pendiente (envíos propios y eventos) no lo
+    // sustituye un snapshot anterior: se integra detrás del historial (F50).
+    const before = new Set(itemsRef.current.map((it) => it.id));
     sessions.history(session.id).then(
       (h) => {
-        if (isClaude) setItems(historyItems(h));
+        if (isClaude) setItems((list) => mergeLateHistory(historyItems(h), list.filter((it) => !before.has(it.id)),
+          (it) => userMessageParts(it.content).text));
       },
       (e) => {
         setStarting(false);

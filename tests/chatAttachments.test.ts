@@ -51,3 +51,24 @@ test('F12: un envío fallido solo retira su propio mensaje local', async () => {
   const list = [{ id: first, text: 'pregunta enviada' }, { id: 'a1', text: 'respuesta' }, { id: failed, text: 'envío fallido' }];
   assert.deepEqual(withoutMessage(list, failed).map((m) => m.id), [first, 'a1']);
 });
+
+test('F50: un historial tardío no oculta lo enviado y recibido mientras se cargaba', async () => {
+  const { mergeLateHistory } = await import('../src/localMessages.ts');
+  const { userMessageParts } = await import('../src/chatAttachments.ts');
+  const user = (id: string, text: string) => ({ id, type: 'userMessage', content: [{ type: 'text', text }] });
+  const agent = (id: string, text: string) => ({ id, type: 'agentMessage', text });
+  const text = (it: { content?: { text?: string }[] }) => userMessageParts(it.content).text;
+  const history = [user('h0', 'antes'), agent('a0', 'respuesta antigua')];
+  const fresh = [user('local-1', 'nuevo'), agent('a1', 'respuesta nueva')];
+  // Snapshot anterior a lo nuevo: se conserva todo, en orden.
+  assert.deepEqual(mergeLateHistory(history, fresh, text).map((it) => it.id), ['h0', 'a0', 'local-1', 'a1']);
+  // Snapshot que ya incluye el envío (con el bloque de adjuntos del backend) y la respuesta: sin duplicados.
+  const withFresh = [...history, user('h2', 'nuevo\n\nAdjuntos del mensaje:\n- Imagen "a.png" · ruta local: "/tmp/x/adjunto-1.png"'), agent('a1', 'respuesta nueva')];
+  const freshWithFile = [user('local-1', 'nuevo\n\nAdjuntos del mensaje:\n- a.png'), agent('a1', 'respuesta nueva')];
+  assert.deepEqual(mergeLateHistory(withFresh, freshWithFile, text).map((it) => it.id), ['h0', 'a0', 'local-1', 'a1']);
+  // Un mensaje repetido que no está al final del historial no se confunde con el nuevo.
+  const repeated = [user('h0', 'sigue'), agent('a0', 'hecho')];
+  assert.deepEqual(mergeLateHistory(repeated, [user('local-2', 'sigue')], text).map((it) => it.id), ['h0', 'a0', 'local-2']);
+  // Sin novedades, el historial se aplica tal cual (control).
+  assert.deepEqual(mergeLateHistory(history, [], text), history);
+});

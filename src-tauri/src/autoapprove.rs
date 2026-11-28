@@ -553,6 +553,9 @@ fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, pro
             if let Some(pm) = crate::chat::pm_id(conn, &path).map_err(err)? {
                 let pm_mode = modes.restore(Scope::Session(pm), effective)?;
                 for child in descendants(conn, pm)? { modes.cap(child, pm_mode)?; }
+                // Si el PM ya estaba más reducido, el proyecto (del que heredan las
+                // delegaciones nuevas) tampoco queda por encima de él.
+                if pm_mode != effective { return modes.restore(Scope::Project(path), pm_mode); }
             }
             Ok(effective)
         }
@@ -695,6 +698,11 @@ mod tests {
         assert_eq!(restore_mode(&modes, &conn, Some(pm), None, Mode::Auto).unwrap(), Mode::Auto);
         assert_eq!(modes.get(child), Mode::Auto);
         assert_eq!(modes.restore(Scope::Project(project.clone()), Mode::Full).unwrap(), Mode::Ask);
+        // PM ya reducido en este proceso: restaurar el proyecto no lo deja por encima del PM.
+        let modes = Modes::default();
+        modes.set(Scope::Session(pm), Mode::ReadOnly).unwrap();
+        assert_eq!(restore_mode(&modes, &conn, None, Some(project.clone()), Mode::Full).unwrap(), Mode::ReadOnly);
+        assert_eq!(modes.restore(Scope::Project(project.clone()), Mode::Full).unwrap(), Mode::ReadOnly);
     }
 
     #[test]

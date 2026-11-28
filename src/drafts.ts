@@ -16,6 +16,8 @@ export type Pending = {
   content: () => string;
   /** Contenido del disco sobre el que se editó. */
   disk: () => string;
+  /** Se guardó `content` fuera del editor: actualiza su base. */
+  saved?: (content: string) => void;
 };
 
 export type StoredDraft = { content: string; disk: string; at: number };
@@ -99,9 +101,11 @@ export async function saveAll(
 ) {
   const failed: { path: string; error: string }[] = [];
   for (const f of files) {
+    const content = f.content();
     try {
-      await write(f.path, f.content(), f.session, f.disk());
-      markClean(f.path);
+      await write(f.path, content, f.session, f.disk());
+      f.saved?.(content);
+      if (f.content() === content) markClean(f.path);
     } catch (e) {
       failed.push({ path: f.path, error: String(e) });
     }

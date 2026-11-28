@@ -53,8 +53,9 @@ test('F09: descartar o guardar limpia el borrador; los datos dañados no rompen 
 
 test('F09: guardar al cerrar escribe cada archivo con su base y conserva los que fallan', async () => {
   resetPending();
-  markDirty(file('/p/a.ts', 'a1', 'a0'));
-  markDirty(file('/p/b.ts', 'b1', 'b0'));
+  const bases: string[] = [];
+  markDirty({ ...file('/p/a.ts', 'a1', 'a0'), saved: (c) => bases.push(c) });
+  markDirty({ ...file('/p/b.ts', 'b1', 'b0'), saved: (c) => bases.push(c) });
   const writes: unknown[][] = [];
   const failed = await saveAll(pendingFiles(), async (...args) => {
     writes.push(args);
@@ -63,5 +64,6 @@ test('F09: guardar al cerrar escribe cada archivo con su base y conserva los que
   assert.deepEqual(writes, [['/p/a.ts', 'a1', null, 'a0'], ['/p/b.ts', 'b1', null, 'b0']]);
   assert.deepEqual(failed.map((f) => f.path), ['/p/b.ts']);
   assert.deepEqual(pendingFiles().map((f) => f.path), ['/p/b.ts'], 'lo no guardado sigue pendiente');
+  assert.deepEqual(bases, ['a1'], 'el editor toma como base lo que se escribió, no la versión antigua');
   resetPending();
 });

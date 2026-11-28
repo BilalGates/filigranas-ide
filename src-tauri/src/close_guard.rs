@@ -9,7 +9,8 @@
 //! aquí; el borrador conservado solo existe si el usuario lo eligió.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use tauri::{AppHandle, Emitter};
+use tauri::menu::{Menu, MenuEvent, MenuItem, MenuItemKind};
+use tauri::{AppHandle, Emitter, Runtime};
 
 /// Evento que pide a la interfaz decidir qué hacer con lo pendiente.
 pub const EVENT: &str = "close-guard";
@@ -42,12 +43,40 @@ impl Guard {
 pub static GUARD: Guard = Guard { unsaved: AtomicUsize::new(0), confirmed: AtomicBool::new(false) };
 
 /// Avisa a la interfaz; devuelve si el cierre debe detenerse.
-pub fn request(app: &AppHandle) -> bool {
+pub fn request<R: Runtime>(app: &AppHandle<R>) -> bool {
     if !GUARD.intercept() {
         return false;
     }
     let _ = app.emit(EVENT, GUARD.unsaved());
     true
+}
+
+/// Identificador del «Salir» propio del menú de macOS.
+pub const QUIT_ID: &str = "filigranas.quit";
+
+/// macOS: el «Salir» predefinido (⌘Q) llama a `terminate:` y termina el
+/// proceso sin emitir `ExitRequested`, así que se salta la protección. Se
+/// sustituye por un elemento propio que pasa por [`request`].
+/// Limitación conocida: «Salir» desde el Dock sigue usando `terminate:`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let menu = Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(first)) = menu.items()?.into_iter().next() {
+        let items = first.items()?;
+        if let Some(pos) = items.iter().rposition(|i| matches!(i, MenuItemKind::Predefined(_))) {
+            first.remove_at(pos)?;
+            let name = app.package_info().name.clone();
+            let quit = MenuItem::with_id(app, QUIT_ID, format!("Salir de {name}"), true, Some("CmdOrCtrl+Q"))?;
+            first.insert(&quit, pos)?;
+        }
+    }
+    Ok(menu)
+}
+
+pub fn on_menu<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+    if event.id() == QUIT_ID && !request(app) {
+        app.exit(0);
+    }
 }
 
 #[tauri::command]

@@ -132,12 +132,17 @@ fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // macOS: ⌘Q pasa por la protección de archivos sin guardar (F09).
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(close_guard::app_menu);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .manage(updates::UpdateOperation::default())
         .manage(browser::Browsers::default())
+        .on_menu_event(close_guard::on_menu)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && close_guard::request(window.app_handle()) {

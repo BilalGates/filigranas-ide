@@ -13,7 +13,11 @@ const saved = new WeakMap<Monaco.editor.ITextModel, { version: number | null; di
 /** Anota en el registro de borradores si el modelo tiene cambios sin guardar. */
 function track(model: Monaco.editor.ITextModel, path: string, session: number | null) {
   const dirty = model.getAlternativeVersionId() !== saved.get(model)?.version;
-  if (dirty) markDirty({ path, session, content: () => model.getValue(), disk: () => saved.get(model)!.disk });
+  if (dirty) markDirty({
+    path, session, content: () => model.getValue(), disk: () => saved.get(model)!.disk,
+    // Guardado desde el aviso de cierre: la base pasa a ser lo escrito.
+    saved: (content) => saved.set(model, { version: model.getValue() === content ? model.getAlternativeVersionId() : null, disk: content }),
+  });
   else markClean(path);
   return dirty;
 }

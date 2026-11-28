@@ -89,6 +89,35 @@ pub fn archive_tool_upgrade(conn: &mut Connection, project: &str, thread: &str, 
     tx.commit().map_err(err)
 }
 
+/// F39 (decisión aceptada): el proveedor ya no conoce el hilo del PM. Antes de
+/// sustituirlo se archivan sus rondas a partir de los registros locales (prompt y
+/// resultado de cada turno) y se deja un aviso visible de que la conversación con el
+/// proveedor empieza de nuevo. Idempotente por hilo. Devuelve las rondas archivadas.
+pub fn archive_lost_thread(conn: &mut Connection, project: &str, thread: &str) -> CmdResult<usize> {
+    let tx = conn.transaction().map_err(err)?;
+    let marker = format!("lost-thread:{thread}");
+    if db::get_setting(&tx, &marker).map_err(err)?.is_some() { return Ok(0); }
+    let rounds: Vec<(Option<String>, Option<String>)> = {
+        let mut stmt = tx.prepare("SELECT prompt, result FROM task_runs WHERE scope=?1 AND turn IS NOT NULL ORDER BY id").map_err(err)?;
+        let rows = stmt.query_map([thread], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    let scope = scope(project, None);
+    let mut items = archived(&tx, &scope)?;
+    for (prompt, result) in &rounds {
+        items.extend(prompt.as_deref().and_then(|p| message(true, p, "codex")));
+        items.extend(result.as_deref().and_then(|r| message(false, r, "codex")));
+    }
+    items.push(json!({"id": uuid::Uuid::new_v4().to_string(), "type": "agentMessage", "by": "Filigranas",
+        "text": format!("Codex ya no conserva el hilo anterior de este Project manager, así que la conversación con el proveedor empieza de nuevo. Arriba quedan sus {} rondas archivadas (tus mensajes y sus respuestas; sin razonamiento ni salidas de herramientas) y se le pasan como contexto al hilo nuevo.", rounds.len())}));
+    tx.execute("INSERT INTO chat_history(scope,items) VALUES(?1,?2)
+                ON CONFLICT(scope) DO UPDATE SET items=excluded.items,context_run=NULL",
+        params![scope,serde_json::to_string(&items).map_err(err)?]).map_err(err)?;
+    db::set_setting(&tx, &marker, "archived").map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(rounds.len())
+}
+
 fn claude_messages(entries: Vec<Value>) -> Vec<Value> {
     entries.into_iter().filter_map(|entry| {
         let user = entry["type"] == "user";
@@ -351,5 +380,22 @@ mod tests {
         tx.commit().unwrap();
         drop(conn);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn f39_a_lost_pm_thread_is_archived_with_a_visible_notice_before_replacing_it() {
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO task_runs(scope,project,provider,started_ms,ended_ms,outcome,retry,turn,prompt,result,coordinator)
+            VALUES('old','/repo','codex',1,2,'completed',0,'t1','Primera petición','Primera respuesta',1),
+                  ('old','/repo','codex',3,4,'completed',0,'t2','Segunda petición','Segunda respuesta',1),
+                  ('otro','/repo','codex',5,6,'completed',0,'t3','Ajena','Ajena',1);").unwrap();
+        assert_eq!(archive_lost_thread(&mut conn, "/repo", "old").unwrap(), 2);
+        assert_eq!(archive_lost_thread(&mut conn, "/repo", "old").unwrap(), 0, "no se duplica");
+        let items = archived(&conn, "pm:/repo").unwrap();
+        let texts: Vec<String> = items.iter().map(|i| i["text"].as_str().map(str::to_owned)
+            .unwrap_or_else(|| i["content"][0]["text"].as_str().unwrap_or_default().to_owned())).collect();
+        assert_eq!(&texts[..4], ["Primera petición", "Primera respuesta", "Segunda petición", "Segunda respuesta"]);
+        assert!(texts[4].contains("empieza de nuevo") && texts[4].contains("2 rondas"), "{}", texts[4]);
+        assert_eq!(items.len(), 5, "las rondas de otro hilo no se mezclan");
     }
 }

@@ -156,6 +156,8 @@ export default function App() {
   const [catalogFailed, setCatalogFailed] = useState(false);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const loadedProjectsRef = useRef<Set<string>>(new Set());
+  // Proyectos con catálogo cargado: hasta entonces sus sesiones guardadas no se dan por inexistentes (F28).
+  const [loadedProjects, setLoadedProjects] = useState<ReadonlySet<string>>(() => new Set());
   const [file, setFile] = useState<string | null>(null);
   const [diff, setDiff] = useState<DiffTarget | null>(null);
   // Sesión a la que pertenece el archivo abierto (su worktree), si alguna.
@@ -299,10 +301,12 @@ export default function App() {
         selection: activeSelection,
         validProjects,
         sessionsById,
-        catalogLoaded,
+        // Un proyecto que aparece después (escaneo, desarchivado) y cuyo lote aún no
+        // cargó tampoco degrada su selección guardada (F28, carga incremental).
+        catalogLoaded: catalogLoaded && (!activeSelection || loadedProjects.has(activeSelection.project)),
         projectNames,
       }),
-    [activeSelection, validProjects, sessionsById, catalogLoaded, projectNames],
+    [activeSelection, validProjects, sessionsById, catalogLoaded, loadedProjects, projectNames],
   );
   const project = derived.project;
   const view = derived.view;
@@ -517,6 +521,7 @@ export default function App() {
       (cat) => {
         if (!alive) return;
         for (const p of missing) loadedProjectsRef.current.add(p);
+        setLoadedProjects(new Set(loadedProjectsRef.current));
         setSessionsByProject((cur) => {
           const next = { ...cur };
           for (const p of missing) next[p] = [];
@@ -789,6 +794,7 @@ export default function App() {
     onDone={(workspace) => {
       shellHydrated.current = false;
       loadedProjectsRef.current = new Set();
+      setLoadedProjects(new Set());
       setCatalogLoaded(false);
       setWs(workspace);
       setWorkspaceError(null);
@@ -855,6 +861,12 @@ export default function App() {
   const selectProject = (path: string | null, opts?: { keepTool?: boolean; validProjects?: readonly string[] }) => {
     if (!path) {
       selectSession(null);
+      return;
+    }
+    const saved = lastByProject[path];
+    if (!loadedProjects.has(path) && saved?.kind === 'session' && saved.project === path) {
+      // Catálogo de ese proyecto aún desconocido: se respeta el punto de retorno guardado.
+      selectSession(saved, { closeInicio: !opts?.keepTool });
       return;
     }
     const entry = resolveProjectEntry({

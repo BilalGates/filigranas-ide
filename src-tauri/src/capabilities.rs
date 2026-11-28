@@ -848,12 +848,11 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
 // ---------------------------------------------------------------- herramientas observadas
 
 fn tool_record(app: &AppHandle, session: i64, name: &str, detail: &str) {
-    let detail: String = detail.chars().take(240).collect();
-    let name = name.to_string();
-    crate::runs::on_active(app, session, move |conn, run| store_tool(conn, run, &name, &detail));
+    crate::runs::on_active(app, session, |conn, run| store_tool(conn, run, name, detail));
 }
 
-fn store_tool(conn: &Connection, run: i64, name: &str, detail: &str) -> rusqlite::Result<()> {
+pub(crate) fn store_tool(conn: &Connection, run: i64, name: &str, detail: &str) -> rusqlite::Result<()> {
+    let detail: String = detail.chars().take(240).collect();
     conn.execute("INSERT INTO capability_tools(run_id,name,detail) VALUES(?1,?2,?3)", params![run, name, detail]).map(|_| ())
 }
 
@@ -889,11 +888,12 @@ pub fn observe_codex(app: &AppHandle, session: i64, method: &str, params: &Value
     std::thread::spawn(move || tool_record(&app, session, name, &detail));
 }
 
-/// Herramientas invocadas por un agente ACP (`tool_call`).
-pub fn observe_acp(app: &AppHandle, session: i64, update: &Value) {
-    if update["sessionUpdate"] != "tool_call" { return; }
+/// Herramienta invocada por un agente ACP (`tool_call`). La registra `acp.rs`
+/// solo para eventos del prompt en curso, no del replay (F38).
+pub fn acp_tool(update: &Value) -> Option<(String, String)> {
+    if update["sessionUpdate"] != "tool_call" { return None; }
     let detail = update["rawInput"]["command"].as_str().map(str::to_owned).unwrap_or_else(|| update["title"].as_str().unwrap_or("").to_owned());
-    tool_record(app, session, update["kind"].as_str().unwrap_or("tool_call"), &detail);
+    Some((update["kind"].as_str().unwrap_or("tool_call").to_owned(), detail))
 }
 
 // ---------------------------------------------------------------- evidencias

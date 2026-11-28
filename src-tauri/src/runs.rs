@@ -375,9 +375,17 @@ pub fn record(app: &AppHandle, update: impl FnOnce(&Connection) -> CmdResult<()>
     wake_queue(app);
 }
 
+/// Ejecución despachada y abierta de una sesión, sea cual sea su scope: Codex
+/// usa el id del hilo y Claude/ACP `session:<id>` (F21). El PM Claude no guarda
+/// `session_id` en sus ejecuciones y se sigue resolviendo por su scope.
+pub fn dispatched_for_session(conn: &Connection, session: i64) -> rusqlite::Result<Option<i64>> {
+    conn.query_row("SELECT id FROM task_runs WHERE (session_id=?1 OR scope=?2) AND ended_ms IS NULL AND outcome NOT IN ('preparing','queued')
+        ORDER BY id DESC LIMIT 1", params![session, session_scope(session)], |r| r.get(0)).optional()
+}
+
 pub fn on_active(app: &AppHandle, session: i64, update: impl FnOnce(&Connection, i64) -> rusqlite::Result<()>) {
     record(app, |conn| {
-        if let Some(run) = active(conn, &session_scope(session))? {
+        if let Some(run) = dispatched_for_session(conn, session).map_err(err)? {
             update(conn, run).map_err(err)?;
         }
         Ok(())

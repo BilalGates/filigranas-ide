@@ -850,9 +850,11 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
 fn tool_record(app: &AppHandle, session: i64, name: &str, detail: &str) {
     let detail: String = detail.chars().take(240).collect();
     let name = name.to_string();
-    crate::runs::on_active(app, session, move |conn, run| {
-        conn.execute("INSERT INTO capability_tools(run_id,name,detail) VALUES(?1,?2,?3)", params![run, name, detail]).map(|_| ())
-    });
+    crate::runs::on_active(app, session, move |conn, run| store_tool(conn, run, &name, &detail));
+}
+
+fn store_tool(conn: &Connection, run: i64, name: &str, detail: &str) -> rusqlite::Result<()> {
+    conn.execute("INSERT INTO capability_tools(run_id,name,detail) VALUES(?1,?2,?3)", params![run, name, detail]).map(|_| ())
 }
 
 /// Herramientas invocadas por Claude Code (bloques `tool_use` del asistente).
@@ -867,19 +869,24 @@ pub fn observe_claude(app: &AppHandle, session: i64, msg: &Value) {
     }
 }
 
+/// Herramienta de una notificación Codex `item/started`, si es de un tipo observado.
+fn codex_tool(method: &str, params: &Value) -> Option<(&'static str, String)> {
+    if method != "item/started" { return None; }
+    let item = &params["item"];
+    Some(match item["type"].as_str()? {
+        "commandExecution" => ("commandExecution", item["command"].as_str().map(str::to_owned).unwrap_or_else(|| item["command"].to_string())),
+        "mcpToolCall" => ("mcpToolCall", format!("{}.{}", item["server"].as_str().unwrap_or(""), item["tool"].as_str().unwrap_or(""))),
+        "webSearch" => ("webSearch", item["query"].as_str().unwrap_or("").to_owned()),
+        "fileChange" => ("fileChange", item["changes"].as_array().map(|c| c.iter().filter_map(|x| x["path"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+        _ => return None,
+    })
+}
+
 /// Herramientas invocadas por Codex (`item/started`).
 pub fn observe_codex(app: &AppHandle, session: i64, method: &str, params: &Value) {
-    if method != "item/started" { return; }
-    let item = &params["item"];
-    let (name, detail) = match item["type"].as_str() {
-        Some("commandExecution") => ("commandExecution", item["command"].as_str().map(str::to_owned).unwrap_or_else(|| item["command"].to_string())),
-        Some("mcpToolCall") => ("mcpToolCall", format!("{}.{}", item["server"].as_str().unwrap_or(""), item["tool"].as_str().unwrap_or(""))),
-        Some("webSearch") => ("webSearch", item["query"].as_str().unwrap_or("").to_owned()),
-        Some("fileChange") => ("fileChange", item["changes"].as_array().map(|c| c.iter().filter_map(|x| x["path"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
-        _ => return,
-    };
-    let (app, params) = (app.clone(), detail);
-    std::thread::spawn(move || tool_record(&app, session, name, &params));
+    let Some((name, detail)) = codex_tool(method, params) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || tool_record(&app, session, name, &detail));
 }
 
 /// Herramientas invocadas por un agente ACP (`tool_call`).

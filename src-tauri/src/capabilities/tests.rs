@@ -512,6 +512,33 @@ fn tool_evidence_comes_from_observed_invocations() {
 }
 
 #[test]
+fn f21_codex_tool_notifications_reach_the_run_dispatched_under_the_thread_scope() {
+    let f = Fixture::new();
+    let s = f.session("codex", Role::Senior);
+    // Primer turno ya terminado en el mismo hilo: no recibe herramientas nuevas.
+    let old = crate::runs::prepare(&f.conn, &s.project, "thread-1", "codex", Some(s.id), None, "a", false).unwrap();
+    let tx = f.conn.unchecked_transaction().unwrap();
+    crate::runs::begin_prepared(&tx, &s.project, "thread-1", "codex", Some(s.id), None, Some(old)).unwrap();
+    tx.commit().unwrap();
+    crate::runs::finish(&f.conn, old, "completed").unwrap();
+    // Run despachado como lo hace `codex::send_prepared`: scope = id del hilo.
+    let run = crate::runs::prepare(&f.conn, &s.project, "thread-1", "codex", Some(s.id), None, "b", false).unwrap();
+    assert_eq!(crate::runs::dispatched_for_session(&f.conn, s.id).unwrap(), None, "un intento en preparación no recibe herramientas");
+    let tx = f.conn.unchecked_transaction().unwrap();
+    crate::runs::begin_prepared(&tx, &s.project, "thread-1", "codex", Some(s.id), None, Some(run)).unwrap();
+    tx.commit().unwrap();
+    let params = json!({"threadId": "thread-1", "item": {"type": "commandExecution", "command": "agent-reach read https://github.com/x/y"}});
+    let (name, detail) = codex_tool("item/started", &params).unwrap();
+    // Mismo recorrido que `tool_record` → `runs::on_active`.
+    let active = crate::runs::dispatched_for_session(&f.conn, s.id).unwrap().expect("run activo del hilo");
+    store_tool(&f.conn, active, name, &detail).unwrap();
+    let rows: Vec<(i64, String, String)> = f.conn.prepare("SELECT run_id,name,detail FROM capability_tools").unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(rows, vec![(run, "commandExecution".into(), "agent-reach read https://github.com/x/y".into())]);
+    assert!(codex_tool("item/completed", &params).is_none() && codex_tool("item/started", &json!({"item": {"type": "agentMessage"}})).is_none());
+}
+
+#[test]
 fn local_import_pins_hashes_and_never_runs_scripts() {
     let f = Fixture::new();
     let src = tempdir::Dir::new("src");

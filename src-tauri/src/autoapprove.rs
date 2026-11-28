@@ -111,6 +111,19 @@ impl Modes {
         Ok(())
     }
 
+    /// Restaura una preferencia guardada al abrir una vista (F03). Si el núcleo ya tiene
+    /// un nivel fijado en este proceso (por reducción, herencia o elección), restaurar
+    /// nunca lo eleva: solo puede mantenerlo o bajarlo. Devuelve el nivel efectivo.
+    fn restore(&self, scope: Scope, saved: Mode) -> CmdResult<Mode> {
+        let mut modes = self.0.lock().map_err(err)?;
+        let effective = match modes.get(&scope).copied() {
+            Some(current) if current.rank() < saved.rank() => current,
+            _ => saved,
+        };
+        modes.insert(scope, effective);
+        Ok(effective)
+    }
+
     fn set(&self, scope: Scope, mode: Mode) -> CmdResult<()> {
         let mut modes = self.0.lock().map_err(err)?;
         modes.insert(scope, mode);
@@ -479,6 +492,33 @@ pub fn session_permission_mode(state: State<AppState>, id: Option<i64>, project:
     Ok(parsed.as_str().to_string())
 }
 
+/// Restaura la preferencia guardada de una vista sin elevar un nivel ya reducido (F03).
+#[tauri::command]
+pub fn session_restore_permission_mode(state: State<AppState>, id: Option<i64>, project: Option<String>, mode: String) -> CmdResult<String> {
+    let saved = Mode::parse(&mode).ok_or("nivel de permisos no válido")?;
+    let effective = match (id, project) {
+        (Some(id), _) => {
+            let effective = state.permissions.restore(Scope::Session(id), saved)?;
+            // Igual que al fijar el nivel: los hijos no quedan por encima y el PM Claude
+            // sincroniza el ámbito de proyecto, siempre sin elevar lo ya reducido.
+            let conn = state.db.lock().map_err(err)?;
+            for child in descendants(&conn, id)? { state.permissions.cap(child, effective)?; }
+            if crate::chat::is_pm(&conn, id).map_err(err)? {
+                if let Some(session) = crate::db::session(&conn, id).map_err(err)? {
+                    state.permissions.restore(Scope::Project(session.project), effective)?;
+                }
+            }
+            effective
+        }
+        (None, Some(project)) => {
+            let path = crate::workspace::project_path(&*state.db.lock().map_err(err)?, &project)?;
+            state.permissions.restore(Scope::Project(path), saved)?
+        }
+        (None, None) => return Err("falta la sesión o el proyecto".into()),
+    };
+    Ok(effective.as_str().to_string())
+}
+
 #[tauri::command]
 pub fn session_get_permission_mode(state: State<AppState>, id: Option<i64>, project: Option<String>) -> CmdResult<String> {
     let mode = match (id, project) {
@@ -568,6 +608,26 @@ mod tests {
 
         assert_eq!(acp_request(&json!({ "kind": "edit" })).0, Kind::Other);
         assert_eq!(acp_request(&json!({ "kind": "read", "locations": [{ "path": "x" }] })), (Kind::Read, vec!["x".to_string()], None));
+    }
+
+    #[test]
+    fn f03_restoring_a_saved_preference_never_raises_a_reduced_mode() {
+        let modes = Modes::default();
+        // Hijo heredado en Full; el padre se reduce a Solo lectura y recorta al hijo.
+        modes.set(Scope::Session(10), Mode::Full).unwrap();
+        modes.inherit(10, 11);
+        modes.cap(11, Mode::ReadOnly).unwrap();
+        // Reabrir la vista del hijo con su preferencia Full guardada no eleva el nivel.
+        assert_eq!(modes.restore(Scope::Session(11), Mode::Full).unwrap(), Mode::ReadOnly);
+        assert_eq!(modes.get(11), Mode::ReadOnly);
+        modes.set(Scope::Project("/p".into()), Mode::Ask).unwrap();
+        assert_eq!(modes.restore(Scope::Project("/p".into()), Mode::Full).unwrap(), Mode::Ask);
+        // Controles: una preferencia más baja se aplica y, tras reiniciar (sin nivel en
+        // memoria), la preferencia guardada se restaura.
+        assert_eq!(modes.restore(Scope::Session(11), Mode::ReadOnly).unwrap(), Mode::ReadOnly);
+        modes.set(Scope::Session(12), Mode::Auto).unwrap();
+        assert_eq!(modes.restore(Scope::Session(12), Mode::Ask).unwrap(), Mode::Ask);
+        assert_eq!(modes.restore(Scope::Session(99), Mode::Full).unwrap(), Mode::Full);
     }
 
     #[test]

@@ -313,6 +313,9 @@ export const sessions = {
   getPermissionMode: (id: number | null, project: string | null = null) => invoke<string>('session_get_permission_mode', { id, project }),
   permissionMode: (id: number | null, mode: 'readonly' | 'ask' | 'auto' | 'full', project: string | null = null) =>
     invoke<string>('session_permission_mode', { id, project, mode }),
+  /** Restaura una preferencia guardada sin elevar un nivel ya reducido en el núcleo; devuelve el efectivo (F03). */
+  restorePermissionMode: (id: number | null, mode: 'readonly' | 'ask' | 'auto' | 'full', project: string | null = null) =>
+    invoke<string>('session_restore_permission_mode', { id, project, mode }),
   catalog: (paths: string[]) => invoke<SessionCatalog>('session_catalog', { paths }),
   list: (project: string) => invoke<Session[]>('session_list', { project }),
   create: (project: string, engine: string, task: number | null = null, skillRole: SkillRole | null = null) => invoke<CreatedSession>('session_create', { project, engine, task, skillRole }),

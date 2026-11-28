@@ -44,10 +44,17 @@ export function usePermissionMode(id: number | null, project: string | null = nu
     const own = localStorage.getItem(KEY(scope));
     const read = own == null ? null : readMode(scope, fallbackScope);
     const saved = restricted && read === 'full' ? 'auto' : read;
+    // Reabrir restaura la preferencia sin elevar un nivel ya reducido en el núcleo (F03).
     const loading = saved == null
       ? sessions.getPermissionMode(id, project)
-      : sessions.permissionMode(id, saved, project);
-    loading.then((value) => { if (active) setModeState(restricted && value === 'full' ? 'auto' : value as PermissionMode); }, (e) => { if (active) setError(String(e)); });
+      : sessions.restorePermissionMode(id, saved, project);
+    loading.then((value) => {
+      if (!active) return;
+      const effective = (restricted && value === 'full' ? 'auto' : value) as PermissionMode;
+      // Si el núcleo mantuvo un nivel inferior, la preferencia guardada deja de pedir más.
+      if (saved != null && effective !== saved) { try { localStorage.setItem(KEY(scope), effective); } catch { /* sin almacenamiento */ } }
+      setModeState(effective);
+    }, (e) => { if (active) setError(String(e)); });
     return () => { active = false; };
   }, [id, project, scope, fallbackScope, restricted]);
   const setMode = useCallback((next: PermissionMode) => {

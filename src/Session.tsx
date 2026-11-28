@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { sessions, type AcpOption, type Change, type CItem, type ChatAttachment, type Decision, type DiffTarget, type Session as SessionInfo, type SessionEvent } from './ipc';
 import type { ConversationWorkflow } from './trama/ConversationPlan';
-import { buildEffortOptions, Composer, ConversationLog, ConversationObservation, effortLabel, useChatHistory, withAttachmentNames, type Ask } from './Conversation';
+import { buildEffortOptions, Composer, ConversationLog, ConversationObservation, effortLabel, attachmentPreviews, useChatHistory, withAttachmentNames, type Ask } from './Conversation';
 import { beep, shortcut, useReportActivity } from './ui';
 import { pmActivityKey } from './trama/workspaceContext';
 import Coordinator from './Coordinator';
@@ -490,7 +490,7 @@ export default function Session({ session, project, hidden, switching, providerS
     setRunning(true);
     current.current = null;
     const localId = localMessageId();
-    setItems((list) => [...list, { id: localId, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }] }]);
+    setItems((list) => [...list, { id: localId, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }], previews: attachmentPreviews(attachments) }]);
     return sessions.send(session.id, text, isClaude ? effort : null, manager?.task?.id ?? null, attachments, session.engine).catch((e) => {
       setRunning(false);
       setError(String(e));

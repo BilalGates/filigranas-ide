@@ -288,7 +288,7 @@ function ItemView({ it, agent, rel, onDiff, onOpenFlow, plan, attached, streamin
         <div className="co-msg is-user">
           <div className="co-by">tú</div>
           <Prose text={text} />
-          {attachments.length > 0 && <MessageAttachments items={attachments} />}
+          {attachments.length > 0 && <MessageAttachments items={attachments} previews={it.previews} />}
           {text.trim() && <div className="co-msg-tools"><CopyButton text={text} label="Copiar mensaje" compact /></div>}
         </div>
       );
@@ -376,10 +376,17 @@ function ItemView({ it, agent, rel, onDiff, onOpenFlow, plan, attached, streamin
   }
 }
 
-// Miniaturas de las imágenes enviadas en esta ejecución, por nombre. La ruta
-// local que recibe el proveedor no se sirve al webview: tras reabrir, chip.
+// Miniaturas de las imágenes enviadas en esta ejecución. Cada mensaje guarda las
+// de sus propios adjuntos (`CItem.previews`), nunca se buscan por nombre: dos
+// archivos homónimos de mensajes o proyectos distintos no se confunden (F35). La
+// ruta local que recibe el proveedor no se sirve al webview: tras reabrir, chip.
 const previewUrls = new WeakMap<File, string>();
-const sentPreviews = new Map<string, string>();
+const payloadPreviews = new WeakMap<ChatAttachment, string>();
+/** Miniaturas de los adjuntos que se acaban de entregar a `onSend`, por posición. */
+export function attachmentPreviews(attachments: ChatAttachment[]): (string | null)[] | undefined {
+  const list = attachments.map((item) => payloadPreviews.get(item) ?? null);
+  return list.some(Boolean) ? list : undefined;
+}
 function previewOf(file: File) {
   let url = previewUrls.get(file);
   if (!url && /^image\/(png|jpeg|webp|gif)$/.test(file.type) && typeof URL.createObjectURL === 'function') {
@@ -395,7 +402,7 @@ const FileGlyph = () => (
   </svg>
 );
 
-function MessageAttachments({ items }: { items: ShownAttachment[] }) {
+function MessageAttachments({ items, previews }: { items: ShownAttachment[]; previews?: (string | null)[] }) {
   const [zoom, setZoom] = useState<{ url: string; name: string } | null>(null);
   useEffect(() => {
     if (!zoom) return;
@@ -406,7 +413,7 @@ function MessageAttachments({ items }: { items: ShownAttachment[] }) {
   return (
     <div className="co-msg-attachments" aria-label="Adjuntos">
       {items.map((item, index) => {
-        const url = item.kind === 'image' ? sentPreviews.get(item.name) : undefined;
+        const url = item.kind !== 'link' ? previews?.[index] ?? undefined : undefined;
         if (url) return (
           <button key={index} type="button" className="co-msg-thumb" title={item.name}
             aria-label={`Ampliar ${item.name}`} onClick={() => setZoom({ url, name: item.name })}>
@@ -619,16 +626,20 @@ export function Composer({ disabled, running, sessionPaused = false, efforts = [
   };
 
   const dispatch = (text: string, items: DraftAttachment[]) => {
-    for (const item of items) {
-      const url = item.kind === 'file' ? previewOf(item.file) : undefined;
-      if (url && item.kind === 'file') sentPreviews.set(item.file.name, url);
-    }
     return Promise.all(items.map(encodeAttachment))
       .catch((e: Error) => {
         setAttachmentError(e.message);
         throw e;
       })
-      .then((payload) => onSend(text, payload));
+      .then((payload) => {
+        // La miniatura viaja con el adjunto concreto de este envío (F35).
+        payload.forEach((entry, index) => {
+          const item = items[index];
+          const url = item?.kind === 'file' ? previewOf(item.file) : undefined;
+          if (url) payloadPreviews.set(entry, url);
+        });
+        return onSend(text, payload);
+      });
   };
 
   const send = () => {

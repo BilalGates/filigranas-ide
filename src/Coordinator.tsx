@@ -5,7 +5,7 @@ import { useSharedPermissions } from './trama/pendingPermissions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { coordinator, type Change, type CItem, type ChatAttachment, type CoordinatorEvent, type Decision, type Opened } from './ipc';
-import { buildEffortOptions, Composer, ConversationLog, ConversationObservation, effortLabel, nearestEffort, useChatHistory, withAttachmentNames, type Ask } from './Conversation';
+import { buildEffortOptions, Composer, ConversationLog, ConversationObservation, effortLabel, nearestEffort, attachmentPreviews, useChatHistory, withAttachmentNames, type Ask } from './Conversation';
 import ModelConfigMenu, { type ProviderSwitch } from './ModelConfigMenu';
 import type { ConversationWorkflow } from './trama/ConversationPlan';
 import { beep, shortcut, useReportActivity } from './ui';
@@ -106,7 +106,8 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
         // El mensaje propio se pinta al enviarlo; aquí llega el definitivo.
         if (item.type === 'userMessage') {
           const local = list.findIndex((it) => it.id.startsWith('local-'));
-          if (local >= 0) return list.map((it, i) => (i === local ? item : it));
+          // Conserva las miniaturas de los adjuntos de ese mismo mensaje (F35).
+          if (local >= 0) return list.map((it, i) => (i === local ? { ...item, previews: it.previews } : it));
         }
         return [...list, item];
       });
@@ -184,7 +185,7 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
     setSubmitted(true);
     setError(null);
     const localId = localMessageId();
-    setItems((list) => [...list, { id: localId, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }] }]);
+    setItems((list) => [...list, { id: localId, type: 'userMessage', content: [{ type: 'text', text: withAttachmentNames(text, attachments) }], previews: attachmentPreviews(attachments) }]);
     return coordinator.send(project, text, selectedEffort, sessionId, task?.id ?? null, attachments).catch((e) => {
       setError(String(e));
       // Solo se retira el mensaje de este envío fallido; los anteriores siguen en la conversación (F12).

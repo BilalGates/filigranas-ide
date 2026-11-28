@@ -361,7 +361,7 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
 }
 
 fn executor_role(key: &str) -> CmdResult<crate::skills::Role> {
-    crate::skills::Role::parse(key).filter(|r| *r != crate::skills::Role::Pm).ok_or("rol ejecutor no válido".into())
+    crate::tasks::executor_role(key).ok_or("rol ejecutor no válido".into())
 }
 
 fn derive_title(explicit: Option<&str>, task: &str) -> String {

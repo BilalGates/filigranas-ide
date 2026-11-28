@@ -221,7 +221,7 @@ pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64>
         plan_detail(&tx, project, plan)?;
     }
     if metadata.agent.as_deref().is_some_and(|v| !["claude", "codex", "opencode", "agy", "devin"].contains(&v))
-        || metadata.role.as_deref().is_some_and(|v| !["researcher", "designer", "senior", "junior", "auditor", "auditor2"].contains(&v)) {
+        || metadata.role.as_deref().is_some_and(|v| executor_role(v).is_none()) {
         return Err("agente o rol no válido para una tarea ejecutora".into());
     }
     let previous = id.map(|id| {
@@ -307,6 +307,11 @@ pub fn save(conn: &mut Connection, project: &str, input: Edit) -> CmdResult<i64>
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Rol ejecutor admitido para una tarea: el mismo registro que ofrece el PM y la UI, salvo `pm` (F06).
+pub fn executor_role(key: &str) -> Option<crate::skills::Role> {
+    crate::skills::Role::parse(key).filter(|r| *r != crate::skills::Role::Pm)
+}
+
 pub fn delegation(conn: &mut Connection, project: &str, parent: Option<i64>, title: &str, goal: &str, prompt: &str, agent: &str, role: &str) -> CmdResult<i64> {
     if let Some(parent)=parent { task_in(conn,project,parent)?; }
     let plan=create_plan(conn,project,PlanInput{title:title.into(),goal:goal.into(),criteria:"Validar el objetivo delegado y registrar el resultado comprobado.".into()})?;
@@ -613,6 +618,24 @@ mod tests {
         assert!(delegation(&mut conn,"two",Some(parent),"title","goal","prompt","codex","senior").is_err());
         assert!(delegation(&mut conn,"one",None,"title","goal","prompt","invalid","senior").is_err());
         assert_eq!(plans(&conn,"one").unwrap().len(),count);
+    }
+
+    #[test]
+    fn f06_delegation_accepts_every_executor_role_of_the_registry() {
+        let mut conn=db::open(std::path::Path::new(":memory:")).unwrap();
+        let schema=crate::delegate::claude_mcp_tools();
+        let offered=schema[0]["inputSchema"]["properties"]["rol"]["enum"].as_array().unwrap().clone();
+        let registry:Vec<_>=crate::skills::ROLES.into_iter().filter(|r|*r!=crate::skills::Role::Pm).collect();
+        assert_eq!(offered.len(),registry.len());
+        for role in registry {
+            assert!(offered.iter().any(|v|v==role.key()),"{} no está en el esquema",role.key());
+            let id=delegation(&mut conn,"one",None,"Encargo","Objetivo","prompt","codex",role.key())
+                .unwrap_or_else(|e|panic!("{}: {e}",role.key()));
+            let task=list(&conn,"one").unwrap().into_iter().find(|t|t.id==id).unwrap();
+            assert_eq!(task.metadata.role.as_deref(),Some(role.key()));
+        }
+        assert!(delegation(&mut conn,"one",None,"t","g","p","codex","pm").is_err());
+        assert!(delegation(&mut conn,"one",None,"t","g","p","codex","inventado").is_err());
     }
 
     #[test]

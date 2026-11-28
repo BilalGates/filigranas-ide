@@ -12,7 +12,7 @@ use crate::{claude, db, err, AppState, CmdResult};
 
 /// Sube al cambiar las herramientas: los hilos creados con otra versión se
 /// sustituyen, porque Codex solo las acepta al crear el hilo.
-pub const TOOLS_VERSION: i64 = 7;
+pub const TOOLS_VERSION: i64 = 8;
 
 const ENGINES: [(&str, &str); 3] = [
     ("claude", "claude code"),
@@ -111,7 +111,8 @@ La tarea debe ser autocontenida: objetivo, contexto, archivos relevantes, restri
                     "archivos": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Opcional. Rutas relativas asignadas si existe una sesión de trabajo compartida activa." },
                     "objetivo": { "type": "string", "description": "Objetivo separado del prompt literal." },
                     "tarea": { "type": "string", "description": "Encargo completo para el agente ejecutor." },
-                    "esfuerzo": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "Nivel de esfuerzo; Antigravity valida el valor contra su catálogo real y usa el nivel actual si se omite." }
+                    "esfuerzo": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "Nivel de esfuerzo; Antigravity valida el valor contra su catálogo real y usa el nivel actual si se omite." },
+                    "sesion": { "type": "string", "description": "Opcional. Solo para retomar una delegación que falló después de crear su tarea y su sesión: indica esa sesión (la que nombró el error) y se reutilizan en lugar de crear otras." }
                 },
                 "required": ["tarea"],
                 "additionalProperties": false
@@ -351,22 +352,69 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
     let routing=crate::routing::Request::from_args(args)?;
     if routing.modelo.is_some() && requested=="auto" { return Err("indica agente al solicitar un modelo concreto".into()); }
     let paths=validate_side_effects(&*state.db.lock().map_err(err)?,project,kind.as_deref(),&capabilities,args)?;
-    let (chosen,route)=crate::jev::provider_choice(&state,requested,parsed_role)?;
-    let engine=chosen.as_str();
-    let task={let mut conn=state.db.lock().map_err(err)?;crate::tasks::delegation(&mut conn,project,parent_task,&title,goal,prompt,engine,role)?};
-    let session=claude::create_pm_subsession(app,project,parent,engine,Some(&title),Some(crate::skills::Role::from_key(Some(role))),Some(task))?;
-    crate::jev::assign_provider(&*state.db.lock().map_err(err)?,session.id,&parent.map(crate::runs::session_scope).unwrap_or_else(|| project.to_owned()),&route)?;
-    crate::capabilities::assign(&*state.db.lock().map_err(err)?,session.id,kind.as_deref(),&capabilities,if parent.is_some(){"sesión padre"}else{"pm"})?;
-    db::set_session_option(&*state.db.lock().map_err(err)?,session.id,"pm-routing",&serde_json::to_string(&routing).map_err(err)?).map_err(err)?;
-    if let Some(paths)=paths {
-        let conn=state.db.lock().map_err(err)?;
-        if crate::work::current(&conn,project)?.is_some_and(|w|w.state!="finished") {crate::work::assign(&conn,project,session.id,paths)?;}
+    // Retomar un intento que falló a mitad (F27): se reutilizan su tarea y su sesión.
+    let resumed=match args["sesion"].as_str().filter(|q|!q.trim().is_empty()) {
+        Some(query)=>{
+            let target=resume_target(&*state.db.lock().map_err(err)?,project,parent,query)?;
+            if requested!="auto" && requested!=target.0.engine {
+                return Err(format!("la sesión #{} es de {}: al retomarla no se puede cambiar de agente",target.0.id,label(&target.0.engine)));
+            }
+            Some(target)
+        }
+        None=>None,
+    };
+    let (session,task,engine,route)=match resumed {
+        Some((session,task))=>{
+            // Proveedor ya fijado por el intento original: elección explícita, sin volver a enrutar.
+            let (engine,route)=crate::jev::provider_choice(&state,&session.engine,parsed_role)?;
+            (session,task,engine,route)
+        }
+        None=>{
+            let (chosen,route)=crate::jev::provider_choice(&state,requested,parsed_role)?;
+            let task={let mut conn=state.db.lock().map_err(err)?;crate::tasks::delegation(&mut conn,project,parent_task,&title,goal,prompt,&chosen,role)?};
+            let session=claude::create_pm_subsession(app,project,parent,&chosen,Some(&title),Some(crate::skills::Role::from_key(Some(role))),Some(task))
+                .map_err(|e|{crate::tasks::changed(app);format!("Tarea #{task} creada, pero no se pudo abrir su sesión: {e}. La tarea queda en Flow para retomarla.")})?;
+            (session,task,chosen,route)
+        }
+    };
+    let engine=engine.as_str();
+    let configure=||->CmdResult<()> {
+        crate::jev::assign_provider(&*state.db.lock().map_err(err)?,session.id,&parent.map(crate::runs::session_scope).unwrap_or_else(|| project.to_owned()),&route)?;
+        crate::capabilities::assign(&*state.db.lock().map_err(err)?,session.id,kind.as_deref(),&capabilities,if parent.is_some(){"sesión padre"}else{"pm"})?;
+        db::set_session_option(&*state.db.lock().map_err(err)?,session.id,"pm-routing",&serde_json::to_string(&routing).map_err(err)?).map_err(err)?;
+        if let Some(paths)=paths.clone() {
+            let conn=state.db.lock().map_err(err)?;
+            if crate::work::current(&conn,project)?.is_some_and(|w|w.state!="finished") {crate::work::assign(&conn,project,session.id,paths)?;}
+        }
+        Ok(())
+    };
+    if let Err(error)=configure() {
+        crate::tasks::changed(app);
+        return Err(late_failure(task,session.id,&error));
     }
     let effort=args["esfuerzo"].as_str().map(str::to_owned);
     let result=claude::send_message(app,session.id,prompt.into(),effort);
     crate::tasks::changed(app);
     Ok(format!("Tarea #{task} · sesión #{} · {title} · {}. {}. Usa esperar_sesion {{\"sesion\":\"{}\"}}.",session.id,label(engine),
         match result {Ok(())=>"Encargo enviado".into(),Err(error)=>format!("Inicio fallido, prompt conservado: {error}")},session.id))
+}
+
+/// Error de una delegación que falló después de crear tarea y sesión (F27): no se
+/// borran; se nombran para corregir y reintentar en esa misma sesión.
+fn late_failure(task: i64, session: i64, error: &str) -> String {
+    format!("Tarea #{task} · sesión #{session} creadas, pero la delegación no se completó: {error}. Corrige el problema y vuelve a llamar a delegar con \"sesion\":\"{session}\" para retomar este mismo intento.")
+}
+
+/// Sesión y tarea de un intento a medias que se puede retomar: del mismo proyecto y padre,
+/// abierta, ligada a una tarea y sin ningún turno todavía.
+fn resume_target(conn: &rusqlite::Connection, project: &str, parent: Option<i64>, query: &str) -> CmdResult<(db::Session, i64)> {
+    let list=db::sessions(conn,project).map_err(err)?;
+    let session=find_project_session(&list,query).filter(|s|s.parent_session==parent && s.delegated_by_pm).cloned()
+        .ok_or("no hay una sesión abierta con ese nombre creada por esta conversación")?;
+    let task=crate::tasks::linked(conn,session.id).map_err(err)?.ok_or("esa sesión no pertenece a ninguna delegación")?;
+    let turns:i64=conn.query_row("SELECT count(*) FROM task_runs WHERE session_id=?1",[session.id],|r|r.get(0)).map_err(err)?;
+    if turns>0 { return Err("esa sesión ya recibió su encargo: usa continuar_sesion".into()); }
+    Ok((session,task))
 }
 
 fn executor_role(key: &str) -> CmdResult<crate::skills::Role> {
@@ -458,6 +506,38 @@ mod tests {
             assert!(claude.as_array().unwrap().iter().any(|t|t["name"]==*name));
         }
         assert_eq!(codex.as_array().unwrap().len(),claude.as_array().unwrap().len());
+    }
+
+    #[test]
+    fn f27_a_late_failure_names_what_was_created_and_the_same_attempt_can_be_resumed() {
+        let conn=db::open(std::path::Path::new(":memory:")).unwrap();
+        let parent=db::create_session(&conn,"/a","claude","pm",&["PM"]).unwrap().id;
+        let child=db::create_session(&conn,"/a","claude","hija",&["Hija"]).unwrap().id;
+        db::set_session_delegated_by_pm(&conn,child,Some(parent),Some("Hija")).unwrap();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(5,'/a','T','g','c','normal','low','ready');").unwrap();
+        // El intento original ya registró su proveedor: retomarlo no choca con esa fila.
+        let trace=crate::jev::Trace::default();
+        crate::jev::assign_provider(&conn,child,"pm",&trace).unwrap();
+        crate::jev::assign_provider(&conn,child,"pm",&trace).unwrap();
+        crate::tasks::link(&conn,"/a",5,child).unwrap();
+        // El error tardío identifica tarea y sesión y cómo retomarlas, sin borrarlas.
+        let message=late_failure(5,child,"la ruta es un enlace simbólico");
+        assert!(message.contains("Tarea #5") && message.contains(&format!("sesión #{child}")) && message.contains(&format!("\"sesion\":\"{child}\"")),"{message}");
+        // Retomar reutiliza esa misma tarea y sesión.
+        let (session,task)=resume_target(&conn,"/a",Some(parent),&child.to_string()).unwrap();
+        assert_eq!((session.id,task),(child,5));
+        // Solo desde la conversación que la creó y mientras no haya recibido su encargo.
+        assert!(resume_target(&conn,"/a",None,&child.to_string()).is_err());
+        let other=db::create_session(&conn,"/a","claude","suelta",&["Suelta"]).unwrap().id;
+        db::set_session_delegated_by_pm(&conn,other,Some(parent),Some("Suelta")).unwrap();
+        assert!(resume_target(&conn,"/a",Some(parent),&other.to_string()).unwrap_err().contains("ninguna delegación"));
+        // Una sesión creada a mano bajo el padre, con tarea, no se puede «retomar» como delegación.
+        let manual=db::create_session(&conn,"/a","claude","manual",&["Manual"]).unwrap().id;
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2",[parent,manual]).unwrap();
+        crate::tasks::link(&conn,"/a",5,manual).ok();
+        assert!(resume_target(&conn,"/a",Some(parent),&manual.to_string()).is_err());
+        crate::runs::prepare(&conn,"/a",&crate::runs::session_scope(child),"claude",Some(child),Some(5),"p",false).unwrap();
+        assert!(resume_target(&conn,"/a",Some(parent),&child.to_string()).unwrap_err().contains("continuar_sesion"));
     }
 
     #[test]

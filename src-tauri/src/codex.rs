@@ -661,6 +661,7 @@ impl Codex {
         let cwd = session.map(db::Session::cwd).unwrap_or(path);
         let rpc = self.rpc(app)?;
         let upgrading=upgrade_from.is_some();
+        let mut carried=false;
         if let Some(previous) = upgrade_from {
             let history = self.read_history(app, &previous)?;
             crate::chat::archive_tool_upgrade(&mut *state.db.lock().map_err(err)?, path, &previous, &history)?;
@@ -689,6 +690,15 @@ impl Codex {
                     if !replace_after_resume_error(session.is_some(), has_history, &e, rpc.alive()) {
                         return Err(e);
                     }
+                    // PM con rondas cuyo hilo ya no existe en el proveedor (F39): sustitución
+                    // explícita, con las rondas archivadas y pasadas al hilo nuevo.
+                    if session.is_none() && has_history {
+                        drop(conn);
+                        // Idempotente: si un intento anterior ya archivó y falló al crear el hilo,
+                        // el historial archivado se vuelve a pasar igualmente.
+                        crate::chat::archive_lost_thread(&mut *state.db.lock().map_err(err)?, path, id)?;
+                        carried = true;
+                    }
                 }
             }
         }
@@ -698,7 +708,7 @@ impl Codex {
         }
         let res = rpc.request("thread/start", params, LONG)?;
         let id = res.pointer("/thread/id").and_then(Value::as_str).ok_or("codex no devolvió el hilo")?.to_string();
-        if upgrading {
+        if upgrading || carried {
             let items:String=state.db.lock().map_err(err)?.query_row("SELECT items FROM chat_history WHERE scope=?1",[format!("pm:{path}")],|r|r.get(0)).map_err(err)?;
             rpc.request("thread/inject_items",json!({"threadId":id,"items":[{"type":"message","role":"developer","content":[{"type":"input_text","text":format!("Historial accesible de mensajes de usuario/asistente archivados, sin truncamiento. No incluye razonamiento ni todas las salidas de herramientas: {items}")}]}]}),LONG)
                 .map_err(|e|format!("No se pudo transferir el historial completo accesible; se conserva el hilo anterior: {e}"))?;

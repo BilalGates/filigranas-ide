@@ -8,7 +8,8 @@ const node = (tag: string, parent: Node | null, attrs: Record<string, string> = 
 const matches = (n: Node, selector: string) => selector.split(',').map((s) => s.trim()).some((s) =>
   s === '[role="dialog"]' ? n.attrs.role === 'dialog'
     : s === '[aria-modal="true"]' ? n.attrs['aria-modal'] === 'true'
-      : s.startsWith('.') ? n.cls.includes(s.slice(1)) : false);
+      : s.startsWith('.') ? n.cls.includes(s.slice(1))
+        : /^[a-z]+$/.test(s) ? n.tag === s : false);
 const el = (n: Node | null): any => n && ({
   n,
   closest: (sel: string) => { for (let c: Node | null = n; c; c = c.parent) if (matches(c, sel)) return el(c); return null; },
@@ -48,6 +49,13 @@ test('F42: un diálogo modal abierto bloquea los atajos del chat de fondo', () =
     all.splice(all.indexOf(modal), 1);
   }
   assert.equal(foreignDialogOwnsKeys(el(body), el(log), root), false);
+});
+
+test('F42: un campo editable de otra celda no decide permisos; el compositor propio sí', () => {
+  const comment = add('textarea', toolCell);
+  const composer = add('textarea', chatCell);
+  assert.equal(foreignDialogOwnsKeys(el(comment), el(log), root), true);
+  assert.equal(foreignDialogOwnsKeys(el(composer), el(log), root), false);
 });
 
 test('F42: sin conversación montada no hay destinatario para el atajo', () => {

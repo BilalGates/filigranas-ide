@@ -492,10 +492,18 @@ export default function Session({ session, project, hidden, switching, providerS
     });
   };
 
+  // La tarjeta solo desaparece cuando el núcleo acepta la respuesta; si falla, sigue
+  // disponible y no se envían dos decisiones a la vez para la misma petición (F41).
+  const deciding = useRef(new Set<string>());
   const decide = (p: Pending, d: Decision) => {
-    if ((d === 'decline' || d === 'cancel') && p.toolUseId) declined.current.add(p.toolUseId);
-    setPending((list) => list.filter((x) => x !== p));
-    sessions.respond(p.requestId, d).catch((e) => setError(String(e)));
+    if (deciding.current.has(p.requestId)) return;
+    deciding.current.add(p.requestId);
+    const declining = (d === 'decline' || d === 'cancel') && !!p.toolUseId;
+    if (declining) declined.current.add(p.toolUseId!);
+    sessions.respond(p.requestId, d).then(
+      () => setPending((list) => list.filter((x) => x !== p)),
+      (e) => { if (declining) declined.current.delete(p.toolUseId!); setError(String(e)); },
+    ).finally(() => deciding.current.delete(p.requestId));
   };
 
   const integrate = () => {

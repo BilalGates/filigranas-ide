@@ -192,9 +192,16 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
     });
   };
 
+  // Igual que en las sesiones: la aprobación se retira al confirmarse la respuesta (F41).
+  const responding = useRef(new Set<string>());
   const respond = (a: Approval, decision: Decision) => {
-    setApprovals((list) => list.filter((x) => x !== a));
-    coordinator.respond(a.requestId, decision).catch((e) => setError(String(e)));
+    const key = String(a.requestId);
+    if (responding.current.has(key)) return;
+    responding.current.add(key);
+    coordinator.respond(a.requestId, decision).then(
+      () => setApprovals((list) => list.filter((x) => x !== a)),
+      (e) => setError(String(e)),
+    ).finally(() => responding.current.delete(key));
   };
 
   const ownedAsks: Ask[] = approvals.map((a) => {

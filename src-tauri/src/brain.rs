@@ -412,30 +412,40 @@ pub struct Inference {
     created: i64,
 }
 
-fn propose(conn: &Connection, project: &str, mut draft: Draft) -> CmdResult<i64> {
+fn propose(conn: &Connection, project: &str, draft: Draft) -> CmdResult<i64> {
+    propose_with(conn, project, draft, true)
+}
+
+/// `strict`: un guardado manual con el mismo enunciado y otro contenido no se da por
+/// guardado (F40). La evidencia automática conserva su idempotencia por título.
+fn propose_with(conn: &Connection, project: &str, mut draft: Draft, strict: bool) -> CmdResult<i64> {
     if draft.global || draft.id.is_some() || draft.version.is_some() {
         return Err("una inferencia pendiente pertenece a un proyecto y se guarda como nueva".into());
     }
     draft.share = false;
     validate(conn, project, &draft)?;
     let encoded = serde_json::to_string(&draft).map_err(err)?;
-    conn.execute(
+    let inserted = conn.execute(
         "INSERT INTO brain_inferences(project,title,draft) VALUES(?1,?2,?3) ON CONFLICT(project,title) DO NOTHING",
         params![project,draft.title.trim(),encoded],
     ).map_err(err)?;
-    conn.query_row("SELECT id FROM brain_inferences WHERE project=?1 AND title=?2",
-        params![project,draft.title.trim()], |row| row.get(0)).map_err(err)
+    let (id, stored): (i64, String) = conn.query_row("SELECT id,draft FROM brain_inferences WHERE project=?1 AND title=?2",
+        params![project,draft.title.trim()], |row| Ok((row.get(0)?, row.get(1)?))).map_err(err)?;
+    if strict && inserted == 0 && stored != encoded {
+        return Err("Ya hay una inferencia pendiente con ese enunciado y otro contenido. No se ha guardado: cambia el enunciado o edita la existente.".into());
+    }
+    Ok(id)
 }
 
 /// Propuesta pendiente de aprobación con la evidencia verificada de una
 /// capacidad. Solo guarda el resumen y la procedencia, nunca el contenido de la extensión.
 pub(crate) fn propose_evidence(conn: &Connection, project: &str, run: i64, task: Option<i64>, title: &str, body: &str, source: &str) -> CmdResult<i64> {
     let clip = |text: &str, max: usize| text.chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect::<String>();
-    propose(conn, project, Draft {
+    propose_with(conn, project, Draft {
         id: None, version: None, global: false, task, kind: "evidence".into(),
         title: clip(title, 160).replace('\n', " "), body: clip(body, 1200), source: clip(source, 400).replace('\n', " "),
         source_task: None, source_run: Some(run), share: false, valid_until: None,
-    })
+    }, false)
 }
 
 fn inference_draft(conn: &Connection, project: &str, id: i64) -> CmdResult<Draft> {
@@ -539,6 +549,21 @@ mod tests {
         let discard = propose(&conn, "web", draft("Descartar")).unwrap();
         assert_eq!(decide_inference(&conn, "web", discard, false).unwrap(), None);
         assert!(search(&conn, "web", "Descartar", None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn f40_same_statement_with_different_content_is_not_reported_as_saved() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let first = propose(&conn, "web", draft("Mismo enunciado")).unwrap();
+        // Control: repetir el mismo contenido sigue siendo idempotente.
+        assert_eq!(propose(&conn, "web", draft("Mismo enunciado")).unwrap(), first);
+        // Contenido distinto con el mismo enunciado: error explícito, la original intacta.
+        let other = Draft { body: "Contenido nuevo".into(), ..draft("Mismo enunciado") };
+        assert!(propose(&conn, "web", other).is_err());
+        assert_eq!(inference_draft(&conn, "web", first).unwrap().body, "Usar el flujo de revisión acordado");
+        // Los proyectos siguen aislados.
+        let elsewhere = Draft { body: "Contenido nuevo".into(), ..draft("Mismo enunciado") };
+        assert_ne!(propose(&conn, "other", elsewhere).unwrap(), first);
     }
 
     #[test]

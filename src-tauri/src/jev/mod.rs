@@ -628,21 +628,30 @@ fn health_exclusion(health: &crate::providers::Health, now: i64) -> Option<&'sta
 }
 
 /// Renueva de forma acotada la salud vencida de Claude/Codex antes de elegir, con las
-/// comprobaciones locales de sus CLI. Sin el bloqueo de la base durante la comprobación;
-/// el resultado se guarda aunque sea desconocido para no repetirla en cada delegación.
+/// comprobaciones locales de sus CLI. Sin el bloqueo de la base durante la comprobación.
+/// Un resultado desconocido no sustituye al último estado conocido (sigue vencido y se
+/// ve como tal); solo se anota el intento para no repetirlo en cada delegación.
 fn refresh_stale_health(db: &Mutex<Connection>, now: i64, refresh: &(dyn Fn(&str) -> Option<bool> + Sync)) -> CmdResult<()> {
+    static ATTEMPTS: Mutex<Vec<(String, i64)>> = Mutex::new(Vec::new());
+    const RETRY: i64 = 300;
+    let recently_tried = |id: &str| ATTEMPTS.lock().map(|a| a.iter().any(|(p, at)| p == id && now - at < RETRY)).unwrap_or(false);
     let stale: Vec<crate::providers::Health> = {
         let conn = db.lock().map_err(err)?;
         ["claude","codex"].iter().map(|id| crate::providers::health(&conn,id))
-            .filter(|h| now-h.observed_at > crate::providers::HEALTH_TTL).collect()
+            .filter(|h| now-h.observed_at > crate::providers::HEALTH_TTL && !recently_tried(&h.id)).collect()
     };
     if stale.is_empty() { return Ok(()); }
     let observed: Vec<Option<bool>> = std::thread::scope(|scope| {
         let handles: Vec<_> = stale.iter().map(|h| scope.spawn(|| refresh(&h.id))).collect();
         handles.into_iter().map(|h| h.join().unwrap_or(None)).collect()
     });
+    if let Ok(mut attempts) = ATTEMPTS.lock() {
+        attempts.retain(|(p, _)| !stale.iter().any(|h| &h.id == p));
+        attempts.extend(stale.iter().map(|h| (h.id.clone(), now)));
+    }
     let conn = db.lock().map_err(err)?;
     for (old, connected) in stale.into_iter().zip(observed) {
+        if connected.is_none() { continue; }
         crate::providers::store(&conn, &crate::providers::Health { connected, observed_at: now, ..old })?;
     }
     Ok(())
@@ -928,6 +937,15 @@ mod tests {
         refresh_stale_health(&db, later, &|_| Some(false)).unwrap();
         let error = local_candidates(&db.lock().unwrap(), later).unwrap_err();
         assert!(error.contains("claude: desconectado") && error.contains("codex: desconectado"), "{error}");
+        // Revisión: una comprobación sin resultado no borra el último estado conocido,
+        // que sigue viéndose vencido, y no se repite en cada delegación.
+        let after = later + 31 * 60;
+        let tries = Mutex::new(0);
+        refresh_stale_health(&db, after, &|_| { *tries.lock().unwrap() += 1; None }).unwrap();
+        let claude = crate::providers::health(&db.lock().unwrap(), "claude");
+        assert_eq!((claude.connected, claude.observed_at), (Some(false), later));
+        refresh_stale_health(&db, after + 60, &|_| { *tries.lock().unwrap() += 1; None }).unwrap();
+        assert_eq!(*tries.lock().unwrap(), 2, "un intento por proveedor vencido, no uno por delegación");
     }
 
     #[test]

@@ -600,6 +600,20 @@ mod tests {
     }
 
     #[test]
+    fn f04_stopping_a_turn_cannot_leave_a_queued_attempt_of_that_session_to_start_alone() {
+        // Revisión: con Detener la tarea queda en ready; un intento en cola de la misma
+        // sesión no puede coexistir con el turno en marcha, así que no arranca solo.
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/a','Task','g','c','normal','low','ready');").unwrap();
+        let session=technical_session(&conn,"/a","agent");
+        let run=prepare(&conn,"/a",&session_scope(session),"claude",Some(session),Some(1),"prompt",false).unwrap();
+        assert!(prepare(&conn,"/a",&session_scope(session),"claude",Some(session),Some(1),"en cola",false).is_err(),
+            "no se encola un segundo intento mientras el primero sigue activo");
+        finish(&conn,run,"cancelled").unwrap();
+        assert_eq!(claim_queued(&conn).unwrap(),None,"tras detener no queda nada que arranque solo");
+    }
+
+    #[test]
     fn flow_runtime_legacy_coordinators_do_not_consume_technical_capacity() {
         let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
         conn.execute_batch("INSERT INTO projects(path,coordinator_thread) VALUES('/a','pm-thread');

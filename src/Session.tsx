@@ -1,4 +1,5 @@
 import { pushAgentCompletion, pushOperationalError } from './trama/notifications';
+import { isTerminalResponseError } from './permissionResponse';
 import { localMessageId, withoutMessage } from './localMessages';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -502,7 +503,11 @@ export default function Session({ session, project, hidden, switching, providerS
     if (declining) declined.current.add(p.toolUseId!);
     sessions.respond(p.requestId, d).then(
       () => setPending((list) => list.filter((x) => x !== p)),
-      (e) => { if (declining) declined.current.delete(p.toolUseId!); setError(String(e)); },
+      (e) => {
+        if (declining) declined.current.delete(p.toolUseId!);
+        if (isTerminalResponseError(e)) setPending((list) => list.filter((x) => x !== p));
+        setError(String(e));
+      },
     ).finally(() => deciding.current.delete(p.requestId));
   };
 

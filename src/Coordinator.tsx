@@ -1,4 +1,5 @@
 import { pushAgentCompletion } from './trama/notifications';
+import { isTerminalResponseError } from './permissionResponse';
 import { localMessageId, withoutMessage } from './localMessages';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -200,7 +201,10 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
     responding.current.add(key);
     coordinator.respond(a.requestId, decision).then(
       () => setApprovals((list) => list.filter((x) => x !== a)),
-      (e) => setError(String(e)),
+      (e) => {
+        if (isTerminalResponseError(e)) setApprovals((list) => list.filter((x) => x !== a));
+        setError(String(e));
+      },
     ).finally(() => responding.current.delete(key));
   };
 

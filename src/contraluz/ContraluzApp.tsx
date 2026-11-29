@@ -5,7 +5,7 @@ import './contraluz.css';
 import './contraluz-fixes.css';
 import { Ambient, frameTexture, type AmbientSource } from './ambient';
 import { Icon, PLogo, StateShape } from './kit';
-import { getPrefs, motionLevel, sysReduced, usePrefs, type Prefs } from './prefs';
+import { getPrefs, motionLevel, setMx, sysReduced, usePrefs, type Prefs } from './prefs';
 import { useCore, projectName, type Core } from './core';
 import { useProviderQuota, useQuotaEvents } from '../usageStore';
 import { tools as toolsApi, type Tool } from '../ipc';
@@ -18,7 +18,7 @@ import Home from './Home';
 import { Palette, Attention } from './Palette';
 import { toast, useToasts } from './toast';
 import { setPref } from './prefs';
-import { cue, soundClose, soundInit } from './sound';
+import { cue, cueTest, soundClose, soundInit, soundSuspend, soundVolume } from './sound';
 import { startMilestones } from './milestones';
 import Activity, { type ActView } from './Activity';
 import Brain, { BrainExplorer, initialBrain, type BrainState } from './Brain';
@@ -139,10 +139,27 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
       const t = e.target as HTMLElement | null;
       if (t?.matches?.('input, textarea, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
       typed = (typed + e.key.toLowerCase()).slice(-5);
-      if (typed === 'telar') { typed = ''; ambient.current?.rush(); }
+      if (typed === 'telar') {
+        typed = '';
+        if (motionLevel(getPrefs()) === 0 || !getPrefs().mx.dyn || getPrefs().atmos !== 'viva') { toast('El telar descansa · activa la atmósfera dinámica'); return; }
+        ambient.current?.rush(); cue('delegar'); toast('El telar acelera · solo un instante');
+      }
     };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
+  }, []);
+  // Sorpresa: el nudo de la esquina del marco se puede apretar tres veces.
+  useEffect(() => {
+    let n = 0;
+    const on = (e: MouseEvent) => {
+      const pf = getPrefs();
+      if (!pf.mx.frame || pf.calma || pf.atmos === 'apagada') return;
+      if (Math.hypot(e.clientX - (innerWidth - 6), e.clientY - 6) > 9) return;
+      cue('tarea');
+      if (++n === 3) { n = 0; toast('Nudo de tejedor · no se deshace con la tensión'); }
+    };
+    document.addEventListener('click', on, true);
+    return () => document.removeEventListener('click', on, true);
   }, []);
   const toasts = useToasts();
   const focusPrev = useRef(focus);
@@ -291,11 +308,27 @@ function Quota({ engine, label }: { engine: 'claude' | 'codex' | 'agy'; label: s
   );
 }
 
+function SoundKey() {
+  const p = usePrefs();
+  const hold = useRef(0);
+  const skip = useRef(false);
+  const on = p.mx.sound && !p.mx.mute;
+  return (
+    <button className="st-snd" aria-pressed={on} aria-label={on ? 'Sonido activado' : 'Sonido desactivado'} title="Sonido · mantén pulsado para afinar"
+      onPointerDown={() => { hold.current = window.setTimeout(() => { if (on) { cueTest('secreto'); toast('Afinado · la, mi, si'); skip.current = true; } }, 1200); }}
+      onPointerUp={() => window.clearTimeout(hold.current)} onPointerLeave={() => window.clearTimeout(hold.current)}
+      onClick={() => { if (skip.current) { skip.current = false; return; } const next = !p.mx.sound; setMx({ sound: next }); if (next) { soundInit(); soundVolume(); cue('registro'); } else soundSuspend(); }}>
+      <Icon n={on ? 'wave' : 'wave'} /><span>Sonido</span>
+    </button>
+  );
+}
+
 function Status() {
   return (
     <footer className="cl-status">
       <button><StateShape st="done" /><span>Local · este equipo</span></button>
       <span className="cl-grow" />
+      <SoundKey />
       <Quota engine="claude" label="Claude" />
       <Quota engine="codex" label="Codex" />
       <Quota engine="agy" label="Antigravity" />

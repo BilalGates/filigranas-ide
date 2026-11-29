@@ -9,6 +9,10 @@ const mockPlans: TaskPlan[] = [];
 
 import extensionCatalog from '../src-tauri/resources/extensions/catalog.json';
 
+// The browser preview exposes only bundled public instructions, never pretends
+// to have read the personal configuration or files of the desktop user.
+const instructionFiles = import.meta.glob<string>('../src-tauri/resources/**/*.md', { query: '?raw', import: 'default', eager: true });
+
 const ROOT = '/Users/demo/repositorios';
 
 const files: Record<string, string> = {
@@ -757,6 +761,13 @@ mockIPC(
       case 'brain_link_remove':
         mockLinks.splice(mockLinks.findIndex((l) => l.id === a.id), 1);
         return null;
+      case 'instructions_list':
+        return Object.keys(instructionFiles).sort().map((path) => ({
+          id: path, title: path.replace('../src-tauri/resources/', ''), category: path.includes('/roles/') || path.includes('/coordinadores/') ? 'Roles' : path.includes('/skills/') ? 'Skills internas y referencias' : 'Políticas',
+          scope: 'Filigranas', source: path.replace('../src-tauri/', ''), detail: 'Vista de navegador: solo fuentes incluidas. Abre la aplicación de escritorio para consultar tus instrucciones personales, del proyecto y extensiones instaladas.',
+        }));
+      case 'instructions_read':
+        return instructionFiles[a.id as string] ?? fail('fuente desconocida');
       case 'skills_rule_status':
         return { agentsFile: true, copiedTrafficRule: false, linksTrafficReference: true };
       case 'skills_list':

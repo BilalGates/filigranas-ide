@@ -457,7 +457,7 @@ pub fn store(app: &AppHandle) -> CmdResult<PathBuf> {
     Ok(app.path().app_data_dir().map_err(err)?.join("extensions"))
 }
 
-fn version_dir(store: &Path, m: &Manifest) -> PathBuf {
+pub(crate) fn version_dir(store: &Path, m: &Manifest) -> PathBuf {
     store.join(safe(&m.id)).join(safe(&m.source.commit))
 }
 

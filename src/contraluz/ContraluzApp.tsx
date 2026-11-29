@@ -15,6 +15,8 @@ import Settings from './Settings';
 import Workbench, { SessionTree, type Slot } from './Workbench';
 import { Tray, resyncTerminals, toggleTray, useTrayOpen, type Tool as LensTool } from './Tools';
 import Home from './Home';
+import Activity, { type ActView } from './Activity';
+import Brain, { BrainExplorer, initialBrain, type BrainState } from './Brain';
 
 export type Dest = 'inicio' | 'workbench' | 'actividad' | 'brain' | 'ajustes';
 const DESTS: [Dest, string, string, string][] = [['inicio', 'home', 'Inicio', '⌘1'], ['workbench', 'bench', 'Workbench', '⌘2'], ['actividad', 'activity', 'Actividad', '⌘3'], ['brain', 'brain', 'Brain', '⌘4']];
@@ -85,7 +87,9 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const [slot, setSlot] = useState<Slot>('hilos');
   const [tool, setTool] = useState<LensTool>('archivos');
   useState(() => resyncTerminals());
-  const explorer = dest === 'workbench' ? <SessionTree core={core} /> : null;
+  const [actView, setActView] = useState<ActView>('trabajo');
+  const [brainSt, setBrainSt] = useState<BrainState>(initialBrain);
+  const explorer = dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
   const focused = useWindowFocus();
   const { w, h } = useViewport();
   const reduce = motionLevel(prefs) === 0 || sysReduced();
@@ -136,13 +140,15 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
         <div id="app">
           <div className={['win', 'zoomed', focused ? '' : 'blurred', 'd-' + dest].join(' ')} id="win" role="application" aria-label="Filigranas">
             <div className="win-light" aria-hidden="true" />
-            <Titlebar dest={dest} core={core} slot={slot} setSlot={setSlot} />
+            <Titlebar dest={dest} core={core} slot={slot} setSlot={setSlot} actView={actView} />
             <Rail dest={dest} setDest={setDest} reduce={reduce} />
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
-            <main className={`main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
+            <main className={`cl-main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
               <div className={`mesa m-${dest}`}>
                 {dest === 'workbench' ? <Workbench core={core} slot={slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={<Tray core={core} />} />
                   : dest === 'inicio' ? <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />
+                  : dest === 'actividad' ? <Activity core={core} view={actView} setView={setActView} />
+                  : dest === 'brain' ? <Brain core={core} st={brainSt} set={setBrainSt} />
                   : <Main dest={dest} core={core} />}
               </div>
             </main>
@@ -155,18 +161,18 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   );
 }
 
-function Titlebar({ dest, core, slot, setSlot }: { dest: Dest; core: Core; slot: Slot; setSlot: (v: Slot) => void }) {
+function Titlebar({ dest, core, slot, setSlot, actView }: { dest: Dest; core: Core; slot: Slot; setSlot: (v: Slot) => void; actView: ActView }) {
   const trayOpen = useTrayOpen();
   const name = projectName(core.project, core.ws);
   let crumb: ReactNode;
   if (dest === 'inicio') crumb = <span className="wordmark">filigranas</span>;
-  else if (dest === 'workbench') crumb = <><b>{name}</b><span className="sep">/</span><span className="cur">{core.session ? (core.session.title || core.session.name) : 'Project Manager'}</span></>;
-  else if (dest === 'actividad') crumb = <><b>{name}</b><span className="sep">/</span><span className="cur">Actividad</span></>;
-  else if (dest === 'brain') crumb = <><b>{name}</b><span className="sep">/</span><span className="cur">Brain</span></>;
-  else crumb = <><b>Ajustes</b><span className="sep">/</span><span className="cur">Apariencia</span></>;
+  else if (dest === 'workbench') crumb = <><b>{name}</b><span className="cl-sep">/</span><span className="cur">{core.session ? (core.session.title || core.session.name) : 'Project Manager'}</span></>;
+  else if (dest === 'actividad') crumb = <><b>{name}</b><span className="cl-sep">/</span><span className="cur">Actividad · {actView === 'trabajo' ? 'Trabajo' : 'Cambios'}</span></>;
+  else if (dest === 'brain') crumb = <><b>{name}</b><span className="cl-sep">/</span><span className="cur">Brain</span></>;
+  else crumb = <><b>Ajustes</b><span className="cl-sep">/</span><span className="cur">Apariencia</span></>;
   const zoom = () => { if (native) void getCurrentWindow().toggleMaximize(); };
   return (
-    <header className="titlebar" data-tauri-drag-region onDoubleClick={(e) => { if (e.target === e.currentTarget) zoom(); }}>
+    <header className="cl-titlebar" data-tauri-drag-region onDoubleClick={(e) => { if (e.target === e.currentTarget) zoom(); }}>
       {/* En la app nativa, el semáforo es el de macOS (16 pt de margen, 23 pt entre centros). */}
       {native && mac ? <div className="lights native" data-tauri-drag-region aria-hidden="true" /> : (
         <div className="lights">
@@ -176,12 +182,12 @@ function Titlebar({ dest, core, slot, setSlot }: { dest: Dest; core: Core; slot:
         </div>
       )}
       <div className="crumb" data-tauri-drag-region>{crumb}</div>
-      <button className="search" aria-label="Buscar o ejecutar · ⌘K"><span className="slash" aria-hidden="true">/</span><span>Ir, buscar o ejecutar</span><span className="kbd">⌘K</span></button>
-      <div className="tb-right" data-tauri-drag-region>
+      <button className="cl-search" aria-label="Buscar o ejecutar · ⌘K"><span className="slash" aria-hidden="true">/</span><span>Ir, buscar o ejecutar</span><span className="cl-kbd">⌘K</span></button>
+      <div className="cl-tb-right" data-tauri-drag-region>
         {dest === 'workbench' && <>
           <HilosButton core={core} on={slot === 'hilos'} toggle={() => setSlot(slot === 'hilos' ? null : 'hilos')} />
-          <button className={`ib ${slot === 'lente' ? 'on' : ''}`} title="Herramientas · ⌘J" aria-pressed={slot === 'lente'} onClick={() => setSlot(slot === 'lente' ? null : 'lente')}><Icon n="lens" /><span className="hide-narrow">Herramientas</span></button>
-          <button className={`ib ${trayOpen ? 'on' : ''}`} aria-pressed={trayOpen} aria-label="Terminales" title="Terminales · ⌃`" onClick={() => core.project && toggleTray(core.project)}><Icon n="termtray" /></button>
+          <button className={`ib ${slot === 'lente' ? 'cl-on' : ''}`} title="Herramientas · ⌘J" aria-pressed={slot === 'lente'} onClick={() => setSlot(slot === 'lente' ? null : 'lente')}><Icon n="lens" /><span className="hide-narrow">Herramientas</span></button>
+          <button className={`ib ${trayOpen ? 'cl-on' : ''}`} aria-pressed={trayOpen} aria-label="Terminales" title="Terminales · ⌃`" onClick={() => core.project && toggleTray(core.project)}><Icon n="termtray" /></button>
         </>}
         <button className="ib" aria-haspopup="dialog" aria-label="Atención"><Icon n="bell" /></button>
       </div>
@@ -193,7 +199,7 @@ function HilosButton({ core, on, toggle }: { core: Core; on: boolean; toggle: ()
   const decide = core.projectSessions.filter((s) => s.status === 'esperando').length;
   const run = core.projectSessions.filter((s) => s.status === 'trabajando').length;
   return (
-    <button className={`ib tb-hilos ${on ? 'on' : ''}`} aria-pressed={on} onClick={toggle} title="Hilos · ⌘⇧H"
+    <button className={`ib tb-hilos ${on ? 'cl-on' : ''}`} aria-pressed={on} onClick={toggle} title="Hilos · ⌘⇧H"
       aria-label={`Hilos · ${decide} ${decide === 1 ? 'decisión pendiente' : 'decisiones pendientes'}, ${run} en curso`}>
       <Icon n="hilos" /><span className="hide-narrow">Hilos</span>{decide > 0 && <span className="knot-n" aria-hidden="true">{decide}</span>}
     </button>
@@ -213,12 +219,12 @@ function Rail({ dest, setDest, reduce }: { dest: Dest; setDest: (d: Dest) => voi
     else { ind.classList.remove('jump'); ind.style.top = top + 'px'; }
   }, [dest, reduce]);
   const btn = (id: Dest, ic: string, n: string, k: string) => (
-    <button key={id} className={`ib ${dest === id ? 'on' : ''}`} data-rail={id} aria-label={n} aria-current={dest === id ? 'page' : 'false'} title={`${n} · ${k}`} onClick={() => setDest(id)}>
+    <button key={id} className={`ib ${dest === id ? 'cl-on' : ''}`} data-rail={id} aria-label={n} aria-current={dest === id ? 'page' : 'false'} title={`${n} · ${k}`} onClick={() => setDest(id)}>
       <Icon n={ic} cls="r" />
     </button>
   );
   return (
-    <nav className="rail" aria-label="Destinos" ref={nav}>
+    <nav className="cl-rail" aria-label="Destinos" ref={nav}>
       <span className="rail-plate jump" ref={plate} aria-hidden="true" />
       {DESTS.map(([id, ic, n, k]) => btn(id, ic, n, k))}
       <div className="spacer" />
@@ -236,16 +242,16 @@ function Quota({ engine, label }: { engine: 'claude' | 'codex' | 'agy'; label: s
     <button aria-label={`${label}: ${down ? 'no conectado' : used == null ? 'uso no disponible' : Math.round(used) + ' % de cuota usada'}`} title={q.status}>
       <PLogo p={engine} />
       {down ? <span>No conectado</span> : used == null ? <span className="hide-narrow">Uso no disponible</span>
-        : <span className="quota"><span className="bar" aria-hidden="true">{'▰'.repeat(n)}<i>{'▱'.repeat(5 - n)}</i></span><span className="num">{Math.round(used)} %</span></span>}
+        : <span className="cl-quota"><span className="cl-bar" aria-hidden="true">{'▰'.repeat(n)}<i>{'▱'.repeat(5 - n)}</i></span><span className="cl-num">{Math.round(used)} %</span></span>}
     </button>
   );
 }
 
 function Status() {
   return (
-    <footer className="status">
+    <footer className="cl-status">
       <button><StateShape st="done" /><span>Local · este equipo</span></button>
-      <span className="grow" />
+      <span className="cl-grow" />
       <Quota engine="claude" label="Claude" />
       <Quota engine="codex" label="Codex" />
       <Quota engine="agy" label="Antigravity" />

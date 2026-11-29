@@ -75,7 +75,7 @@ export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: 
     <div className="wb">
         <div className="wb-top">
           <div className="surface" id="surface">
-            {project ? <>{head}{conversations}</> : <div className="empty center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
+            {project ? <>{head}{conversations}</> : <div className="cl-empty cl-center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
           </div>
           {slot && <>
             <div className="divider" role="separator" aria-orientation="vertical" aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} />
@@ -110,8 +110,8 @@ function ThreadHead({ core }: { core: Core }) {
       <h1>{sessionTitle(s)} <span style={{ color: 'var(--t3)', fontWeight: 400, fontVariantNumeric: 'tabular-nums' }}>#{s.id}</span></h1>
       <div className="sub">
         <span><PLogo p={s.engine} /> {providerName(s.engine)}</span>
-        {s.branch && <span className="mono"><Icon n="branch" /> {s.branch}</span>}
-        {parent && <span>Hija de <button className="lnk" onClick={() => core.select({ kind: 'session', sessionId: parent.id, project: parent.project })}>{sessionTitle(parent)}</button></span>}
+        {s.branch && <span className="cl-mono"><Icon n="branch" /> {s.branch}</span>}
+        {parent && <span>Hija de <button className="cl-lnk" onClick={() => core.select({ kind: 'session', sessionId: parent.id, project: parent.project })}>{sessionTitle(parent)}</button></span>}
       </div>
     </div></div>
   );
@@ -129,11 +129,11 @@ function PmWelcome({ core }: { core: Core }) {
     core.refreshCatalog();
   };
   return (
-    <div className="empty" style={{ padding: '48px 0' }}>
+    <div className="cl-empty" style={{ padding: '48px 0' }}>
       <h3>Describe un objetivo para {projectName(project, core.ws)}.</h3>
       <p>El Project Manager propone un plan con tareas; nada se ejecuta hasta que lo apruebes. También puedes abrir una sesión directa.</p>
       <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-        <button className="btn primary" onClick={start}><Icon n="person" /> Con Project Manager</button>
+        <button className="cl-btn cl-primary" onClick={start}><Icon n="person" /> Con Project Manager</button>
         <NewSessionButton core={core} label="Sesión directa" />
       </div>
     </div>
@@ -152,7 +152,7 @@ export function NewSessionButton({ core, label, engine = 'claude', icon = true }
     }, (e) => pushOperationalError(String(e))).finally(() => setBusy(false));
   };
   return label
-    ? <button className="btn" onClick={create} disabled={busy}>{icon && <Icon n="plus" />} {label}</button>
+    ? <button className="cl-btn" onClick={create} disabled={busy}>{icon && <Icon n="plus" />} {label}</button>
     : <button className="ib" onClick={create} disabled={busy} aria-label="Nueva sesión · ⌘N" title="Nueva sesión · ⌘N"><Icon n="plus" /></button>;
 }
 
@@ -163,11 +163,11 @@ export function SessionTree({ core }: { core: Core }) {
   const row = (s: Session, depth: number) => {
     const on = sel?.kind === 'session' && sel.sessionId === s.id;
     return (
-      <div key={s.id} className={`row ${depth ? 'child' : ''} ${on ? 'sel' : ''}`} role="treeitem" aria-selected={on} tabIndex={0} aria-level={depth ? 2 : undefined}
+      <div key={s.id} className={`cl-row ${depth ? 'child' : ''} ${on ? 'cl-sel' : ''}`} role="treeitem" aria-selected={on} tabIndex={0} aria-level={depth ? 2 : undefined}
         onClick={() => core.select({ kind: 'session', sessionId: s.id, project: s.project })}
         onKeyDown={(e) => { if (e.key === 'Enter') core.select({ kind: 'session', sessionId: s.id, project: s.project }); }}>
         <StateShape st={sessionShape(s)} /><span className="lbl">{sessionTitle(s)}</span>
-        <span className="meta">{providerName(s.engine)}</span>
+        <span className="cl-meta">{providerName(s.engine)}</span>
       </div>
     );
   };
@@ -179,10 +179,10 @@ export function SessionTree({ core }: { core: Core }) {
         <NewSessionButton core={core} />
       </div>
       <div className="exp-scroll" role="tree" aria-label={`Sesiones de ${projectName(core.project, core.ws)}`}>
-        <div className={`row ${pmOn ? 'sel' : ''}`} role="treeitem" tabIndex={0} aria-selected={pmOn} onClick={() => core.project && core.select({ kind: 'pm', project: core.project })}>
+        <div className={`cl-row ${pmOn ? 'cl-sel' : ''}`} role="treeitem" tabIndex={0} aria-selected={pmOn} onClick={() => core.project && core.select({ kind: 'pm', project: core.project })}>
           <Icon n="person" /><span className="lbl">Project Manager</span>
         </div>
-        <div className="exp-sect">Sesiones <span className="num">{list.length}</span></div>
+        <div className="exp-sect">Sesiones <span className="cl-num">{list.length}</span></div>
         {roots.length ? roots.flatMap((s) => [row(s, 0), ...list.filter((c) => c.parentSession === s.id).map((c) => row(c, 1))])
           : <div style={{ padding: 8, color: 'var(--t2)', fontSize: 12.5 }}>Aún no hay sesiones en este proyecto.</div>}
       </div>
@@ -198,9 +198,9 @@ export function ProjectSwitch({ core }: { core: Core }) {
         <Iso /><span>{projectName(core.project, core.ws)}</span><Icon n="chevd" />
       </button>
       {open && (
-        <div className="menu" role="menu" style={{ position: 'absolute', top: 34, left: 0, zIndex: 20, minWidth: 220 }} onMouseLeave={() => setOpen(false)}>
+        <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 34, left: 0, zIndex: 20, minWidth: 220 }} onMouseLeave={() => setOpen(false)}>
           {core.projects.map((p) => (
-            <button key={p.path} role="menuitem" className={p.path === core.project ? 'on' : ''} onClick={() => { core.selectProject(p.path); setOpen(false); }}>{p.name}</button>
+            <button key={p.path} role="menuitem" className={p.path === core.project ? 'cl-on' : ''} onClick={() => { core.selectProject(p.path); setOpen(false); }}>{p.name}</button>
           ))}
         </div>
       )}
@@ -244,24 +244,24 @@ function Hilos({ core, close }: { core: Core; close: () => void }) {
     const l = lead(r); const st = sessionShape(l); const isOpen = !!open[r.id]; const kids = family(r).slice(1);
     const here = core.selection?.kind === 'session' && core.selection.sessionId === r.id;
     return (
-      <div key={r.id} className={`hrow3 ${isOpen ? 'open' : ''} ${here ? 'here' : ''}`}>
+      <div key={r.id} className={`hrow3 ${isOpen ? 'cl-open' : ''} ${here ? 'here' : ''}`}>
         <button className="hr-anchor" aria-expanded={isOpen} aria-label={`${isOpen ? 'Contraer' : 'Expandir'} ${sessionTitle(r)}`} onClick={() => setOpen((o) => ({ ...o, [r.id]: !o[r.id] }))}><StateShape st={st} /></button>
         <div className="hr-body">
           <div className="hr-top"><button className="hr-t" title="Abrir la conversación" onClick={() => enter(r)}>{sessionTitle(r)}</button></div>
           <div className="hr-v">{st === 'perm' && <span className="nudo" aria-hidden="true"><svg viewBox="0 0 22 12"><path d="M1 6c4 0 4-4 8-4s3 8 5 8 2-8 7-4" /></svg></span>}<span>{verb(l)}</span></div>
-          <div className="hr-who"><PLogo p={l.engine} /> {providerName(l.engine)}{kids.length > 0 && <span className="hr-kids">{kids.length === 1 ? '1 hija' : `${kids.length} hijas`}</span>}{r.branch && <span className="mono">{r.branch}</span>}</div>
+          <div className="hr-who"><PLogo p={l.engine} /> {providerName(l.engine)}{kids.length > 0 && <span className="hr-kids">{kids.length === 1 ? '1 hija' : `${kids.length} hijas`}</span>}{r.branch && <span className="cl-mono">{r.branch}</span>}</div>
           {isOpen && (
             <div className="hr-exp">
               {r.task && <p>{r.task}</p>}
               {kids.length > 0 && <div className="hkids">{kids.map((c) => (
                 <div key={c.id} className="hk"><svg className="hk-line" viewBox="0 0 14 24" aria-hidden="true"><path d="M2 0v8c0 4 3 6 8 6" /></svg><StateShape st={sessionShape(c)} />
                   <button className="hk-t" onClick={() => enter(c)}>{sessionTitle(c)}</button><span className="hk-v">{verb(c)}</span>
-                  {sessionShape(c) === 'perm' && <button className="btn sm" onClick={() => enter(c)}>Revisar permiso</button>}</div>
+                  {sessionShape(c) === 'perm' && <button className="cl-btn cl-sm" onClick={() => enter(c)}>Revisar permiso</button>}</div>
               ))}</div>}
               <div className="hr-acts">
-                <button className="btn sm" onClick={() => enter(r)}>Entrar <Icon n="chev" /></button>
+                <button className="cl-btn cl-sm" onClick={() => enter(r)}>Entrar <Icon n="chev" /></button>
                 {(st === 'run' || st === 'pause') && (
-                  <button className={`btn sm ghost ${pending[l.id] ? 'pending' : ''}`} disabled={pending[l.id]} onClick={() => togglePause(l)}>
+                  <button className={`cl-btn cl-sm cl-ghost ${pending[l.id] ? 'cl-pending' : ''}`} disabled={pending[l.id]} onClick={() => togglePause(l)}>
                     {pending[l.id] ? <><span className="spin" /> Esperando acuse</> : st === 'pause' ? <><Icon n="play" /> Retomar</> : <><Icon n="pause" /> Pausar</>}
                   </button>
                 )}
@@ -278,7 +278,7 @@ function Hilos({ core, close }: { core: Core; close: () => void }) {
     return (
       <section key={k} className={`hgroup g-${k}`} aria-label={label[k]}>
         <button className="hg-h" {...(fold ? { 'aria-expanded': finOpen, onClick: () => setFinOpen(!finOpen) } : { tabIndex: -1 })}>
-          <span className="hg-n">{label[k]}</span><span className="hg-c num">{count[k]}</span>{fold && <Icon n={finOpen ? 'chevd' : 'chev'} />}
+          <span className="hg-n">{label[k]}</span><span className="hg-c cl-num">{count[k]}</span>{fold && <Icon n={finOpen ? 'chevd' : 'chev'} />}
         </button>
         {(!fold || finOpen) && groups[k].map((r) => rowOf(r))}
       </section>

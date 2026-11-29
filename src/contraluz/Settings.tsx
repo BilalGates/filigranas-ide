@@ -4,24 +4,24 @@ import { setMx, setPref, usePrefs, type Atmos, type Intensity, type ThemePref } 
 
 export function Seg<T extends string>({ name, opts, val, on }: { name: string; opts: [T, string][]; val: T; on: (v: T) => void }) {
   return (
-    <div className="seg" role="radiogroup" aria-label={name}>
-      {opts.map(([id, l]) => <button key={id} role="radio" aria-checked={id === val} className={id === val ? 'on' : ''} onClick={() => on(id)}>{l}</button>)}
+    <div className="cl-seg" role="radiogroup" aria-label={name}>
+      {opts.map(([id, l]) => <button key={id} role="radio" aria-checked={id === val} className={id === val ? 'cl-on' : ''} onClick={() => on(id)}>{l}</button>)}
     </div>
   );
 }
 export const Switch = ({ val, label, on }: { val: boolean; label: string; on: (v: boolean) => void }) =>
   <button className="switch" role="switch" aria-checked={val} aria-label={label} onClick={() => on(!val)} />;
 export const Row = ({ l, h, children }: { l: string; h?: ReactNode; children: ReactNode }) =>
-  <div className="set-row" data-l={l}><div><div className="l">{l}</div>{h && <div className="h">{h}</div>}</div>{children}</div>;
+  <div className="set-row" data-l={l}><div><div className="cl-l">{l}</div>{h && <div className="cl-h">{h}</div>}</div>{children}</div>;
 
 /** Ajustes de Contraluz. Bloque 2: apariencia; el resto llega en el bloque 7. */
 export default function Settings() {
   const p = usePrefs();
   return (
-    <div className="home"><div className="set-in">
+    <div className="cl-home"><div className="set-in">
       <h2>General y apariencia</h2>
       <div className="set-row ap-row" data-l="Interfaz">
-        <div><div className="l">Interfaz</div><div className="h">Trama es la estable; Contraluz es experimental. El cambio no reinicia la aplicación ni detiene agentes, terminales o tareas.</div></div>
+        <div><div className="cl-l">Interfaz</div><div className="cl-h">Trama es la estable; Contraluz es experimental. El cambio no reinicia la aplicación ni detiene agentes, terminales o tareas.</div></div>
         <AppearancePicker />
       </div>
       <Row l="Tema" h="Independiente de la interfaz elegida.">

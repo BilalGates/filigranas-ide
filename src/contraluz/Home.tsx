@@ -80,10 +80,10 @@ export default function Home({ core, dark, go, reweave }: { core: Core; dark: bo
     <div className="home4">
       <div className="h4-in">
         <header className="masthead">
-          <div className="mh-top"><span>Cuaderno de trama · nº {issue}</span><span className="mh-c">{date[0].toUpperCase() + date.slice(1)}</span><span className="num">{fmtTime(now.getTime())} · {running.length} {running.length === 1 ? 'lanzadera' : 'lanzaderas'} en marcha</span></div>
+          <div className="mh-top"><span>Cuaderno de trama · nº {issue}</span><span className="mh-c">{date[0].toUpperCase() + date.slice(1)}</span><span className="cl-num">{fmtTime(now.getTime())} · {running.length} {running.length === 1 ? 'lanzadera' : 'lanzaderas'} en marcha</span></div>
           <h1 className="mh-title" title="Doble clic: otro tejido" onDoubleClick={reweave}><span>filigranas</span>
-            <svg className="mh-thread back" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path className="mt" d="M-10 80C150 60 330 92 500 74S830 58 1010 76" /></svg>
-            <svg className="mh-thread front" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path className="mt-s" d="M-10 80C150 60 330 92 500 74S830 58 1010 76" /><path className="mt" d="M-10 80C150 60 330 92 500 74S830 58 1010 76" /><path className="mt-l" d="M-10 80C150 60 330 92 500 74S830 58 1010 76" /><circle className="mt-k" cx="502" cy="74" r="4.5" /></svg>
+            <svg className="mh-thread back" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path className="cl-mt" d="M-10 80C150 60 330 92 500 74S830 58 1010 76" /></svg>
+            <svg className="mh-thread front" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path className="mt-s" d="M-10 80C150 60 330 92 500 74S830 58 1010 76" /><path className="cl-mt" d="M-10 80C150 60 330 92 500 74S830 58 1010 76" /><path className="mt-l" d="M-10 80C150 60 330 92 500 74S830 58 1010 76" /><circle className="mt-k" cx="502" cy="74" r="4.5" /></svg>
           </h1>
           <div className="mh-rule"><span>Trabajo continuo</span><i /><span>{deck} en {name}</span></div>
         </header>
@@ -94,25 +94,25 @@ export default function Home({ core, dark, go, reweave }: { core: Core; dark: bo
               <h2>{leadSession ? sessionTitle(leadSession) : lead.isPm ? 'Project Manager' : lead.name}</h2>
               {lead.task && <p className="stand">«{lead.task}»</p>}
               <div className="row-meta"><span><PLogo p={lead.engine} /> {providerName(lead.engine)}</span>{lead.branch && <span><Icon n="branch" /> {lead.branch}</span>}<span>{projectName(lead.project, core.ws)}</span></div>
-              <div className="lead-go"><button className="key big primary" onClick={() => open(lead)}>Continuar <span className="kbd">↩</span></button><span className="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>
+              <div className="lead-go"><button className="key cl-big cl-primary" onClick={() => open(lead)}>Continuar <span className="cl-kbd">↩</span></button><span className="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>
             </> : <>
               <div className="kicker"><StateShape st="idle" /> Aún no hay trabajo reciente</div>
               <h2>Empieza en {name}</h2>
-              <div className="lead-go"><button className="key big primary" onClick={() => go('workbench')}>Abrir Workbench <span className="kbd">↩</span></button></div>
+              <div className="lead-go"><button className="key cl-big cl-primary" onClick={() => go('workbench')}>Abrir Workbench <span className="cl-kbd">↩</span></button></div>
             </>}
-            {events.length > 0 && <div className="since"><h3>Mientras no mirabas</h3>{events.map((e) => <div key={e.id} className="since-r"><span className="num">{fmtTime(e.timestampMs)}</span><span>{e.title}{e.detail ? ` · ${e.detail}` : ''}</span></div>)}</div>}
+            {events.length > 0 && <div className="since"><h3>Mientras no mirabas</h3>{events.map((e) => <div key={e.id} className="since-r"><span className="cl-num">{fmtTime(e.timestampMs)}</span><span>{e.title}{e.detail ? ` · ${e.detail}` : ''}</span></div>)}</div>}
           </article>
           <figure className="h4-plate">
             <canvas ref={plate} width={380} height={330} aria-label={`Lámina: cada hilo es una sesión de ${name}; los nudos son decisiones pendientes`} />
             <figcaption><b>Lámina I.</b> El telar de hoy. Cada hilo es una sesión; los nudos, lo que espera tu decisión.</figcaption>
           </figure>
           <aside className="h4-wait" aria-label="Te esperan">
-            <h3>Te esperan <span className="num">{waiting.length}</span></h3>
+            <h3>Te esperan <span className="cl-num">{waiting.length}</span></h3>
             {waiting.length ? Object.entries(byProject).map(([p, items]) => (
               <div key={p}><div className="grp-label">{projectName(p, core.ws)}</div>
-                {items.map((s) => <button key={s.id} className="drow" onClick={() => open({ project: s.project, sessionId: s.id })}><StateShape st="perm" /><span className="tx"><b>{sessionTitle(s)} espera tu permiso</b><span>{providerName(s.engine)}</span></span><Icon n="chev" /></button>)}
+                {items.map((s) => <button key={s.id} className="drow" onClick={() => open({ project: s.project, sessionId: s.id })}><StateShape st="perm" /><span className="cl-tx"><b>{sessionTitle(s)} espera tu permiso</b><span>{providerName(s.engine)}</span></span><Icon n="chev" /></button>)}
               </div>
-            )) : <p className="muted">Nada requiere tu intervención.</p>}
+            )) : <p className="cl-muted">Nada requiere tu intervención.</p>}
           </aside>
         </div>
         <div className="h4-cols">
@@ -120,16 +120,16 @@ export default function Home({ core, dark, go, reweave }: { core: Core; dark: bo
             {list.slice(0, 5).map((s) => (
               <button key={s.id} className="loom-r" onClick={() => open({ project: s.project, sessionId: s.id })}>
                 <span className={`medal ${sessionShape(s) === 'run' ? 'm-run' : ''}`} style={{ '--mz': '22px' } as React.CSSProperties} aria-hidden="true"><span className="m-face"><i>{({ claude: 'C', codex: 'Cx', agy: 'G' } as Record<string, string>)[s.engine] ?? '·'}</i></span>{sessionShape(s) === 'run' && <span className="m-orbit" />}</span>
-                <span className="tx"><b>{sessionTitle(s)}</b><span>{providerName(s.engine)}</span></span><StateShape st={sessionShape(s)} />
+                <span className="cl-tx"><b>{sessionTitle(s)}</b><span>{providerName(s.engine)}</span></span><StateShape st={sessionShape(s)} />
               </button>
             ))}
-            {!list.length && <p className="muted">Ningún hilo en {name}.</p>}
+            {!list.length && <p className="cl-muted">Ningún hilo en {name}.</p>}
           </section>
           <section aria-label="Proyectos"><h3>Proyectos</h3>
             {core.projects.map((p) => (
-              <div key={p.path} className="prow" role="button" tabIndex={0} aria-label={`Abrir ${p.name}`} onClick={() => { core.selectProject(p.path); go('workbench'); }}
+              <div key={p.path} className="cl-prow" role="button" tabIndex={0} aria-label={`Abrir ${p.name}`} onClick={() => { core.selectProject(p.path); go('workbench'); }}
                 onKeyDown={(e) => { if (e.key === 'Enter') { core.selectProject(p.path); go('workbench'); } }}>
-                <span className="pmark"><Icon n="folder" /></span><span className="tx"><b>{p.name}</b><span className="mono">{p.path}</span></span>
+                <span className="pmark"><Icon n="folder" /></span><span className="cl-tx"><b>{p.name}</b><span className="cl-mono">{p.path}</span></span>
                 <span className="ps">{core.catalog.filter((s) => s.project === p.path).length} sesiones</span>
               </div>
             ))}

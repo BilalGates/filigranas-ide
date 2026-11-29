@@ -6,7 +6,7 @@ const BIG = new Set(['home', 'bench', 'activity', 'brain', 'gear']);
 /** Icono de la referencia (trazo de 1,5; los destinos usan caja de 20). */
 export function Icon({ n, cls = '', style }: { n: string; cls?: string; style?: CSSProperties }) {
   const box = BIG.has(n) ? 20 : 16;
-  return <svg className={`i ${cls}`} viewBox={`0 0 ${box} ${box}`} aria-hidden="true" style={style} dangerouslySetInnerHTML={{ __html: ICONS[n] ?? '' }} />;
+  return <svg className={`cl-i ${cls}`} viewBox={`0 0 ${box} ${box}`} aria-hidden="true" style={style} dangerouslySetInnerHTML={{ __html: ICONS[n] ?? '' }} />;
 }
 
 const SHAPE_D: Record<string, string> = {
@@ -33,5 +33,5 @@ export function StateShape({ st }: { st: Shape }) {
 /** Logotipo tipográfico de proveedor (monograma, como en la referencia). */
 const MONO: Record<string, string> = { claude: 'C', codex: 'Cx', agy: 'A', antigravity: 'A', opencode: 'O', devin: 'D' };
 export function PLogo({ p, lg }: { p: string; lg?: boolean }) {
-  return <span className={`plogo ${lg ? 'lg' : ''}`} aria-hidden="true">{MONO[p] ?? p.slice(0, 1).toUpperCase()}</span>;
+  return <span className={`cl-plogo ${lg ? 'cl-lg' : ''}`} aria-hidden="true">{MONO[p] ?? p.slice(0, 1).toUpperCase()}</span>;
 }

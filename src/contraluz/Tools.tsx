@@ -67,7 +67,7 @@ export function Tray({ core }: { core: Core }) {
   if (!open) {
     return (
       <div className="tray-strip"><button className="ts-open" aria-label="Mostrar terminales" onClick={() => toggleTray(project)}>
-        <Icon n="termtray" /><span>Terminales</span>{mine.map((t) => <span key={t.id} className="ts-tab"><StateShape st="idle" />{label(t)}</span>)}<span className="grow" /><Icon n="chevu" />
+        <Icon n="termtray" /><span>Terminales</span>{mine.map((t) => <span key={t.id} className="ts-tab"><StateShape st="idle" />{label(t)}</span>)}<span className="cl-grow" /><Icon n="chevu" />
       </button></div>
     );
   }
@@ -76,28 +76,28 @@ export function Tray({ core }: { core: Core }) {
       <div className="tray-bar">
         <div className="ttabs" role="tablist" aria-label="Terminales">
           {mine.map((t) => (
-            <div key={t.id} className={`ttab ${active?.id === t.id ? 'on' : ''}`} role="tab" aria-selected={active?.id === t.id} tabIndex={0}
+            <div key={t.id} className={`ttab ${active?.id === t.id ? 'cl-on' : ''}`} role="tab" aria-selected={active?.id === t.id} tabIndex={0}
               onClick={() => commit(tabs, { ...selected, [project]: t.id }, true)}>
               <StateShape st="idle" /><span className="tt-n">{label(t)}</span>
-              <button className="x" aria-label="Cerrar pestaña" onClick={(e) => { e.stopPropagation(); setConfirm(t.id); }}><Icon n="x" /></button>
+              <button className="cl-x" aria-label="Cerrar pestaña" onClick={(e) => { e.stopPropagation(); setConfirm(t.id); }}><Icon n="x" /></button>
             </div>
           ))}
         </div>
         <button className="ib" aria-label="Nueva terminal" title="Nueva terminal" onClick={() => openTerminal(project)}><Icon n="plus" /></button>
-        <span className="grow" />
+        <span className="cl-grow" />
         <button className="ib" aria-label="Ocultar terminales" title="Ocultar · ⌃`" onClick={() => toggleTray(project)}><Icon n="hide" /></button>
       </div>
       {confirm != null && (
-        <div className="tray-confirm" role="alertdialog" aria-label="Confirmar cierre"><StateShape st="perm" /><span>Cerrar la terminal termina su proceso.</span><span className="grow" />
-          <button className="btn sm ghost" onClick={() => setConfirm(null)}>Cancelar</button><button className="btn sm primary" onClick={() => close(confirm)}>Cerrar terminal</button></div>
+        <div className="tray-confirm" role="alertdialog" aria-label="Confirmar cierre"><StateShape st="perm" /><span>Cerrar la terminal termina su proceso.</span><span className="cl-grow" />
+          <button className="cl-btn cl-sm cl-ghost" onClick={() => setConfirm(null)}>Cancelar</button><button className="cl-btn cl-sm cl-primary" onClick={() => close(confirm)}>Cerrar terminal</button></div>
       )}
       <div className="tray-body dir-row">
         {/* Todas las pestañas del proceso siguen montadas: ocultas no se cierran. */}
         {tabs.map((t) => (
           <Terminal key={t.id} keepKey={`t${t.id}`} project={t.project} agentSession={t.session ?? null} initial={t.initial}
-            hidden={t.project !== project || t.id !== active?.id} palette={palette} className="term cl-term" />
+            hidden={t.project !== project || t.id !== active?.id} palette={palette} className="cl-term cl-term" />
         ))}
-        {!mine.length && <div className="tray-empty"><p>No hay terminales en {projectName(project, core.ws)}.</p><button className="btn sm" onClick={() => openTerminal(project)}><Icon n="plus" /> Nueva terminal</button></div>}
+        {!mine.length && <div className="tray-empty"><p>No hay terminales en {projectName(project, core.ws)}.</p><button className="cl-btn cl-sm" onClick={() => openTerminal(project)}><Icon n="plus" /> Nueva terminal</button></div>}
       </div>
     </section>
   );
@@ -119,8 +119,8 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
       <div className="lens-bar">
         <div style={{ position: 'relative' }}>
           <button className="tool-switch" aria-haspopup="menu" aria-expanded={menu} title={T.d} onClick={() => setMenu(!menu)}><Icon n={T.i} /> {T.n} <Icon n="chevd" /></button>
-          {menu && <div className="menu" role="menu" style={{ position: 'absolute', top: 32, left: 0, zIndex: 30, minWidth: 240 }} onMouseLeave={() => setMenu(false)}>
-            {(Object.keys(TOOLS) as Tool[]).map((k) => <button key={k} role="menuitem" className={k === tool ? 'on' : ''} onClick={() => { setTool(k); setMenu(false); }}><Icon n={TOOLS[k].i} /> {TOOLS[k].n}<small style={{ marginLeft: 8, color: 'var(--t3)' }}>{TOOLS[k].d}</small></button>)}
+          {menu && <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 32, left: 0, zIndex: 30, minWidth: 240 }} onMouseLeave={() => setMenu(false)}>
+            {(Object.keys(TOOLS) as Tool[]).map((k) => <button key={k} role="menuitem" className={k === tool ? 'cl-on' : ''} onClick={() => { setTool(k); setMenu(false); }}><Icon n={TOOLS[k].i} /> {TOOLS[k].n}<small style={{ marginLeft: 8, color: 'var(--t3)' }}>{TOOLS[k].d}</small></button>)}
           </div>}
         </div>
         <span style={{ flex: 1 }} />
@@ -145,7 +145,7 @@ function Files({ core }: { core: Core }) {
     <div className="cl-files">
       <div className="cl-files-tree"><FileTree root={root} selected={file} onOpen={setFile} /></div>
       <div className="cl-files-ed">{file ? <Editor path={file} root={root} session={s?.worktree ? s.id : null} onError={(m) => pushOperationalError(m)} />
-        : <div className="empty center"><p>Elige un archivo del árbol.</p></div>}</div>
+        : <div className="cl-empty cl-center"><p>Elige un archivo del árbol.</p></div>}</div>
     </div>
   );
 }
@@ -162,14 +162,14 @@ function Review({ core }: { core: Core }) {
   }, [project, core.catalog]);
   if (!project) return null;
   if (!changes) return <div className="receipt" style={{ padding: 12 }}><Icon n="clock" /> Leyendo cambios…</div>;
-  if (!changes.length) return <div className="empty center"><p>Sin cambios en el árbol de trabajo.</p></div>;
+  if (!changes.length) return <div className="cl-empty cl-center"><p>Sin cambios en el árbol de trabajo.</p></div>;
   return (
     <div className="cl-review">
       <div className="cl-review-list" role="listbox" aria-label="Archivos cambiados">
         {changes.map((c) => (
-          <button key={c.path} role="option" aria-selected={sel?.path === c.path} className={`row ${sel?.path === c.path ? 'sel' : ''}`} onClick={() => setSel(c)}>
-            <span className="mono" style={{ width: 16 }}>{c.status}</span><span className="lbl">{c.path}</span>
-            <span className="meta num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span>
+          <button key={c.path} role="option" aria-selected={sel?.path === c.path} className={`cl-row ${sel?.path === c.path ? 'cl-sel' : ''}`} onClick={() => setSel(c)}>
+            <span className="cl-mono" style={{ width: 16 }}>{c.status}</span><span className="lbl">{c.path}</span>
+            <span className="cl-meta cl-num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span>
           </button>
         ))}
       </div>

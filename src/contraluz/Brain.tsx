@@ -1,0 +1,127 @@
+import { useEffect, useMemo, useState } from 'react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { brain, type BrainEntry, type BrainGraphData, type BrainKind, type BrainValidity } from '../ipc';
+import { Icon } from './kit';
+import { projectName, type Core } from './core';
+import { Seg } from './Settings';
+
+const KIND: Record<string, [string, string]> = {
+  decision: ['Decisión', 'check'], fact: ['Hecho', 'bookmark'], preference: ['Preferencia', 'edit'], constraint: ['Restricción', 'lock'],
+  evidence: ['Evidencia', 'file'], outcome: ['Resultado', 'review'], task: ['Tarea', 'list'], pr: ['PR', 'pr'], project: ['Proyecto', 'folder'],
+};
+const VALID: [BrainValidity | 'todas', string][] = [['vigente', 'Vigentes'], ['sustituido', 'Sustituidas'], ['caducado', 'Caducadas'], ['todas', 'Todas']];
+
+export type BrainState = { scope: 'proyecto' | 'todo'; kind: BrainKind | null; validity: BrainValidity | 'todas'; q: string; view: 'lista' | 'atlas'; sel: string | null };
+export const initialBrain: BrainState = { scope: 'proyecto', kind: null, validity: 'vigente', q: '', view: 'atlas', sel: null };
+
+/** Explorador de Brain: alcance, tipo y vigencia. */
+export function BrainExplorer({ core, st, set }: { core: Core; st: BrainState; set: (s: BrainState) => void }) {
+  return (
+    <>
+      <div className="exp-head"><b style={{ flex: 1 }}>Brain</b></div>
+      <div className="exp-scroll">
+        <div className="exp-sect">Alcance</div>
+        {([['proyecto', projectName(core.project, core.ws)], ['todo', 'Todo Filigranas']] as const).map(([k, l]) => (
+          <button key={k} className={`cl-row ${st.scope === k ? 'cl-sel' : ''}`} onClick={() => set({ ...st, scope: k, sel: null })}><Icon n={k === 'todo' ? 'brain' : 'folder'} /><span className="lbl">{l}</span></button>
+        ))}
+        <div className="exp-sect">Tipo</div>
+        <button className={`cl-row ${st.kind == null ? 'cl-sel' : ''}`} onClick={() => set({ ...st, kind: null })}><Icon n="list" /><span className="lbl">Todos</span></button>
+        {(['decision', 'fact', 'preference', 'constraint', 'evidence', 'outcome'] as BrainKind[]).map((k) => (
+          <button key={k} className={`cl-row ${st.kind === k ? 'cl-sel' : ''}`} onClick={() => set({ ...st, kind: k })}><Icon n={KIND[k][1]} /><span className="lbl">{KIND[k][0]}</span></button>
+        ))}
+        <div className="exp-sect">Vigencia</div>
+        {VALID.map(([k, l]) => <button key={k} className={`cl-row ${st.validity === k ? 'cl-sel' : ''}`} onClick={() => set({ ...st, validity: k })}><span className="lbl">{l}</span></button>)}
+      </div>
+    </>
+  );
+}
+
+/** Atlas de Brain: recuerdos reales y sus relaciones, en lista o como mapa. */
+export default function Brain({ core, st, set }: { core: Core; st: BrainState; set: (s: BrainState) => void }) {
+  const [data, setData] = useState<BrainGraphData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [entry, setEntry] = useState<BrainEntry | null>(null);
+  const project = st.scope === 'proyecto' ? core.project : null;
+  useEffect(() => {
+    let alive = true;
+    const t = window.setTimeout(() => {
+      brain.graph({ query: st.q.trim() || null, project, kind: st.kind, from: null, until: null, memoryOnly: true, validity: st.validity === 'todas' ? null : st.validity })
+        .then((d) => { if (alive) { setData(d); setError(null); } }, (e) => { if (alive) setError(String(e)); });
+    }, 160);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [st.q, st.kind, st.validity, project]);
+  const memories = useMemo(() => (data?.nodes ?? []).filter((n) => !['task', 'pr', 'project'].includes(n.kind)), [data]);
+  const sel = memories.find((n) => n.key === st.sel) ?? memories[0] ?? null;
+  useEffect(() => {
+    if (!sel) { setEntry(null); return; }
+    brain.entry(sel.project, sel.id).then(setEntry, () => setEntry(null));
+  }, [sel?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="cl-act atlas">
+      <div className="act-head">
+        <div className="cl-ttl"><b>Brain</b><span>{st.scope === 'proyecto' ? projectName(core.project, core.ws) : 'Todo Filigranas'} · {memories.length} {memories.length === 1 ? 'recuerdo' : 'recuerdos'}{data?.limited ? ' · vista limitada' : ''}</span></div>
+        <label className="search-in" style={{ flex: 1, maxWidth: 320 }}><Icon n="search" /><input value={st.q} onChange={(e) => set({ ...st, q: e.currentTarget.value })} placeholder="Buscar en Brain" aria-label="Buscar en Brain" /></label>
+        <Seg name="Vista" val={st.view} on={(v) => set({ ...st, view: v })} opts={[['atlas', 'Atlas'], ['lista', 'Lista']]} />
+      </div>
+      {error && <div className="notice" role="alert"><Icon n="warn" /><div className="cl-grow">No se pudo leer Brain.<small>{error}</small></div></div>}
+      <div className="cl-split atlassplit">
+        <div className="cl-pane cl-list">
+          {st.view === 'lista'
+            ? memories.map((n) => (
+              <button key={n.key} className={`task ${sel?.key === n.key ? 'cl-sel' : ''}`} onClick={() => set({ ...st, sel: n.key })}>
+                <Icon n={KIND[n.kind]?.[1] ?? 'file'} /><span className="tt">{n.title}<small>{KIND[n.kind]?.[0] ?? n.kind} · {new Date(n.date * 1000).toLocaleDateString('es-ES')}{n.validity && n.validity !== 'vigente' ? ` · ${n.validity}` : ''}</small></span>
+              </button>
+            ))
+            : data && <Atlas data={data} sel={sel?.key ?? null} pick={(k) => set({ ...st, sel: k })} />}
+          {data && !memories.length && <div className="cl-empty cl-center" style={{ padding: 40 }}><p>{st.q ? 'Ningún recuerdo coincide con la búsqueda.' : 'Aún no hay recuerdos en este alcance.'}</p></div>}
+        </div>
+        <div className="cl-pane detail">
+          {sel && (
+            <div className="detail-in">
+              <div className="d-kicker"><Icon n={KIND[sel.kind]?.[1] ?? 'file'} /> {KIND[sel.kind]?.[0] ?? sel.kind}{sel.validity ? ` · ${sel.validity}` : ''}</div>
+              <h2>{sel.title}</h2>
+              {entry ? <div className="doc-md"><Markdown remarkPlugins={[remarkGfm]}>{entry.body}</Markdown></div> : sel.body && <p>{sel.body}</p>}
+              {(entry?.source || sel.source) && <p className="cl-muted">Fuente: {entry?.source ?? sel.source}</p>}
+              {entry && <p className="cl-muted cl-num">Versión {entry.version} · actualizado {new Date(entry.updated * 1000).toLocaleString('es-ES')}</p>}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Mapa determinista: los recuerdos en anillos por tipo; las relaciones como hilos. */
+function Atlas({ data, sel, pick }: { data: BrainGraphData; sel: string | null; pick: (k: string) => void }) {
+  const W = 640, H = 460, cx = W / 2, cy = H / 2;
+  const pos = useMemo(() => {
+    const kinds = [...new Set(data.nodes.map((n) => n.kind))];
+    const out = new Map<string, [number, number]>();
+    kinds.forEach((k, ki) => {
+      const ns = data.nodes.filter((n) => n.kind === k);
+      const r = 70 + ki * 58;
+      ns.forEach((n, i) => { const a = (i / Math.max(1, ns.length)) * Math.PI * 2 + ki * .7; out.set(n.key, [cx + Math.cos(a) * r * 1.25, cy + Math.sin(a) * r * .82]); });
+    });
+    return out;
+  }, [data]);
+  const near = new Set<string>(sel ? [sel, ...data.edges.flatMap((e) => e.from === sel ? [e.to] : e.to === sel ? [e.from] : [])] : []);
+  return (
+    <svg className="atlas-map" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Mapa de recuerdos y relaciones" style={{ width: '100%', height: 'auto' }}>
+      {data.edges.map((e, i) => { const a = pos.get(e.from), b = pos.get(e.to); if (!a || !b) return null; const on = sel && (e.from === sel || e.to === sel);
+        return <path key={i} d={`M${a[0]} ${a[1]} Q ${(a[0] + b[0]) / 2} ${(a[1] + b[1]) / 2 - 24} ${b[0]} ${b[1]}`} fill="none" stroke="var(--t1)" strokeOpacity={on ? .8 : .18} strokeWidth={on ? 1.4 : .8} />; })}
+      {data.nodes.map((n) => { const p = pos.get(n.key)!; const on = n.key === sel; const dim = sel && !near.has(n.key);
+        const memory = !['task', 'pr', 'project'].includes(n.kind);
+        return (
+          <g key={n.key} transform={`translate(${p[0]} ${p[1]})`} style={{ cursor: memory ? 'pointer' : 'default', opacity: dim ? .35 : 1 }} onClick={() => memory && pick(n.key)}>
+            <circle r={on ? 7 : memory ? 4.5 : 3} fill={memory ? 'var(--t1)' : 'none'} stroke="var(--t1)" strokeWidth={1.2} />
+            {on && <circle r={12} fill="none" stroke="var(--t1)" strokeWidth={.8} />}
+            {(on || near.has(n.key)) && <text x={10} y={4} style={{ fill: 'var(--t1)', fontSize: 11 }}>{n.title.length > 28 ? n.title.slice(0, 27) + '…' : n.title}</text>}
+            <title>{n.title}</title>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}

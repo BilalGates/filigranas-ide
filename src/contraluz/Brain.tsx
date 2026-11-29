@@ -148,7 +148,7 @@ function Atlas({ data, sel, pick }: { data: BrainGraphData; sel: string | null; 
       {data.nodes.map((n) => { const p = pos.get(n.key)!; const on = n.key === sel; const dim = sel && !near.has(n.key);
         const memory = !['task', 'pr', 'project'].includes(n.kind);
         return (
-          <g key={n.key} transform={`translate(${p[0]} ${p[1]})`} style={{ cursor: memory ? 'pointer' : 'default', opacity: dim ? .35 : 1 }} onClick={() => memory && pick(n.key)}>
+          <g key={n.key} transform={`translate(${p[0]} ${p[1]})`} style={{ cursor: memory ? 'pointer' : 'default', opacity: dim ? .35 : 1 }} onClick={() => memory && pick(n.key)} {...(memory ? { role: 'button', tabIndex: 0, 'aria-label': n.title, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(n.key); } } } : { 'aria-hidden': true })}>
             <circle r={on ? 7 : memory ? 4.5 : 3} fill={memory ? 'var(--t1)' : 'none'} stroke="var(--t1)" strokeWidth={1.2} />
             {on && <circle r={12} fill="none" stroke="var(--t1)" strokeWidth={.8} />}
             {(on || near.has(n.key)) && <text x={10} y={4} style={{ fill: 'var(--t1)', fontSize: 11 }}>{n.title.length > 28 ? n.title.slice(0, 27) + '…' : n.title}</text>}

@@ -186,6 +186,9 @@ export default function Settings({ running = 0, core }: { running?: number; core
           <div className="cl-h">Compuesto en grafito sobre papel mineral. Tipografías Geist, Geist Mono e Instrument Serif (SIL OFL 1.1).</div>
           <div className="cl-h">Sorpresas: {p.secret ? 'la caja de música está desbloqueada' : 'hay algunas por descubrir'}. Ninguna altera la lógica y todas se apagan con Calma.</div></div>
       </section>
+      <div className="cl-swatches" aria-label="Materiales">
+        {[['Papel mineral', 'var(--paper)'], ['Grafito', 'var(--content)'], ['Vidrio', 'var(--glass)'], ['Tecla', 'linear-gradient(180deg,var(--key-top),var(--key-bot))']].map(([n, bg]) => <span key={n} className="cl-swatch"><i style={{ background: bg }} /><small>{n}</small></span>)}
+      </div>
       <h2>Configuración de Filigranas</h2>
       <p className="cl-muted" style={{ margin: '0 0 10px' }}>Los mismos formularios de siempre (modelos, skills y reglas, instrucciones, permisos, presupuestos, agentes, compositor, actualizaciones) con sus protecciones.</p>
       {core && <div className="cl-convo cl-tsettings">

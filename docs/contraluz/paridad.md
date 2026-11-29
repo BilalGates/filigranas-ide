@@ -23,3 +23,10 @@ Pendientes de la auditoría tras esta tanda: CL-48 (consolidación del CSS por m
 - CL-56: `session_pending_permissions` devuelve los permisos vivos de Claude y de las sesiones ACP (prueba unitaria en `claude.rs` y `acp.rs`); `Session` reconcilia con él al montarse. El PM de Codex (app-server) se rehidrata por el diario de aprobaciones.
 - CL-54: la CI ya compila y prueba en `macos-15` y `windows-2025` (`.github/workflows/ci.yml`), así que las pruebas de `tests/contraluzCore.test.ts` se ejecutan en ambas. Siguen sin existir las capturas nativas A/B por estado.
 - Sin tratar: CL-48 (consolidar el CSS por cobertura medida en la aplicación real), CL-52 (continuar desde el ancla de lectura), restos de CL-49 (foco atrapado en menús y alternativa en lista del Atlas) y CL-59 (tramas y muestras no críticas).
+
+## Cierre de esta tanda
+
+- CL-52: «Te esperan» de Inicio incluye los avisos operativos no leídos (errores, acciones, advertencias) del centro común, y «Continuar» abre la última conversación activa.
+- CL-49: nodos del Atlas enfocables con Enter o Espacio (además de la vista Lista como alternativa), menú de proyecto con Escape, radios con flechas y separadores con teclas.
+- CL-59: Acerca de con isotipo y licencia, muestras de materiales (papel, grafito, vidrio, tecla) y estado de sonido con icono propio. La marca nueva explorada no se incorpora hasta que el usuario la apruebe.
+- CL-48 (medido en navegador, sin borrar nada): de 1.820 reglas con selector bajo `.cl-root`, 518 (28 %) se alcanzan recorriendo Inicio, Workbench con sesión, Actividad, Brain y Ajustes. El resto corresponde a estados no visitados (menús, permisos, terminales activos, ventana inactiva) o es código heredado de la referencia; eliminarlo sin cobertura de esos estados rompería la fidelidad. La consolidación por cobertura queda a la espera de las capturas nativas por estado.

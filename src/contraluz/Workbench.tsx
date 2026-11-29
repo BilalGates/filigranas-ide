@@ -235,7 +235,7 @@ export function ProjectSwitch({ core }: { core: Core }) {
         <Iso /><span>{projectName(core.project, core.ws)}</span><Icon n="chevd" />
       </button>
       {open && (
-        <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 34, left: 0, zIndex: 20, minWidth: 220 }} onMouseLeave={() => setOpen(false)}>
+        <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 34, left: 0, zIndex: 20, minWidth: 220 }} onMouseLeave={() => setOpen(false)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}>
           {core.projects.map((p) => (
             <button key={p.path} role="menuitem" className={p.path === core.project ? 'cl-on' : ''} onClick={() => { core.selectProject(p.path); setOpen(false); }}>{p.name}</button>
           ))}

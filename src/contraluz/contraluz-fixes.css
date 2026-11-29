@@ -164,3 +164,11 @@ html.vt-weave::view-transition-old(root) { animation: none; }
 
 .cl-root .cl-about { display: flex; gap: 14px; align-items: flex-start; padding: 12px 0; }
 .cl-root .cl-about-mark { width: 40px; height: 40px; flex: none; color: var(--t1); }
+
+/* Acciones agrupadas: hilo punteado y filas de herramienta, como .tools de la referencia. */
+.cl-root .cl-convo .co-acts { margin: 6px 0 14px; padding-left: 14px; position: relative; border: 0; background: transparent; }
+.cl-root .cl-convo .co-acts::before { content: ""; position: absolute; left: 3px; top: 6px; bottom: 4px; width: 1px; background: repeating-linear-gradient(to bottom, var(--ctrl) 0 3px, transparent 3px 6px); opacity: .7; }
+.cl-root .cl-convo .co-acts > summary { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t2); height: 26px; cursor: pointer; }
+.cl-root .tools-d > summary { list-style: none; cursor: pointer; }
+.cl-root .tools-d > summary::-webkit-details-marker { display: none; }
+.cl-root .receipt-d > summary { list-style: none; cursor: pointer; }

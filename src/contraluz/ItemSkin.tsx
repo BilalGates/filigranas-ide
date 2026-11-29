@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { ItemSkinContext, type ItemSkinProps } from '../Conversation';
 import { userMessageParts } from '../chatAttachments';
 import { providerName } from './Workbench';
+import { Icon, StateShape } from './kit';
 
 const LETTER: Record<string, string> = { claude: 'C', codex: 'Cx', agy: 'G', antigravity: 'G' };
 function engineOf(agent: string): string {
@@ -38,6 +39,33 @@ function skin({ it, agent, streaming, Prose }: ItemSkinProps): ReactNode | null 
       </div>
     );
   }
+  const shape = (st?: string, bad?: boolean) => <StateShape st={st === 'inProgress' ? 'run' : bad || st === 'failed' ? 'fail' : st === 'declined' ? 'block' : 'ok'} />;
+  // Tabla de equivalencia: razonamiento → recibo; comando/herramienta → fila de herramienta; aviso → evento.
+  if (it.type === 'reasoning') {
+    if (!it.summary?.some((x) => x.trim())) return null;
+    return <details className="receipt-d"><summary className="receipt"><Icon n="clock" /> razonamiento</summary><div className="a-body"><Prose text={it.summary.join('\n\n')} /></div></details>;
+  }
+  if (it.type === 'commandExecution') {
+    const bad = (it.exitCode ?? 0) !== 0;
+    return (
+      <details className="tools-d">
+        <summary className="tool-row">{shape(it.status, bad)}<span>ejecutó</span><span className="obj" title={it.command}>$ {it.command}</span><span className="dur">{it.status === 'inProgress' ? '…' : bad ? `salida ${it.exitCode}` : 'ok'}</span></summary>
+        {it.aggregatedOutput && <figure className="code plate"><div className="c-body"><pre>{it.aggregatedOutput}</pre></div></figure>}
+      </details>
+    );
+  }
+  if (it.type === 'dynamicToolCall' || it.type === 'mcpToolCall') {
+    const args = it.arguments ?? {};
+    const what = it.tool === 'delegar' ? `delegar en ${args.agente}: ${String(args.tarea ?? '').split('\n')[0]}` : it.tool === 'esperar_sesion' ? `esperar a ${args.sesion}` : it.server ? `${it.server}.${it.tool}` : it.tool ?? '';
+    const output = (it.contentItems ?? []).map((c) => c.text ?? '').join('\n');
+    return (
+      <details className="tools-d">
+        <summary className="tool-row">{shape(it.status, it.success === false)}<span>herramienta</span><span className="obj" title={what}>{what}</span><span className="dur">{it.status === 'inProgress' ? '…' : ''}</span></summary>
+        {output && <div className="a-body"><Prose text={output} /></div>}
+      </details>
+    );
+  }
+  if (it.type === 'notice' && it.text) return <div className="event"><span className="line" /><Icon n="thread" /><span>{it.text}</span></div>;
   return null;
 }
 

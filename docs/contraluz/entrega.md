@@ -73,3 +73,5 @@ Además: CL-25 (representación «Plan» con el Flow real de Trama: asignación,
 CL-24: Contraluz configura el watcher de proyecto o worktree visible (`git.watch`) y refresca revisiones con `project-changed`. CL-47: temas de Monaco `contraluz-dark`/`contraluz-light`, aplicados solo mientras Contraluz está montada, sin cargar Monaco antes de tiempo; Trama conserva el suyo (`filigranas-dark`). CL-12 (artefactos): Filigranas no tiene ese concepto; no se inventa y queda anotado como decisión de producto.
 
 CL-55: Entorno abre la URL elegida en el Navegador de la lente y Studio crea una sesión de diseño y puede abrir el Navegador. CL-32: el Atlas de Brain permite ver también tareas y PR relacionados («Con tareas y PR», `memoryOnly:false`). Siguen pendientes: CL-04, 09, 11–13, 26, 34, 39, 48, 49, 51, 52, 54, 56–58, 60 y P2 restantes.
+
+CL-09: algoritmo de capacidad puro y probado (`layout.ts`) con separador arrastrable y accesible, plegado del explorador y modo objeto con retorno (pendiente de validar en nativo). CL-26: Flujo por sesión con eje de horas, zoom, dependencias y foco por teclado; no inventa tiempos ni enlaces.

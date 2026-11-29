@@ -153,28 +153,45 @@ function Changes({ core, cview }: { core: Core; cview: 'archivos' | 'historial' 
   );
 }
 
-/** Flujo: filas = quién trabaja, eje = hora real, barras = ejecuciones, hilos = dependencias. */
+/** Flujo: filas = quién trabaja (cada sesión), eje = hora real, barras = ejecuciones, hilos = dependencias. Nada inventado. */
 function FlowView({ flow, current, select }: { flow: TaskFlow | null; current: number | null; select: (id: number) => void }) {
+  const [zoom, setZoom] = useState(1);
   if (!flow) return null;
   const runs = Object.entries(flow.runs).flatMap(([id, rs]) => rs.map((r) => ({ id: Number(id), r })));
   if (!runs.length) return <div className="cl-empty" style={{ padding: 24 }}><p>Aún no hay ejecuciones que dibujar. Cada una aparecerá como un hilo en la fila de su agente.</p></div>;
-  const lanes = [...new Set(runs.map((x) => x.r.provider))];
-  const t0 = Math.min(...runs.map((x) => x.r.startedMs)); const now = Date.now();
-  const t1 = Math.max(now, ...runs.map((x) => x.r.startedMs + (x.r.durationMs ?? 0)));
-  const W = 900, LW = 150, RH = 54, H = 56 + lanes.length * RH, span = Math.max(1, t1 - t0);
+  const bySession = new Map<string, { label: string; engine: string }>();
+  runs.forEach(({ id, r }) => {
+    const key = r.sessionId != null ? `s${r.sessionId}` : `p${r.provider}`;
+    if (!bySession.has(key)) { const t = flow.tasks.find((x) => x.id === id); const s = t?.sessions.find((x) => x.id === r.sessionId); bySession.set(key, { label: s?.name ?? providerName(r.provider), engine: r.provider }); }
+  });
+  const lanes = [...bySession.keys()];
+  const laneOf = (r: { sessionId: number | null; provider: string }) => lanes.indexOf(r.sessionId != null ? `s${r.sessionId}` : `p${r.provider}`);
+  const now = Date.now();
+  const t0 = Math.min(...runs.map((x) => x.r.startedMs)); const t1 = Math.max(now, ...runs.map((x) => x.r.startedMs + (x.r.durationMs ?? 0)));
+  const W = 900 * zoom, LW = 170, RH = 54, H = 64 + lanes.length * RH, span = Math.max(1, t1 - t0);
   const X = (t: number) => LW + ((t - t0) / span) * (W - LW - 20);
+  const Y = (i: number) => 48 + i * RH + RH / 2;
   const pos = new Map<number, [number, number]>();
-  runs.forEach(({ id, r }) => { if (!pos.has(id)) pos.set(id, [X(r.startedMs), 40 + lanes.indexOf(r.provider) * RH + RH / 2]); });
+  runs.forEach(({ id, r }) => { if (!pos.has(id)) pos.set(id, [X(r.startedMs), Y(laneOf(r))]); });
+  const ticks = Array.from({ length: 6 }, (_, i) => t0 + (span * i) / 5);
   return (
     <div id="flowwrap" style={{ overflow: 'auto', padding: 12 }}>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 640 }} role="img" aria-label="Flujo del trabajo por agente">
-        {lanes.map((l, i) => <g key={l}><text x={12} y={40 + i * RH + RH / 2 + 4} style={{ fill: 'var(--t2)', fontSize: 12 }}>{providerName(l)}</text>
-          <path d={`M${LW} ${40 + i * RH + RH / 2}H${W - 10}`} stroke="var(--hair)" strokeDasharray="2 4" /></g>)}
+      <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+        <button className="cl-btn cl-sm" aria-label="Alejar" onClick={() => setZoom((z) => Math.max(1, z - .5))}>−</button>
+        <button className="cl-btn cl-sm" aria-label="Acercar" onClick={() => setZoom((z) => Math.min(4, z + .5))}>+</button>
+        <button className="cl-btn cl-sm cl-ghost" onClick={() => setZoom(1)}>Ajustar</button>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: `${zoom * 100}%`, minWidth: 640 }} role="img" aria-label="Flujo del trabajo por agente">
+        {ticks.map((t, i) => <g key={i}><path d={`M${X(t)} 30V${H - 8}`} stroke="var(--hair)" strokeOpacity=".5" /><text x={X(t) + 3} y={24} style={{ fill: 'var(--t3)', fontSize: 11 }}>{new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</text></g>)}
+        {lanes.map((l, i) => <g key={l}><text x={12} y={Y(i) + 4} style={{ fill: 'var(--t2)', fontSize: 12 }}>{bySession.get(l)!.label.slice(0, 22)}</text>
+          <path d={`M${LW} ${Y(i)}H${W - 10}`} stroke="var(--hair)" strokeDasharray="2 4" /></g>)}
         {flow.tasks.flatMap((t) => t.dependencies.map((d) => { const a = pos.get(d), b = pos.get(t.id); return a && b ? <path key={`${d}-${t.id}`} d={`M${a[0]} ${a[1]}C${a[0] + 40} ${a[1]},${b[0] - 40} ${b[1]},${b[0]} ${b[1]}`} fill="none" stroke="var(--t1)" strokeOpacity=".35" /> : null; }))}
-        {runs.map(({ id, r }) => { const x = X(r.startedMs), y = 40 + lanes.indexOf(r.provider) * RH + RH / 2; const w = Math.max(8, X(r.startedMs + (r.durationMs ?? now - r.startedMs)) - x); const on = id === current;
-          return <g key={r.id} onClick={() => select(id)} style={{ cursor: 'pointer' }}><rect x={x} y={y - 7} width={w} height={14} rx={7} fill={r.error ? 'var(--danger)' : 'var(--t1)'} fillOpacity={on ? .9 : .5} stroke="var(--t1)" strokeOpacity={on ? 1 : 0} />
-            <title>T-{id} · {r.outcome}</title></g>; })}
-        <path d={`M${X(now)} 28V${H - 8}`} stroke="var(--t1)" strokeDasharray="3 3" /><text x={X(now) + 4} y={24} style={{ fill: 'var(--t2)', fontSize: 11 }}>ahora</text>
+        {runs.map(({ id, r }) => { const x = X(r.startedMs), y = Y(laneOf(r)); const w = Math.max(10, X(r.startedMs + (r.durationMs ?? now - r.startedMs)) - x); const on = id === current;
+          return <g key={r.id} role="button" tabIndex={0} aria-label={`T-${id} · ${r.outcome}`} onClick={() => select(id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(id); } }} style={{ cursor: 'pointer' }}>
+            <rect x={x} y={y - 8} width={w} height={16} rx={8} fill={r.error ? 'var(--danger)' : 'var(--t1)'} fillOpacity={on ? .9 : .5} stroke="var(--t1)" strokeOpacity={on ? 1 : 0} />
+            {w > 36 && <text x={x + 8} y={y + 4} style={{ fill: 'var(--ink)', fontSize: 10 }}>T-{id}</text>}
+            <title>T-{id} · {r.outcome}{r.durationMs ? ` · ${Math.round(r.durationMs / 1000)} s` : ''}</title></g>; })}
+        <path d={`M${X(now)} 30V${H - 8}`} stroke="var(--t1)" strokeDasharray="3 3" /><text x={X(now) + 4} y={H - 12} style={{ fill: 'var(--t2)', fontSize: 11 }}>ahora</text>
       </svg>
     </div>
   );

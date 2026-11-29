@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { api, sessions as sessionsApi, type Session, type Workspace } from '../ipc';
+import { api, sessions as sessionsApi, tasks as tasksApi, type Session, type Workspace } from '../ipc';
+import { setOutcomes } from './outcomes';
 import { loadPersistedContext, savePersistedContext, type ActiveSelection } from '../trama/workspaceContext';
 
 export type Selection = Exclude<ActiveSelection, null>;
@@ -41,6 +42,26 @@ export function useCore() {
     return () => { void off.then((f) => f()); };
   }, [refreshCatalog]);
 
+  // Resultado de la última ejecución de cada sesión, para distinguir fallo de terminada.
+  const [outcomeTick, setOutcomeTick] = useState(0);
+  useEffect(() => {
+    if (!paths.length) return;
+    let alive = true;
+    const load = () => Promise.all(paths.map((p) => tasksApi.flow(p).catch(() => null))).then((flows) => {
+      if (!alive) return;
+      const m = new Map<number, 'fail' | 'ok'>(); const latest = new Map<number, number>();
+      flows.forEach((f) => f && Object.values(f.runs).flat().forEach((r) => {
+        if (r.sessionId == null || (latest.get(r.sessionId) ?? -1) > r.startedMs) return;
+        latest.set(r.sessionId, r.startedMs);
+        m.set(r.sessionId, r.error || ['failed', 'error', 'fail'].includes(r.outcome) ? 'fail' : r.outcome === 'ok' || r.outcome === 'done' ? 'ok' : 'ok');
+      }));
+      setOutcomes(m); setOutcomeTick((n) => n + 1);
+    });
+    void load();
+    const off = listen('tasks-changed', () => void load());
+    return () => { alive = false; void off.then((f) => f()); };
+  }, [pathsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Selección compartida con Trama.
   useEffect(() => {
     if (!paths.length || selection) return;
@@ -72,6 +93,7 @@ export function useCore() {
   const projectSessions = useMemo(() => catalog.filter((s) => s.project === project), [catalog, project]);
   const session = selection?.kind === 'session' ? catalog.find((s) => s.id === selection.sessionId) ?? null : null;
 
+  void outcomeTick;
   return { ws, error, projects, paths, catalog, pmClaude, selection, select, selectProject, project, projectInfo, projectSessions, session, refreshCatalog, refreshWorkspace, setWs };
 }
 export type Core = ReturnType<typeof useCore>;

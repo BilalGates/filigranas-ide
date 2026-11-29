@@ -66,7 +66,7 @@ export const CUES: Record<string, { cat: 'ui' | 'hito'; l: string; d: string; pl
 /** Un único punto de entrada. `key` impide que el mismo evento suene dos veces. */
 export function cue(name: keyof typeof CUES, opts: Opts = {}) {
   const c = CUES[name]; const m = getPrefs().mx;
-  if (!c || !ready()) return false;
+  if (!c || !ready() || getPrefs().calma) return false;
   if (c.cat === 'ui' && !m.sndUI) return false;
   if (c.cat === 'hito' && !m.sndHitos) return false;
   const now = performance.now();

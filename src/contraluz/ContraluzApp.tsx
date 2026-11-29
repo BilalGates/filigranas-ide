@@ -103,6 +103,8 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const [tool, setTool] = useState<LensTool>('archivos');
   useState(() => resyncTerminals());
   const [focus, setFocus] = useState(false);
+  const [wbSeen, setWbSeen] = useState(false);
+  useEffect(() => { if (dest === 'workbench') setWbSeen(true); }, [dest]);
   const [palette, setPalette] = useState(false);
   const [attn, setAttn] = useState(false);
   const [actView, setActView] = useState<ActView>('trabajo');
@@ -215,11 +217,11 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
             <main className={`cl-main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
               <div className={`mesa m-${dest}`}>
-                {dest === 'workbench' ? <Workbench core={core} slot={focus ? null : slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={focus ? null : <Tray core={core} />} />
-                  : dest === 'inicio' ? <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />
-                  : dest === 'actividad' ? <Activity core={core} view={actView} setView={setActView} />
-                  : dest === 'brain' ? <Brain core={core} st={brainSt} set={setBrainSt} />
-                  : <Main dest={dest} core={core} />}
+                {(wbSeen || dest === 'workbench') && <div style={{ display: dest === 'workbench' ? 'contents' : 'none' }} hidden={dest !== 'workbench'}><Workbench goActivity={() => setDest('actividad')} core={core} slot={focus ? null : slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={focus ? null : <Tray core={core} />} /></div>}
+                {dest === 'inicio' && <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />}
+                {dest === 'actividad' && <Activity core={core} view={actView} setView={setActView} />}
+                {dest === 'brain' && <Brain core={core} st={brainSt} set={setBrainSt} />}
+                {dest === 'ajustes' && <Main dest={dest} core={core} />}
               </div>
             </main>
             <Status />

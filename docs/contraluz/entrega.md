@@ -48,3 +48,12 @@ Contraluz no duplica el backend, la base de datos, el motor de agentes ni los pr
 2. Si Contraluz falla al dibujarse, la aplicación vuelve sola a Trama y lo avisa en notificaciones.
 3. Si no se puede abrir Ajustes, ejecuta en la consola web de la app `localStorage.setItem('filigranas.apariencia','trama'); location.reload()`. Las preferencias de Contraluz (`contraluz.*`) se pueden borrar sin afectar a Trama.
 4. Para descartar la rama: Trama no cambió de diseño. Los cambios compartidos son el terminal persistente, el diario de permisos y la continuidad, y se pueden revertir por commit.
+
+
+## Auditoría de fidelidad (29/11/2026): estado de las 60 fichas
+
+Corregidas en `feat/contraluz-fidelidad`: CL-02 (guard global de archivos sin guardar), CL-01 (Workbench y sus conversaciones siguen montadas al cambiar de destino; el resto de la continuidad sigue dependiendo del montaje en el cambio de interfaz), CL-05, CL-06 (workflow del PM), CL-10 (fallo y verificación a partir de las ejecuciones registradas), CL-14, CL-15, CL-16, CL-18, CL-19, CL-20, CL-23, CL-27, CL-30, CL-31, CL-33, CL-35, CL-36, CL-37, CL-38, CL-40, CL-41, CL-43.
+
+Decisiones: CL-53 (`sessions.send` envuelto) se mantiene porque no hay un evento de usuario fiable por proveedor; se restaura al desmontar.
+
+Pendientes (no corregidas): CL-03, 04, 07–09, 11–13, 17, 21, 22, 24–26, 28, 29, 32, 34, 39, 42, 44–49, 51, 52, 54–60. Sin validar en la aplicación nativa.

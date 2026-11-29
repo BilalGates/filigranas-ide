@@ -106,8 +106,8 @@ function Atlas({ data, sel, pick }: { data: BrainGraphData; sel: string | null; 
     const out = new Map<string, [number, number]>();
     kinds.forEach((k, ki) => {
       const ns = data.nodes.filter((n) => n.kind === k);
-      const r = 70 + ki * 58;
-      ns.forEach((n, i) => { const a = (i / Math.max(1, ns.length)) * Math.PI * 2 + ki * .7; out.set(n.key, [cx + Math.cos(a) * r * 1.25, cy + Math.sin(a) * r * .82]); });
+      const r = Math.min(70 + ki * 58, 150);
+      ns.forEach((n, i) => { const a = (i / Math.max(1, ns.length)) * Math.PI * 2 + ki * .7; out.set(n.key, [Math.max(24, Math.min(W - 24, cx + Math.cos(a) * r * 1.9)), Math.max(24, Math.min(H - 24, cy + Math.sin(a) * r * 1.35))]); });
     });
     return out;
   }, [data]);

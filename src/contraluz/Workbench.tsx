@@ -9,8 +9,10 @@ import { Lens, type Tool } from './Tools';
 import Corredera from './Corredera';
 
 /** Estado legible de una sesión real (forma de la referencia). */
+import { outcomes } from './outcomes';
 export function sessionShape(s: Session): Shape {
   if (s.paused) return 'pause';
+  if (s.status === 'terminada' || s.status == null) { const o = outcomes.get(s.id); if (o === 'fail') return 'fail'; if (o === 'ok' && s.status === 'terminada') return 'ok'; }
   switch (s.status) {
     case 'trabajando': return 'run';
     case 'esperando': return 'perm';
@@ -21,7 +23,7 @@ export function sessionShape(s: Session): Shape {
 }
 type Group = 'decide' | 'run' | 'pause' | 'fin';
 const PRIO: Record<Group, number> = { decide: 0, run: 1, pause: 2, fin: 3 };
-const groupOf = (st: Shape): Group => st === 'perm' ? 'decide' : st === 'run' ? 'run' : (st === 'pause' || st === 'block') ? 'pause' : 'fin';
+const groupOf = (st: Shape): Group => (st === 'perm' || st === 'fail') ? 'decide' : st === 'run' ? 'run' : (st === 'pause' || st === 'block') ? 'pause' : 'fin';
 const PROVIDER: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', devin: 'Devin' };
 export const providerName = (engine: string) => PROVIDER[engine] ?? engine;
 export const sessionTitle = (s: Session) => s.title || s.name;
@@ -32,6 +34,8 @@ function verb(s: Session): string {
   if (st === 'run') return 'En ejecución';
   if (st === 'pause') return s.paused || 'En pausa';
   if (st === 'done') return 'Terminada';
+  if (st === 'ok') return 'Terminada y verificada';
+  if (st === 'fail') return 'Falló la última ejecución · requiere tu atención';
   return s.task ? s.task : 'Inactiva';
 }
 
@@ -39,10 +43,10 @@ const PM_KEY = 'filigranas.pm';
 const pmEnabled = (project: string) => { try { return (JSON.parse(localStorage.getItem(PM_KEY) ?? '[]') as string[]).includes(project); } catch { return false; } };
 
 export type Slot = 'hilos' | 'lente' | null;
-type Props = { core: Core; slot: Slot; setSlot: (v: Slot) => void; tool: Tool; setTool: (t: Tool) => void; tray: ReactNode };
+type Props = { goActivity: () => void; core: Core; slot: Slot; setSlot: (v: Slot) => void; tool: Tool; setTool: (t: Tool) => void; tray: ReactNode };
 
 /** Workbench: conversación real, Hilos de trabajo y bandeja de terminales. */
-export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: Props) {
+export default function Workbench({ goActivity, core, slot, setSlot, tool, setTool, tray }: Props) {
   const { project, selection } = core;
   // Conversaciones visitadas: siguen montadas (ocultas) para no perder el flujo en curso.
   const [visited, setVisited] = useState<string[]>([]);
@@ -53,21 +57,28 @@ export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: 
   useEffect(() => { setVisited((v) => v.filter((k) => k.startsWith('pm:') ? core.paths.includes(k.slice(3)) : byKey.has(k))); }, [byKey, core.paths]);
 
   const surface = useRef<HTMLDivElement>(null);
+  // Plan, equipo y solicitudes delegadas del PM: los mismos del núcleo, con acciones de Contraluz.
+  const workflowFor = (target: string) => ({
+    sessions: core.catalog.filter((x) => x.project === target),
+    onOpenFlow: () => goActivity(),
+    onSession: (id: number) => core.select({ kind: 'session', sessionId: id, project: target }),
+    onObserve: (id: number) => { core.select({ kind: 'session', sessionId: id, project: target }); setTool('observar'); setSlot('lente'); },
+  });
   const head = <ThreadHead core={core} />;
   const conversations = visited.map((k) => {
     const shown = k === key;
     if (k.startsWith('pm:')) {
       const pmPath = k.slice(3);
       const pmSess = core.pmClaude[pmPath] ?? null;
-      if (pmSess) return <div key={k} className="cl-convo" hidden={!shown}><SessionView session={pmSess} project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}} manager={{ task: null, clearTask: () => {} }} /></div>;
+      if (pmSess) return <div key={k} className="cl-convo" hidden={!shown}><SessionView session={pmSess} project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}} workflow={workflowFor(pmPath)} manager={{ task: null, clearTask: () => {} }} /></div>;
       if (!pmEnabled(pmPath)) return shown ? <PmWelcome key={k} core={core} /> : null;
-      return <div key={k} className="cl-convo" hidden={!shown}><Coordinator project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} task={null} onClearTask={() => {}} onModel={() => {}} /></div>;
+      return <div key={k} className="cl-convo" hidden={!shown}><Coordinator project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} task={null} onClearTask={() => {}} onModel={() => {}} workflow={workflowFor(pmPath)} /></div>;
     }
     const s = byKey.get(k);
     if (!s) return null;
     return (
       <div key={k} className="cl-convo" hidden={!shown}>
-        <SessionView session={s} project={s.project} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}}
+        <SessionView session={s} project={s.project} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}} workflow={workflowFor(s.project)}
           parentPermissionScope={s.parentSession != null ? (s.parentSession === core.pmClaude[s.project]?.id ? `pm:${s.project}` : String(s.parentSession)) : undefined} />
       </div>
     );

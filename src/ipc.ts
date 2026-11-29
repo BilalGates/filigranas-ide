@@ -837,6 +837,7 @@ export const brain = {
   preview: (project: string, task: number, query: string) => invoke<BrainEntry[]>('brain_preview', { project, task, query }),
   save: (project: string | null, draft: BrainDraft, confirmed: boolean) => invoke<number>('brain_save', { project, draft, confirmed }),
   forget: (project: string | null, id: number, version: number) => invoke<void>('brain_forget', { project, id, version }),
+  memoryLinks: (project: string | null) => invoke<BrainLink[]>('brain_memory_links', { project }),
   links: (project: string) => invoke<BrainLink[]>('brain_links', { project }),
   link: (project: string, link: BrainLink, confirmed: boolean) => invoke<number>('brain_link_save', { project, link, confirmed }),
   unlink: (project: string, id: number) => invoke<void>('brain_link_remove', { project, id }),
@@ -848,6 +849,12 @@ export type SkillInfo = { name: string; description: string };
 export type SkillRole = 'pm' | 'researcher' | 'designer' | 'senior' | 'junior' | 'auditor' | 'auditor2' | 'architect' | 'graphic' | 'security' | 'verifier' | 'data';
 export type SkillAssignment = { skill: string; role: SkillRole; enabled: boolean; inherited: boolean };
 export type RuleStatus = { agentsFile: boolean; copiedTrafficRule: boolean; linksTrafficReference: boolean };
+export type InstructionSource = { id: string; title: string; category: string; scope: string; source: string; detail: string };
+export const instructions = {
+  list: (project: string | null) => invoke<InstructionSource[]>('instructions_list', { project }),
+  read: (project: string | null, id: string) => invoke<string>('instructions_read', { project, id }),
+};
+
 export const skills = {
   ruleStatus: (project: string) => invoke<RuleStatus>('skills_rule_status', { project }),
   list: () => invoke<SkillInfo[]>('skills_list'),

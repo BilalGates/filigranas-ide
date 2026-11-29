@@ -45,6 +45,7 @@ Precedencia: políticas › mensaje del usuario › `AGENTS.md` › skill de rol
 | `design-loop` | del senior pasa al diseñador gráfico; el diseñador UI/UX la conserva |
 | `debug` | también para el verificador |
 | `code-review` | también para seguridad |
+| `xcode` | nueva (2026-11-29): índice propio y las 16 guías de Apple que exporta Xcode, copiadas en `references/apple/`; para senior, junior, verificador y diseñador |
 | Catálogo de rutas por turno | sustituido por el texto de los métodos y una huella cuando no cambia |
 | Roles | 7 → 12: `architect`, `graphic`, `security`, `verifier` y `data` son perfiles nuevos, no procesos |
 | Motores de `delegar` | 5 → 3 (se retiran OpenCode y Devin); `TOOLS_VERSION` 5 |

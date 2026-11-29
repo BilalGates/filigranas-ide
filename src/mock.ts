@@ -9,6 +9,10 @@ const mockPlans: TaskPlan[] = [];
 
 import extensionCatalog from '../src-tauri/resources/extensions/catalog.json';
 
+// The browser preview exposes only bundled public instructions, never pretends
+// to have read the personal configuration or files of the desktop user.
+const instructionFiles = import.meta.glob<string>('../src-tauri/resources/**/*.md', { query: '?raw', import: 'default', eager: true });
+
 const ROOT = '/Users/demo/repositorios';
 
 const files: Record<string, string> = {
@@ -745,6 +749,8 @@ mockIPC(
         mockLinks.splice(0, mockLinks.length, ...mockLinks.filter((l) => l.from !== a.id && l.to !== a.id));
         return null;
       }
+      case 'brain_memory_links':
+        return mockLinks.filter((l) => a.project == null || l.project === a.project).map((l) => ({ ...l, id: a.project == null ? -l.id : l.id }));
       case 'brain_links':
         return mockLinks.filter((l) => l.project === a.project);
       case 'brain_link_save': {
@@ -757,6 +763,13 @@ mockIPC(
       case 'brain_link_remove':
         mockLinks.splice(mockLinks.findIndex((l) => l.id === a.id), 1);
         return null;
+      case 'instructions_list':
+        return Object.keys(instructionFiles).sort().map((path) => ({
+          id: path, title: path.replace('../src-tauri/resources/', ''), category: path.includes('/roles/') || path.includes('/coordinadores/') ? 'Roles' : path.includes('/skills/') ? 'Skills internas y referencias' : 'Políticas',
+          scope: 'Filigranas', source: path.replace('../src-tauri/', ''), detail: 'Vista de navegador: solo fuentes incluidas. Abre la aplicación de escritorio para consultar tus instrucciones personales, del proyecto y extensiones instaladas.',
+        }));
+      case 'instructions_read':
+        return instructionFiles[a.id as string] ?? fail('fuente desconocida');
       case 'skills_rule_status':
         return { agentsFile: true, copiedTrafficRule: false, linksTrafficReference: true };
       case 'skills_list':
@@ -1057,6 +1070,7 @@ const mockSkillCatalog = [
   { name: 'research', description: 'Investigación y fuentes.', roles: ['researcher'] },
   { name: 'code-review', description: 'Revisión de código.', roles: ['auditor', 'auditor2', 'security'] },
   { name: 'github-flow', description: 'Flujo de trabajo en GitHub.', roles: [] as string[] },
+  { name: 'xcode', description: 'Guías de Apple para Swift, SwiftUI y Xcode.', roles: ['senior', 'junior', 'verifier', 'designer'] },
 ];
 const mockSkillRoles = ['pm', 'researcher', 'architect', 'designer', 'graphic', 'senior', 'junior', 'security', 'auditor', 'auditor2', 'verifier', 'data'];
 // Extensiones del catálogo real en memoria: en el navegador no se descarga nada.

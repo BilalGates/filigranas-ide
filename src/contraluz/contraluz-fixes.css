@@ -50,3 +50,33 @@ html.vt-weave::view-transition-old(root) { animation: none; }
 .cl-root .win > .rail { grid-column: 1; grid-row: 2; }
 .cl-root .win > .main { grid-row: 2; }
 .cl-root .win > .explorer { grid-column: 2; grid-row: 2; }
+
+/* ——— Conversación real dentro de Contraluz ———
+   La conversación, los permisos y el compositor son los componentes funcionales
+   compartidos con Trama. Aquí se les da la materia de Resonancia traduciendo sus
+   variables a las de Contraluz: grafito y papel, sin color de marca. */
+.cl-root .cl-convo {
+  --tx: var(--t1); --tx2: var(--t2); --tx3: var(--t3); --tx4: var(--t3);
+  --frame: transparent; --panel: transparent; --bg: transparent;
+  --raised: var(--content); --raised-2: var(--paper);
+  --hover: var(--hair-soft); --press: var(--selected); --menu-hover: var(--selected);
+  --line: var(--hair-soft); --line-2: var(--hair); --line2: var(--hair-soft); --line3: var(--hair);
+  --well: var(--recess); --glass3: var(--glass-sub);
+  --blau: var(--t1); --blau-bg: var(--selected); --skyhi: var(--t1); --skybg: var(--selected);
+  --grana: var(--fill); --grana-hi: var(--t1); --grana-tx: var(--t1); --grana-bg: var(--selected); --grana-line: var(--hair);
+  --amber: var(--warn); --amberbg: color-mix(in srgb, var(--warn) 14%, transparent);
+  --coral: var(--danger); --mint: var(--ok); --violet: var(--t2);
+  --err: var(--danger); --add: var(--ok); --del: var(--danger);
+  --ui: var(--sans);
+  --pop: var(--menu-shadow);
+  font-family: var(--sans);
+  color: var(--t1);
+  display: flex; flex-direction: column; flex: 1; min-height: 0;
+}
+.cl-root .cl-convo[hidden] { display: none; }
+.cl-root .surface { display: flex; flex-direction: column; min-height: 0; }
+.cl-root .sess-head.cl-head { padding: 18px 28px 6px; flex: none; }
+/* Las clases de Contraluz que coinciden con las del componente compartido no se
+   aplican dentro de la conversación: allí manda su propia maqueta. */
+.cl-root .cl-convo .row { height: auto; padding: 0; }
+.cl-root .cl-convo .menu { position: static; }

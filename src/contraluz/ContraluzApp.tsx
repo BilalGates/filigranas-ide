@@ -12,6 +12,7 @@ import { tools as toolsApi, type Tool } from '../ipc';
 import { continuity } from '../continuity';
 import Onboarding from '../Onboarding';
 import Settings from './Settings';
+import Workbench, { SessionTree } from './Workbench';
 
 export type Dest = 'inicio' | 'workbench' | 'actividad' | 'brain' | 'ajustes';
 const DESTS: [Dest, string, string, string][] = [['inicio', 'home', 'Inicio', '⌘1'], ['workbench', 'bench', 'Workbench', '⌘2'], ['actividad', 'activity', 'Actividad', '⌘3'], ['brain', 'brain', 'Brain', '⌘4']];
@@ -79,6 +80,8 @@ export default function ContraluzApp() {
 
 function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs: Prefs; dark: boolean; rootStyle: CSSProperties; nativeAttr: object }) {
   const [dest, setDest] = useState<Dest>('inicio');
+  const [hilosOpen, setHilosOpen] = useState(true);
+  const explorer = dest === 'workbench' ? <SessionTree core={core} /> : null;
   const focused = useWindowFocus();
   const { w, h } = useViewport();
   const reduce = motionLevel(prefs) === 0 || sysReduced();
@@ -129,11 +132,12 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
         <div id="app">
           <div className={['win', 'zoomed', focused ? '' : 'blurred', 'd-' + dest].join(' ')} id="win" role="application" aria-label="Filigranas">
             <div className="win-light" aria-hidden="true" />
-            <Titlebar dest={dest} core={core} />
+            <Titlebar dest={dest} core={core} hilosOpen={hilosOpen} setHilosOpen={setHilosOpen} />
             <Rail dest={dest} setDest={setDest} reduce={reduce} />
-            <main className="main nox" style={{ gridColumn: '2/4' }} id="main">
+            {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
+            <main className={`main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
               <div className={`mesa m-${dest}`}>
-                <Main dest={dest} core={core} />
+                {dest === 'workbench' ? <Workbench core={core} hilosOpen={hilosOpen} setHilosOpen={setHilosOpen} tray={null} /> : <Main dest={dest} core={core} />}
               </div>
             </main>
             <Status />
@@ -145,7 +149,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   );
 }
 
-function Titlebar({ dest, core }: { dest: Dest; core: Core }) {
+function Titlebar({ dest, core, hilosOpen, setHilosOpen }: { dest: Dest; core: Core; hilosOpen: boolean; setHilosOpen: (v: boolean) => void }) {
   const name = projectName(core.project, core.ws);
   let crumb: ReactNode;
   if (dest === 'inicio') crumb = <span className="wordmark">filigranas</span>;
@@ -167,9 +171,21 @@ function Titlebar({ dest, core }: { dest: Dest; core: Core }) {
       <div className="crumb" data-tauri-drag-region>{crumb}</div>
       <button className="search" aria-label="Buscar o ejecutar · ⌘K"><span className="slash" aria-hidden="true">/</span><span>Ir, buscar o ejecutar</span><span className="kbd">⌘K</span></button>
       <div className="tb-right" data-tauri-drag-region>
+        {dest === 'workbench' && <HilosButton core={core} on={hilosOpen} toggle={() => setHilosOpen(!hilosOpen)} />}
         <button className="ib" aria-haspopup="dialog" aria-label="Atención"><Icon n="bell" /></button>
       </div>
     </header>
+  );
+}
+
+function HilosButton({ core, on, toggle }: { core: Core; on: boolean; toggle: () => void }) {
+  const decide = core.projectSessions.filter((s) => s.status === 'esperando').length;
+  const run = core.projectSessions.filter((s) => s.status === 'trabajando').length;
+  return (
+    <button className={`ib tb-hilos ${on ? 'on' : ''}`} aria-pressed={on} onClick={toggle} title="Hilos · ⌘⇧H"
+      aria-label={`Hilos · ${decide} ${decide === 1 ? 'decisión pendiente' : 'decisiones pendientes'}, ${run} en curso`}>
+      <Icon n="hilos" /><span className="hide-narrow">Hilos</span>{decide > 0 && <span className="knot-n" aria-hidden="true">{decide}</span>}
+    </button>
   );
 }
 

@@ -191,6 +191,18 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const toasts = useToasts();
   const focusPrev = useRef(focus);
   useEffect(() => { if (focusPrev.current === focus) return; focusPrev.current = focus; toast(focus ? 'Concentración · ⌘⇧J para restaurar' : 'Distribución restaurada'); }, [focus]);
+  // Gestos con estado real: el cambio de sesión barre la mesa y abrir o cerrar la lente suena y se anima.
+  const [sweep, setSweep] = useState(false);
+  const selKey = core.selection ? (core.selection.kind === 'pm' ? `pm:${core.selection.project}` : `s:${core.selection.sessionId}`) : '';
+  const selPrev = useRef(selKey);
+  useEffect(() => {
+    if (selPrev.current === selKey) return; selPrev.current = selKey;
+    cue('pestana');
+    if (reduce || prefs.calma) return;
+    setSweep(true); const t = window.setTimeout(() => setSweep(false), 700); return () => window.clearTimeout(t);
+  }, [selKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const slotPrev = useRef(slot);
+  useEffect(() => { if (slotPrev.current !== slot && (slot === 'lente' || slotPrev.current === 'lente')) cue('herramienta', { close: slot !== 'lente' }); slotPrev.current = slot; }, [slot]);
   const firstDest = useRef(true);
   useEffect(() => { if (firstDest.current) { firstDest.current = false; return; } cue('nav'); }, [dest]);
 
@@ -228,7 +240,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
             <Rail dest={dest} setDest={setDest} reduce={reduce} />
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
             <main className={`cl-main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
-              <div className={`mesa m-${dest}`}>
+              <div className={`mesa m-${dest} ${sweep ? 'cl-sweep' : ''}`}>
                 {(wbSeen || dest === 'workbench') && <div style={{ display: dest === 'workbench' ? 'contents' : 'none' }} hidden={dest !== 'workbench'}><Workbench width={w} explorerW={prefs.explorerW} goActivity={() => setDest('actividad')} core={core} slot={focus ? null : slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={focus ? null : <Tray core={core} />} /></div>}
                 {dest === 'inicio' && <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />}
                 {dest === 'actividad' && <Activity core={core} view={actView} setView={setActView} />}

@@ -109,7 +109,7 @@ export default function Workbench({ width, explorerW, goActivity, core, slot, se
           {slot && <>
             {L.mode === 'parallel' && <div className="divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-valuenow={L.slotW} aria-valuemin={slotMin(slot)}
               aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} onPointerDown={dragDivider} onKeyDown={keyDivider} onDoubleClick={() => setSlotW(null)} />}
-            <div className={`lens slot s-${slot} ${L.mode === 'object' ? 'object' : ''}`} style={L.mode === 'object' ? { flex: 1 } : { width: L.slotW, flex: 'none' }} id="lens">
+            <div className={`lens slot s-${slot} ${L.mode === 'object' ? 'object' : ''} ${slot === 'lente' ? 'anim-in' : ''}`} style={L.mode === 'object' ? { flex: 1 } : { width: L.slotW, flex: 'none' }} id="lens">
               {L.mode === 'object' && <div className="return-bar"><button className="cl-btn cl-sm cl-ghost" onClick={() => setSlot(null)}><Icon n="chevl" /> Volver a la conversación</button></div>}
               {slot === 'hilos' ? <Hilos core={core} close={() => setSlot(null)} /> : <Lens core={core} tool={tool} setTool={setTool} close={() => setSlot(null)} />}
             </div>

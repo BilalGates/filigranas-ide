@@ -81,3 +81,5 @@ CL-34 (parcial): osciloscopio con la señal real de salida en el laboratorio de 
 CL-34 completa: laboratorio con teclas físicas por sonido, lectura LCD, osciloscopio con la señal real y fader de volumen. Los demos no crean tareas ni cuentan como hitos.
 
 CL-60: Contraluz refleja su tema efectivo en `html.is-light` (sin persistirlo) para que menús y diálogos compartidos usen los tokens correctos, y lo restaura al salir. CL-51: Inicio permite crear y archivar proyectos con los servicios de espacio de trabajo existentes (archivar pide confirmación y es recuperable).
+
+CL-39 (parcial): cambio de sesión (barrido de la mesa y sonido de pestaña) y apertura o cierre de la lente (animación y sonido) conectados a las interacciones reales; respetan Calma y movimiento reducido. Pendiente de validar en nativo.

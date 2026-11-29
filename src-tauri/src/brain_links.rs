@@ -113,6 +113,29 @@ pub fn brain_links(state: State<AppState>, project: String) -> CmdResult<Vec<Lin
     list(&conn, &project_path(&conn, &project)?)
 }
 
+/// Read-only relationships for the complete library, across visible projects.
+#[tauri::command]
+pub fn brain_memory_links(state: State<AppState>, project: Option<String>) -> CmdResult<Vec<Link>> {
+    let conn = state.db.lock().map_err(err)?;
+    let project = project.map(|p| project_path(&conn, &p)).transpose()?;
+    let workspace = serde_json::to_string(&crate::workspace::project_names(&conn)?).map_err(err)?;
+    memory_links(&conn, project.as_deref(), &workspace)
+}
+
+fn memory_links(conn: &Connection, project: Option<&str>, workspace: &str) -> CmdResult<Vec<Link>> {
+    let mut stmt = conn.prepare("SELECT MIN(l.id),l.from_entry,l.to_entry,l.kind,MIN(l.note),MIN(l.created)
+        FROM brain_links l JOIN brain_entries a ON a.id=l.from_entry JOIN brain_entries b ON b.id=l.to_entry
+        WHERE (?1 IS NULL OR l.project=?1) AND l.project IN (SELECT key FROM json_each(?2))
+          AND (a.project IS NULL OR a.project IN (SELECT key FROM json_each(?2)))
+          AND (b.project IS NULL OR b.project IN (SELECT key FROM json_each(?2)))
+        GROUP BY l.from_entry,l.to_entry,l.kind ORDER BY MIN(l.id)").map_err(err)?;
+    let rows = stmt.query_map(params![project,workspace], |r| {
+        let id:i64=r.get(0)?;
+        Ok(Link {id:Some(if project.is_none() {-id} else {id}),from:r.get(1)?,to:r.get(2)?,kind:r.get(3)?,note:r.get(4)?,created:r.get(5)?})
+    }).map_err(err)?;
+    rows.collect::<Result<_,_>>().map_err(err)
+}
+
 #[tauri::command]
 pub fn brain_link_save(state: State<AppState>, project: String, link: Link, confirmed: bool) -> CmdResult<i64> {
     if !confirmed { return Err("confirma la relación antes de guardarla".into()); }
@@ -141,6 +164,24 @@ mod tests {
     fn open() -> (Connection, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!("filigranas-links-{}.db", uuid::Uuid::new_v4()));
         (crate::db::open(&path).unwrap(), path)
+    }
+
+    #[test]
+    fn complete_library_links_include_visible_projects_without_duplicates_or_leaks() {
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch("INSERT INTO brain_entries(id,project,kind,title,body,source,share) VALUES
+            (1,'alpha','fact','A','a','s',0),(2,'beta','fact','B','b','s',0),
+            (3,'hidden','fact','H','h','s',0),(4,NULL,'fact','G','g','s',0),(5,NULL,'fact','G2','g','s',0);
+            INSERT INTO brain_links(project,from_entry,to_entry,kind,note) VALUES
+            ('alpha',1,4,'relacionado',''),('beta',2,4,'relacionado',''),('hidden',3,4,'relacionado',''),
+            ('alpha',4,5,'relacionado',''),('beta',4,5,'relacionado','');").unwrap();
+        let workspace=r#"{"alpha":"A","beta":"B"}"#;
+        let all=memory_links(&conn,None,workspace).unwrap();
+        assert_eq!(all.len(),3);
+        assert!(all.iter().all(|l| l.from!=3 && l.to!=3 && l.id.unwrap()<0));
+        let local=memory_links(&conn,Some("alpha"),workspace).unwrap();
+        assert_eq!(local.len(),2);
+        assert!(local.iter().all(|l| l.id.unwrap()>0));
     }
 
     #[test]

@@ -989,3 +989,9 @@
 @scope (.tv) to (.legacy){
 :scope .dbox.ok span{top:6px;left:6px}
 }
+
+/* Complete Brain library: labels at overview scale remain available on focus. */
+:scope .mapmode.lowz .gn:not(.sel):not(:hover) .memory-label { opacity: 0; }
+:scope .mapmode .gn:hover .memory-label, :scope .mapmode .gn.sel .memory-label { opacity: 1; }
+:scope .brain-document-content { margin: 18px 0; }
+:scope .brain-document-content .brain-memory-context { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.65; }

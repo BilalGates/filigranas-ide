@@ -303,6 +303,17 @@ function Hilos({ core, close }: { core: Core; close: () => void }) {
           {isOpen && (
             <div className="hr-exp">
               {r.task && <p>{r.task}</p>}
+              {family(r).flatMap((x) => core.links.get(x.id) ?? []).length > 0 && (
+                <div className="hr-res">
+                  {family(r).flatMap((x) => core.links.get(x.id) ?? []).map((l) => (
+                    <span key={l.task} style={{ display: 'contents' }}>
+                      <span className="obj-chip" title={l.title}><Icon n="list" /> T-{l.task} · {l.title.slice(0, 32)}</span>
+                      {l.pulls.map((p) => <a key={p.number} className="pr-chip" href={p.url} target="_blank" rel="noreferrer noopener"><Icon n="pr" /> PR #{p.number} · {p.state.toLowerCase()}</a>)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {r.branch && <div className="hr-res"><span className="pr-chip dim"><Icon n="branch" /> {r.branch}{family(r).some((x) => (core.links.get(x.id) ?? []).some((l) => l.pulls.length)) ? '' : ' · sin PR'}</span></div>}
               {kids.length > 0 && <div className="hkids">{kids.map((c) => (
                 <div key={c.id} className="hk"><svg className="hk-line" viewBox="0 0 14 24" aria-hidden="true"><path d="M2 0v8c0 4 3 6 8 6" /></svg><StateShape st={sessionShape(c)} />
                   <button className="hk-t" onClick={() => enter(c)}>{sessionTitle(c)}</button><span className="hk-v">{verb(c)}</span>

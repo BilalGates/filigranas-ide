@@ -45,6 +45,7 @@ export function useCore() {
 
   // Resultado de la última ejecución de cada sesión, para distinguir fallo de terminada.
   const [outcomeTick, setOutcomeTick] = useState(0);
+  const [links, setLinks] = useState<ReadonlyMap<number, { task: number; title: string; pulls: { number: number; url: string; state: string }[] }[]>>(new Map());
   useEffect(() => {
     if (!paths.length) return;
     let alive = true;
@@ -56,6 +57,11 @@ export function useCore() {
         latest.set(r.sessionId, r.startedMs);
         m.set(r.sessionId, r.error || ['failed', 'error', 'fail'].includes(r.outcome) ? 'fail' : r.outcome === 'ok' || r.outcome === 'done' ? 'ok' : 'ok');
       }));
+      const lk = new Map<number, { task: number; title: string; pulls: { number: number; url: string; state: string }[] }[]>();
+      flows.forEach((f) => f && f.tasks.forEach((t) => t.sessions.forEach((s) => {
+        const list = lk.get(s.id) ?? []; list.push({ task: t.id, title: t.title, pulls: (s.github?.pulls ?? []).map((p) => ({ number: p.number, url: p.url, state: p.state })) }); lk.set(s.id, list);
+      })));
+      setLinks(lk);
       setOutcomes(m); setOutcomeTick((n) => n + 1);
     });
     void load();
@@ -114,7 +120,7 @@ export function useCore() {
   const session = selection?.kind === 'session' ? catalog.find((s) => s.id === selection.sessionId) ?? null : null;
 
   void outcomeTick;
-  return { pmCodex, changeTick, ws, error, projects, paths, catalog, pmClaude, selection, select, selectProject, project, projectInfo, projectSessions, session, refreshCatalog, refreshWorkspace, setWs };
+  return { links, pmCodex, changeTick, ws, error, projects, paths, catalog, pmClaude, selection, select, selectProject, project, projectInfo, projectSessions, session, refreshCatalog, refreshWorkspace, setWs };
 }
 export type Core = ReturnType<typeof useCore>;
 

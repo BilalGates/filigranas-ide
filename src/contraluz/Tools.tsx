@@ -5,6 +5,11 @@ import FileTree from '../FileTree';
 import Editor from '../Editor';
 import Diff from '../Diff';
 import Browser from '../Browser';
+import Containers from '../Containers';
+import Studio from '../trama/Studio';
+import DesignCanvas from '../DesignCanvas';
+import { sidebarReference } from '../designCanvasModel';
+import WorkSession from '../WorkSession';
 import { git, type Change } from '../ipc';
 import { continuity, type TerminalTab } from '../continuity';
 import { pushOperationalError } from '../trama/notifications';
@@ -104,11 +109,14 @@ export function Tray({ core }: { core: Core }) {
 }
 
 /* ——— Herramientas contextuales del Workbench ——— */
-export type Tool = 'archivos' | 'revision' | 'navegador';
+export type Tool = 'archivos' | 'revision' | 'studio' | 'navegador' | 'entorno' | 'observar';
 const TOOLS: Record<Tool, { n: string; i: string; d: string }> = {
   archivos: { n: 'Archivos', i: 'file', d: 'Árbol del proyecto y editor' },
   revision: { n: 'Revisión', i: 'review', d: 'Cambios del proyecto o del worktree de la sesión' },
+  studio: { n: 'Studio', i: 'studio', d: 'Capturas, comparación y anotaciones' },
   navegador: { n: 'Navegador', i: 'globe', d: 'Inspección de la compilación local' },
+  entorno: { n: 'Entorno', i: 'box', d: 'Servicios y contenedores del proyecto' },
+  observar: { n: 'Observar', i: 'eye', d: 'Sesión de trabajo del proyecto' },
 };
 
 export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; setTool: (t: Tool) => void; close: () => void }) {
@@ -129,6 +137,9 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
       <div className="lens-body" id="lensbody">
         {tool === 'archivos' && <Files core={core} />}
         {tool === 'revision' && <Review core={core} />}
+        {tool === 'studio' && <StudioTool core={core} />}
+        {tool === 'entorno' && core.project && <Containers project={core.project} projectName={projectName(core.project, core.ws)} onOpen={() => setTool('navegador')} />}
+        {tool === 'observar' && core.project && <WorkSession project={core.project} hidden={false} onReview={() => setTool('revision')} />}
         {tool === 'navegador' && <Browser visible covered={false} target={null} project={core.project} projectName={projectName(core.project, core.ws)} />}
       </div>
     </>
@@ -175,5 +186,16 @@ function Review({ core }: { core: Core }) {
       </div>
       <div className="cl-review-diff">{sel && <Diff project={project} change={sel} />}</div>
     </div>
+  );
+}
+
+function StudioTool({ core }: { core: Core }) {
+  const [view, setView] = useState<'captures' | 'canvas'>('captures');
+  const project = core.project;
+  if (!project) return null;
+  return (
+    <Studio key={project} project={project} projectName={projectName(project, core.ws)} agentSessions={core.projectSessions} view={view} onView={setView}
+      canvas={<DesignCanvas key={project} project={project} reference={sidebarReference(core.ws!, project, core.projectSessions, !!core.pmClaude[project], core.selection?.kind === 'session' ? core.selection.sessionId : 'coach')} archived={core.ws?.projects.filter((p) => p.archived).length ?? 0} conversation={null} />}
+      onNewSession={() => {}} onOpenSession={(id) => { const s = core.catalog.find((x) => x.id === id); if (s) core.select({ kind: 'session', sessionId: s.id, project: s.project }); }} onBrowser={() => {}} />
   );
 }

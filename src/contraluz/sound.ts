@@ -54,6 +54,7 @@ export const CUES: Record<string, { cat: 'ui' | 'hito'; l: string; d: string; pl
   herramienta: { cat: 'ui', l: 'Herramienta', d: 'Abrir o cerrar una lente', play: (t, o) => { nz(t, { f: o.close ? 2600 : 700, f2: o.close ? 700 : 2600, q: 2.5, dur: .16, a: .03, peak: .12 }); glass(t + .12, o.close ? 1175 : 1568, .35, .35); } },
   terminal: { cat: 'ui', l: 'Terminal', d: 'Relé que enciende una terminal', play: (t) => { click(t, .7, .8); tn(t + .03, 120, { dur: .12, peak: .12, type: 'triangle' }); nz(t + .03, { f: 5000, q: .5, dur: .08, peak: .05 }); } },
   enviar: { cat: 'hito', l: 'Enviar', d: 'Batán: la pasada se asienta en madera', play: (t) => { paper(t, true, .7, .12); wood(t + .1, 196, .9); } },
+  delegar: { cat: 'hito', l: 'Delegar', d: 'La lanzadera cruza de un agente a otro', play: (t) => { nz(t, { f: 500, f2: 3200, q: 3.5, dur: .26, a: .03, peak: .22, pan: -.6 }); nz(t + .05, { f: 900, f2: 3800, q: 4, dur: .22, a: .02, peak: .1, pan: .4 }); wood(t + .3, 262, .55, .6); } },
   permiso: { cat: 'hito', l: 'Permiso', d: 'Un agente espera: dos toques de vidrio', play: (t) => { glass(t, 1318, .8, .9); glass(t + .16, 1760, .6, 1.1); } },
   permitido: { cat: 'hito', l: 'Permitido', d: 'Interruptor firme y vidrio grave', play: (t) => { click(t, .9, .9); click(t + .03, .75, .6); glass(t + .06, 880, .6, .7); } },
   error: { cat: 'hito', l: 'Error', d: 'Un hilo se rompe: chasquido y madera', play: (t) => { nz(t, { f: 5200, q: 6, dur: .02, peak: .4 }); wood(t + .04, 165, .8); wood(t + .17, 131, .6); } },

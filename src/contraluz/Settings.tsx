@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import AppearancePicker from '../AppearancePicker';
-import { setMx, setPref, usePrefs, type Atmos, type Intensity, type ThemePref } from './prefs';
-import { CUES, cueTest, soundInit, soundSuspend, soundVolume } from './sound';
+import { setMx, setPref, usePrefs, type Atmos, type Intensity, type Prefs, type ThemePref } from './prefs';
+import { toast } from './toast';
+import { useRef, useState } from 'react';
+import { CUES, cue, cueTest, soundInit, soundSuspend, soundVolume } from './sound';
 
 export function Seg<T extends string>({ name, opts, val, on }: { name: string; opts: [T, string][]; val: T; on: (v: T) => void }) {
   return (
@@ -15,8 +17,80 @@ export const Switch = ({ val, label, on }: { val: boolean; label: string; on: (v
 export const Row = ({ l, h, children }: { l: string; h?: ReactNode; children: ReactNode }) =>
   <div className="set-row" data-l={l}><div><div className="cl-l">{l}</div>{h && <div className="cl-h">{h}</div>}</div>{children}</div>;
 
+function Slide3<T extends string>({ name, opts, val, on }: { name: string; opts: [T, string][]; val: T; on: (v: T) => void }) {
+  const i = Math.max(0, opts.findIndex((o) => o[0] === val));
+  return (
+    <div className="slide3" role="radiogroup" aria-label={name} style={{ '--i': i, '--n': opts.length } as React.CSSProperties}>
+      <span className="s3-track"><span className="s3-thumb" /></span>
+      <span className="s3-ls">{opts.map(([id, l], j) => <button key={id} role="radio" aria-checked={j === i} className={j === i ? 'cl-on' : ''} onClick={() => on(id)}>{l}</button>)}</span>
+      <span className="s3-name">{name}</span>
+    </div>
+  );
+}
+function Knob({ name, opts, val, on }: { name: string; opts: [string, string][]; val: string; on: (v: string) => void }) {
+  const n = opts.length; const i = Math.max(0, opts.findIndex((o) => o[0] === val));
+  const a0 = -90, span = 180; const ang = n > 1 ? a0 + span * i / (n - 1) : 0;
+  const step = (d: number) => on(opts[Math.max(0, Math.min(n - 1, i + d))][0]);
+  return (
+    <div className="knob" role="radiogroup" aria-label={name}>
+      {opts.map(([id, l], j) => { const a = (n > 1 ? a0 + span * j / (n - 1) : 0) * Math.PI / 180; const x = 70 + Math.sin(a) * 50, y = 58 - Math.cos(a) * 44;
+        return <button key={id} className={`kn-l ${j === i ? 'cl-on' : ''}`} role="radio" aria-checked={j === i} style={{ left: x, top: y }} onClick={() => on(id)}>{l}</button>; })}
+      <span className="kn-ticks" aria-hidden="true">{opts.map((_, j) => <i key={j} style={{ transform: `rotate(${n > 1 ? a0 + span * j / (n - 1) : 0}deg)` }} />)}</span>
+      <button className="kn-cap" tabIndex={-1} aria-hidden="true" style={{ '--a': `${ang}deg` } as React.CSSProperties}
+        onClick={() => on(opts[(i + 1) % n][0])} onKeyDown={(e) => { if (['ArrowRight', 'ArrowUp'].includes(e.key)) { e.preventDefault(); step(1); } if (['ArrowLeft', 'ArrowDown'].includes(e.key)) { e.preventDefault(); step(-1); } }}>
+        <span className="kn-knurl">{Array.from({ length: 36 }, (_, j) => <i key={j} style={{ transform: `rotate(${j * 10}deg)` }} />)}</span>
+        <span className="kn-face"><span className="kn-ptr" /></span>
+      </button>
+      <span className="kn-name">{name}</span>
+    </div>
+  );
+}
+function Rocker({ val, label, sub, on }: { val: boolean; label: string; sub: string; on: (v: boolean) => void }) {
+  return (
+    <div className="rocker-c"><button className={`rocker ${val ? 'cl-on' : ''}`} role="switch" aria-checked={val} aria-label={label} onClick={() => on(!val)}><span className="rk-led" /><span className="rk-paddle" /></button>
+      <span className="rk-l"><b>{label}</b><span>{sub}</span></span></div>
+  );
+}
+
+/** Panel de instrumento: tema, estado, densidad, texto, atmósfera y materiales. */
+function InstrumentPanel({ running }: { running: number }) {
+  const p = usePrefs();
+  const serial = useRef(0);
+  const [aligned, setAligned] = useState<Set<number>>(new Set());
+  const readout = p.calma ? 'CALMA · SIN MOVIMIENTO' : p.atmos === 'apagada' ? 'ATMÓSFERA APAGADA' : p.atmos === 'quieta' ? 'QUIETO · 0 FPS' : `VIVO · ${running} ${running === 1 ? 'LANZADERA' : 'LANZADERAS'}`;
+  const screw = (i: number) => {
+    cue('registro');
+    setAligned((cur) => {
+      const next = new Set(cur).add(i);
+      if (next.size === 4) { setPref('secret', true); window.setTimeout(() => { cue('secreto'); toast('Tornillos alineados · el laboratorio guarda ahora una caja de música'); }, 260); return new Set(); }
+      return next;
+    });
+  };
+  return (
+    <section className="panel4" aria-label="Panel de apariencia">
+      {[0, 1, 2, 3].map((i) => <button key={i} className={`p4-screw ${'abcd'[i]} ${aligned.has(i) ? 'aligned' : ''}`} tabIndex={-1} aria-hidden="true" onClick={() => screw(i)} />)}
+      <div className="p4-row">
+        <Slide3<ThemePref> name="Tema" val={p.themePref} on={(v) => setPref('themePref', v)} opts={[['sistema', 'Sistema'], ['claro', 'Claro'], ['oscuro', 'Oscuro']]} />
+        <div className="p4-lcd" aria-live="polite"><span className="lcd-k">ESTADO</span><span className="lcd-v">{readout}</span><span className="lcd-grille" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <i key={i} />)}</span></div>
+      </div>
+      <div className="p4-row knobs">
+        <Knob name="Densidad" val={p.density} on={(v) => setPref('density', v as Prefs['density'])} opts={[['compacta', '28'], ['normal', '32'], ['comoda', '38']]} />
+        <Knob name="Texto %" val={String(p.ts)} on={(v) => setPref('ts', Number(v))} opts={[['1', '100'], ['1.5', '150'], ['2', '200']]} />
+        <Knob name="Atmósfera" val={p.atmos} on={(v) => setPref('atmos', v as Atmos)} opts={[['apagada', 'Off'], ['quieta', 'Quieta'], ['viva', 'Viva']]} />
+      </div>
+      <div className="p4-row rockers">
+        <Rocker val={p.calma} label="Calma" sub="Sin textura ni gestos" on={(v) => setPref('calma', v)} />
+        <Rocker val={p.transp} label="Vidrio" sub="Translucidez periférica" on={(v) => setPref('transp', v)} />
+        <Rocker val={p.grain} label="Grano" sub="Nunca tras el texto" on={(v) => setPref('grain', v)} />
+        <Rocker val={p.semantic} label="Color" sub="Tonos semánticos sobrios" on={(v) => setPref('semantic', v)} />
+      </div>
+      <div className="p4-plate" onClick={() => { serial.current++; if (serial.current === 5) { serial.current = 0; toast('Weniger, aber besser.'); } }}>Filigranas · modelo FG-4 · nº 0332 · diseñado en el telar</div>
+    </section>
+  );
+}
+
 /** Ajustes de Contraluz. Bloque 2: apariencia; el resto llega en el bloque 7. */
-export default function Settings() {
+export default function Settings({ running = 0 }: { running?: number }) {
   const p = usePrefs();
   return (
     <div className="cl-home"><div className="set-in">
@@ -25,26 +99,12 @@ export default function Settings() {
         <div><div className="cl-l">Interfaz</div><div className="cl-h">Trama es la estable; Contraluz es experimental. El cambio no reinicia la aplicación ni detiene agentes, terminales o tareas.</div></div>
         <AppearancePicker />
       </div>
-      <Row l="Tema" h="Independiente de la interfaz elegida.">
-        <Seg<ThemePref> name="Tema" val={p.themePref} on={(v) => setPref('themePref', v)} opts={[['sistema', 'Sistema'], ['claro', 'Claro'], ['oscuro', 'Oscuro']]} />
-      </Row>
-      <Row l="Calma" h="Sin textura ni movimiento. El estado se sigue leyendo por forma.">
-        <Switch val={p.calma} label="Calma" on={(v) => setPref('calma', v)} />
-      </Row>
-      <Row l="Atmósfera" h="Telar y lanzaderas detrás del vidrio. Una lanzadera por ejecución real.">
-        <Seg<Atmos> name="Atmósfera" val={p.atmos} on={(v) => setPref('atmos', v)} opts={[['viva', 'Viva'], ['quieta', 'Quieta'], ['apagada', 'Apagada']]} />
-      </Row>
+      <InstrumentPanel running={running} />
       <Row l="Intensidad del movimiento">
         <Seg<Intensity> name="Intensidad" val={p.mx.intensity} on={(v) => setMx({ intensity: v })} opts={[['sutil', 'Sutil'], ['plena', 'Plena'], ['ceremonia', 'Ceremonia']]} />
       </Row>
       <Row l="Orillo" h="Tres hilos en el canto de la ventana.">
         <Switch val={p.mx.frame} label="Orillo" on={(v) => setMx({ frame: v })} />
-      </Row>
-      <Row l="Vidrio" h="Translucidez y desenfoque.">
-        <Switch val={p.transp} label="Vidrio" on={(v) => setPref('transp', v)} />
-      </Row>
-      <Row l="Grano" h="Lino y semitono del marco.">
-        <Switch val={p.grain} label="Grano" on={(v) => setPref('grain', v)} />
       </Row>
       <h2>Sonido</h2>
       <Row l="Sonido" h="Desactivado por defecto. Nada suena hasta que lo activas; cada evento real suena una sola vez.">
@@ -62,7 +122,7 @@ export default function Settings() {
       </Row>
       <Row l="Probar" h="Escucha cada material.">
         <div className="cl-seg" role="group" aria-label="Probar sonidos" style={{ flexWrap: 'wrap' }}>
-          {Object.entries(CUES).filter(([k]) => k !== 'secreto').map(([k, c]) => <button key={k} title={c.d} disabled={!p.mx.sound} onClick={() => { soundInit(); cueTest(k); }}>{c.l}</button>)}
+          {Object.entries(CUES).filter(([k]) => k !== 'secreto' || p.secret).map(([k, c]) => <button key={k} title={c.d} disabled={!p.mx.sound} onClick={() => { soundInit(); cueTest(k); }}>{c.l}</button>)}
         </div>
       </Row>
       <h2>Atajos</h2>

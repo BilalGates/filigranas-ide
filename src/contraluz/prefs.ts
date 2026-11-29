@@ -12,6 +12,9 @@ export type Prefs = {
   grain: boolean;
   transp: boolean;
   density: 'compacta' | 'normal' | 'comoda';
+  ts: number;
+  semantic: boolean;
+  secret: boolean;
   explorerW: number;
   mx: Mx;
 };
@@ -39,6 +42,9 @@ let prefs: Prefs = {
   grain: get<boolean>('grain') ?? true,
   transp: get<boolean>('transp') ?? true,
   density: get<Prefs['density']>('density') ?? 'normal',
+  ts: get<number>('ts') ?? 1,
+  semantic: get<boolean>('semantic') ?? false,
+  secret: get<boolean>('secret') ?? false,
   explorerW: get<number>('explorerW') ?? 248,
   mx: { ...MX_DEF, ...(get<Partial<Mx>>('mx') ?? {}) },
 };

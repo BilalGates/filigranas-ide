@@ -79,6 +79,7 @@ import {
 } from './trama/workspaceContext';
 import PaneGrid, { PaneHeader, type PaneState } from './trama/PaneGrid';
 import ChipMenu, { type ChipOption } from './ChipMenu';
+import { continuity, registerSwitchGuard, type TerminalTab as ContinuityTerminal } from './continuity';
 import {
   addPane,
   closePane,
@@ -110,7 +111,7 @@ const loadPm = (): Set<string> => {
 };
 
 // `session`: terminal en el worktree de una sesión aislada (su nombre como etiqueta).
-type TerminalTab = { id: number; project: string; number: number; session?: number; label?: string; initial?: string };
+type TerminalTab = ContinuityTerminal;
 
 // Acciones de la cabecera del Workspace: paneles, disposición y vuelta desde Código.
 const WS_ACTIONS = '.ws-panels, .ws-layout, .ws-back';
@@ -140,7 +141,8 @@ export default function App() {
   useAppUpdates();
   useQuotaEvents();
   const [ws, setWs] = useState<Workspace | null>(null);
-  const [startupConfirmed, setStartupConfirmed] = useState(false);
+  // Al volver desde Contraluz, el arranque ya está confirmado en este proceso.
+  const [startupConfirmed, setStartupConfirmed] = useState(() => continuity.startupConfirmed);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const setError = useCallback((message: string | null) => {
     if (message) pushOperationalError(message);
@@ -165,10 +167,11 @@ export default function App() {
   const [fileRoot, setFileRoot] = useState<string | null>(null);
   const [editorProject, setEditorProject] = useState<string | null>(null);
   // Cada pestaña tiene su propio PTY. Siguen vivos al cambiar de proyecto.
-  const [terms, setTerms] = useState<TerminalTab[]>([]);
-  const [selectedTerm, setSelectedTerm] = useState<Record<string, number>>({});
-  const nextTermId = useRef(1);
-  const [termOpen, setTermOpen] = useState(false);
+  // Se recuperan de la continuidad al volver desde Contraluz, con sus PTY vivos.
+  const [terms, setTerms] = useState<TerminalTab[]>(() => [...continuity.terminals]);
+  const [selectedTerm, setSelectedTerm] = useState<Record<string, number>>(() => ({ ...continuity.selectedTerminal }));
+  const [termOpen, setTermOpen] = useState(() => continuity.terminalOpen);
+  useEffect(() => continuity.setTerminals(terms, selectedTerm, termOpen), [terms, selectedTerm, termOpen]);
   // Tarea que Flow debe seleccionar al abrirse (desde Inicio, Brain o la paleta).
   const [flowTask, setFlowTask] = useState<number | null>(null);
   // Etapa con la que se abre Entrega (Code Health, PR, commits, ramas sin integrar).
@@ -186,6 +189,8 @@ export default function App() {
   const [observationTarget, setObservationTarget] = useState<HTMLDivElement | null>(null);
   const [observationTabs, setObservationTabs] = useState<HTMLElement | null>(null);
   const [dirty, setDirty] = useState(false);
+  // No se cambia de interfaz con un archivo sin guardar: el editor se desmontaría.
+  useEffect(() => registerSwitchGuard(() => (dirty ? 'Guarda o descarta antes los cambios del archivo abierto en el editor.' : null)), [dirty]);
   const [flowFocus, setFlowFocus] = useState<{ project: string; task: number } | null>(null);
   const [switching, setSwitching] = useState<number | string | null>(null);
   const [githubOpen, setGithubOpen] = useState(false);
@@ -387,7 +392,7 @@ export default function App() {
     if (!newTab && !initial && existing.length) {
       setSelectedTerm((current) => ({ ...current, [path]: existing.find((t) => t.id === current[path])?.id ?? existing[0].id }));
     } else {
-      const id = nextTermId.current++;
+      const id = continuity.nextTerminalId();
       const number = Math.max(0, ...existing.map((t) => t.number)) + 1;
       setTerms((current) => [...current, { id, project: path, number, initial, label: initial?.split(' ')[0] }]);
       setSelectedTerm((current) => ({ ...current, [path]: id }));
@@ -400,7 +405,7 @@ export default function App() {
     if (existing) {
       setSelectedTerm((current) => ({ ...current, [s.project]: existing.id }));
     } else {
-      const id = nextTermId.current++;
+      const id = continuity.nextTerminalId();
       setTerms((current) => [...current, { id, project: s.project, number: 0, session: s.id, label: s.name }]);
       setSelectedTerm((current) => ({ ...current, [s.project]: id }));
     }
@@ -798,6 +803,7 @@ export default function App() {
       setCatalogLoaded(false);
       setWs(workspace);
       setWorkspaceError(null);
+      continuity.confirmStartup();
       setStartupConfirmed(true);
     }}
     recoveryError={workspaceError} onRetry={refresh}
@@ -1804,7 +1810,7 @@ export default function App() {
                   {terms
                     .filter((t) => ws.projects.some((w) => w.path === t.project))
                     .map((t) => (
-                      <Terminal key={t.id} project={t.project} agentSession={t.session ?? null} initial={t.initial} hidden={!termOpen || t.project !== project || t.id !== activeTerm} />
+                      <Terminal key={t.id} keepKey={`t${t.id}`} project={t.project} agentSession={t.session ?? null} initial={t.initial} hidden={!termOpen || t.project !== project || t.id !== activeTerm} />
                     ))}
                 </section>
               </main>

@@ -1,0 +1,179 @@
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { ITheme } from '@xterm/xterm';
+import Terminal from '../Terminal';
+import FileTree from '../FileTree';
+import Editor from '../Editor';
+import Diff from '../Diff';
+import Browser from '../Browser';
+import { git, type Change } from '../ipc';
+import { continuity, type TerminalTab } from '../continuity';
+import { pushOperationalError } from '../trama/notifications';
+import { Icon, StateShape } from './kit';
+import { projectName, type Core } from './core';
+
+/* ——— Terminales: la misma lista de pestañas y los mismos PTY que Trama ——— */
+const listeners = new Set<() => void>();
+let snapshot = { tabs: continuity.terminals, selected: continuity.selectedTerminal, open: continuity.terminalOpen };
+function commit(tabs: readonly TerminalTab[], selected: Readonly<Record<string, number>>, open: boolean) {
+  continuity.setTerminals([...tabs], { ...selected }, open);
+  snapshot = { tabs: continuity.terminals, selected: continuity.selectedTerminal, open: continuity.terminalOpen };
+  listeners.forEach((l) => l());
+}
+const useTerms = () => useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => snapshot);
+/** Al montar Contraluz, toma lo que dejó Trama. */
+export function resyncTerminals() { snapshot = { tabs: continuity.terminals, selected: continuity.selectedTerminal, open: continuity.terminalOpen }; }
+
+export function openTerminal(project: string) {
+  const { tabs, selected } = snapshot;
+  const id = continuity.nextTerminalId();
+  const number = Math.max(0, ...tabs.filter((t) => t.project === project && t.session == null).map((t) => t.number)) + 1;
+  commit([...tabs, { id, project, number }], { ...selected, [project]: id }, true);
+}
+export function toggleTray(project: string) {
+  const { tabs, selected, open } = snapshot;
+  if (!open && !tabs.some((t) => t.project === project)) return openTerminal(project);
+  commit(tabs, selected, !open);
+}
+export const useTrayOpen = () => useTerms().open;
+
+/** Paleta del terminal con la tinta de Contraluz. */
+function palette(): ITheme {
+  const root = document.querySelector('.cl-root');
+  const css = root ? getComputedStyle(root) : null;
+  const v = (n: string, d: string) => css?.getPropertyValue(n).trim() || d;
+  return {
+    background: '#00000000', foreground: v('--t1', '#F1EFEB'), cursor: v('--t1', '#F1EFEB'), selectionBackground: '#ffffff26',
+    red: v('--danger', '#F4ACAB'), brightRed: v('--danger', '#F4ACAB'), green: v('--ok', '#B3DBBC'), brightGreen: v('--ok', '#B3DBBC'),
+    yellow: v('--warn', '#F0CB87'), brightYellow: v('--warn', '#F0CB87'), blue: v('--t2', '#C4C1BD'), brightBlue: v('--t1', '#F1EFEB'),
+  };
+}
+
+const label = (t: TerminalTab) => t.label ?? (t.session != null ? `sesión ${t.session}` : `zsh ${t.number}`);
+
+/** Bandeja de terminales del proyecto: pestañas reales con su PTY. */
+export function Tray({ core }: { core: Core }) {
+  const { tabs, selected, open } = useTerms();
+  const project = core.project;
+  const mine = tabs.filter((t) => t.project === project);
+  const active = mine.find((t) => t.id === selected[project ?? '']) ?? mine[0];
+  const [confirm, setConfirm] = useState<number | null>(null);
+  if (!project) return null;
+  const close = (id: number) => {
+    const rest = tabs.filter((t) => t.id !== id);
+    const left = rest.filter((t) => t.project === project);
+    commit(rest, { ...selected, [project]: left[left.length - 1]?.id ?? 0 }, open && left.length > 0);
+    setConfirm(null);
+  };
+  if (!open) {
+    return (
+      <div className="tray-strip"><button className="ts-open" aria-label="Mostrar terminales" onClick={() => toggleTray(project)}>
+        <Icon n="termtray" /><span>Terminales</span>{mine.map((t) => <span key={t.id} className="ts-tab"><StateShape st="idle" />{label(t)}</span>)}<span className="cl-grow" /><Icon n="chevu" />
+      </button></div>
+    );
+  }
+  return (
+    <section className="tray" style={{ height: Math.max(128, Math.round(innerHeight * 0.3)) }} aria-label={`Terminales de ${projectName(project, core.ws)}`}>
+      <div className="tray-bar">
+        <div className="ttabs" role="tablist" aria-label="Terminales">
+          {mine.map((t) => (
+            <div key={t.id} className={`ttab ${active?.id === t.id ? 'cl-on' : ''}`} role="tab" aria-selected={active?.id === t.id} tabIndex={0}
+              onClick={() => commit(tabs, { ...selected, [project]: t.id }, true)}>
+              <StateShape st="idle" /><span className="tt-n">{label(t)}</span>
+              <button className="cl-x" aria-label="Cerrar pestaña" onClick={(e) => { e.stopPropagation(); setConfirm(t.id); }}><Icon n="x" /></button>
+            </div>
+          ))}
+        </div>
+        <button className="ib" aria-label="Nueva terminal" title="Nueva terminal" onClick={() => openTerminal(project)}><Icon n="plus" /></button>
+        <span className="cl-grow" />
+        <button className="ib" aria-label="Ocultar terminales" title="Ocultar · ⌃`" onClick={() => toggleTray(project)}><Icon n="hide" /></button>
+      </div>
+      {confirm != null && (
+        <div className="tray-confirm" role="alertdialog" aria-label="Confirmar cierre"><StateShape st="perm" /><span>Cerrar la terminal termina su proceso.</span><span className="cl-grow" />
+          <button className="cl-btn cl-sm cl-ghost" onClick={() => setConfirm(null)}>Cancelar</button><button className="cl-btn cl-sm cl-primary" onClick={() => close(confirm)}>Cerrar terminal</button></div>
+      )}
+      <div className="tray-body dir-row">
+        {/* Todas las pestañas del proceso siguen montadas: ocultas no se cierran. */}
+        {tabs.map((t) => (
+          <Terminal key={t.id} keepKey={`t${t.id}`} project={t.project} agentSession={t.session ?? null} initial={t.initial}
+            hidden={t.project !== project || t.id !== active?.id} palette={palette} className="cl-term cl-term" />
+        ))}
+        {!mine.length && <div className="tray-empty"><p>No hay terminales en {projectName(project, core.ws)}.</p><button className="cl-btn cl-sm" onClick={() => openTerminal(project)}><Icon n="plus" /> Nueva terminal</button></div>}
+      </div>
+    </section>
+  );
+}
+
+/* ——— Herramientas contextuales del Workbench ——— */
+export type Tool = 'archivos' | 'revision' | 'navegador';
+const TOOLS: Record<Tool, { n: string; i: string; d: string }> = {
+  archivos: { n: 'Archivos', i: 'file', d: 'Árbol del proyecto y editor' },
+  revision: { n: 'Revisión', i: 'review', d: 'Cambios del proyecto o del worktree de la sesión' },
+  navegador: { n: 'Navegador', i: 'globe', d: 'Inspección de la compilación local' },
+};
+
+export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; setTool: (t: Tool) => void; close: () => void }) {
+  const [menu, setMenu] = useState(false);
+  const T = TOOLS[tool];
+  return (
+    <>
+      <div className="lens-bar">
+        <div style={{ position: 'relative' }}>
+          <button className="tool-switch" aria-haspopup="menu" aria-expanded={menu} title={T.d} onClick={() => setMenu(!menu)}><Icon n={T.i} /> {T.n} <Icon n="chevd" /></button>
+          {menu && <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 32, left: 0, zIndex: 30, minWidth: 240 }} onMouseLeave={() => setMenu(false)}>
+            {(Object.keys(TOOLS) as Tool[]).map((k) => <button key={k} role="menuitem" className={k === tool ? 'cl-on' : ''} onClick={() => { setTool(k); setMenu(false); }}><Icon n={TOOLS[k].i} /> {TOOLS[k].n}<small style={{ marginLeft: 8, color: 'var(--t3)' }}>{TOOLS[k].d}</small></button>)}
+          </div>}
+        </div>
+        <span style={{ flex: 1 }} />
+        <button className="ib" aria-label="Cerrar herramienta · ⌘J" title="Cerrar · ⌘J" onClick={close}><Icon n="x" /></button>
+      </div>
+      <div className="lens-body" id="lensbody">
+        {tool === 'archivos' && <Files core={core} />}
+        {tool === 'revision' && <Review core={core} />}
+        {tool === 'navegador' && <Browser visible covered={false} target={null} project={core.project} projectName={projectName(core.project, core.ws)} />}
+      </div>
+    </>
+  );
+}
+
+function Files({ core }: { core: Core }) {
+  const s = core.session;
+  const root = s?.worktree ?? core.project ?? '';
+  const [file, setFile] = useState<string | null>(null);
+  useEffect(() => setFile(null), [root]);
+  if (!root) return null;
+  return (
+    <div className="cl-files">
+      <div className="cl-files-tree"><FileTree root={root} selected={file} onOpen={setFile} /></div>
+      <div className="cl-files-ed">{file ? <Editor path={file} root={root} session={s?.worktree ? s.id : null} onError={(m) => pushOperationalError(m)} />
+        : <div className="cl-empty cl-center"><p>Elige un archivo del árbol.</p></div>}</div>
+    </div>
+  );
+}
+
+function Review({ core }: { core: Core }) {
+  const project = core.project;
+  const [changes, setChanges] = useState<Change[] | null>(null);
+  const [sel, setSel] = useState<Change | null>(null);
+  useEffect(() => {
+    if (!project) return;
+    let alive = true;
+    git.status(project).then((st) => { if (alive) { setChanges(st.changes); setSel((cur) => st.changes.find((c) => c.path === cur?.path) ?? st.changes[0] ?? null); } }, (e) => pushOperationalError(String(e)));
+    return () => { alive = false; };
+  }, [project, core.catalog]);
+  if (!project) return null;
+  if (!changes) return <div className="receipt" style={{ padding: 12 }}><Icon n="clock" /> Leyendo cambios…</div>;
+  if (!changes.length) return <div className="cl-empty cl-center"><p>Sin cambios en el árbol de trabajo.</p></div>;
+  return (
+    <div className="cl-review">
+      <div className="cl-review-list" role="listbox" aria-label="Archivos cambiados">
+        {changes.map((c) => (
+          <button key={c.path} role="option" aria-selected={sel?.path === c.path} className={`cl-row ${sel?.path === c.path ? 'cl-sel' : ''}`} onClick={() => setSel(c)}>
+            <span className="cl-mono" style={{ width: 16 }}>{c.status}</span><span className="lbl">{c.path}</span>
+            <span className="cl-meta cl-num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span>
+          </button>
+        ))}
+      </div>
+      <div className="cl-review-diff">{sel && <Diff project={project} change={sel} />}</div>
+    </div>
+  );
+}

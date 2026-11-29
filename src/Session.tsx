@@ -3,6 +3,7 @@ import { isTerminalResponseError } from './permissionResponse';
 import { localMessageId, mergeLateHistory, withoutMessage } from './localMessages';
 import { userMessageParts } from './chatAttachments';
 import { useSharedPermissions } from './trama/pendingPermissions';
+import { permissionJournal } from './permissionJournal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { sessions, type AcpOption, type Change, type CItem, type ChatAttachment, type Decision, type DiffTarget, type Session as SessionInfo, type SessionEvent } from './ipc';
@@ -280,8 +281,16 @@ export default function Session({ session, project, hidden, switching, providerS
         return [...list, item];
       });
 
+    // Peticiones que llegaron antes de montarse (cambio de interfaz).
+    const replayed = new Set<string>();
+    for (const msg of permissionJournal.pending(session.id)) {
+      const ask = msg.type === 'control_request' ? claudeAsk(msg) : acpAsk(msg);
+      replayed.add(String(ask.requestId));
+      setPending((p) => p.some((x) => x.requestId === ask.requestId) ? p : [...p, ask]);
+    }
     const unlisten = listen<SessionEvent>('session', ({ payload: { id, msg } }) => {
       if (id !== session.id) return;
+      if ((msg.type === 'control_request' && replayed.has(String(msg.request_id))) || (msg.type === 'permission' && replayed.has(String(msg.requestId)))) return;
       switch (msg.type) {
         // Claude Code
         case 'stream_event': {
@@ -509,10 +518,10 @@ export default function Session({ session, project, hidden, switching, providerS
     const declining = (d === 'decline' || d === 'cancel') && !!p.toolUseId;
     if (declining) declined.current.add(p.toolUseId!);
     sessions.respond(p.requestId, d).then(
-      () => setPending((list) => list.filter((x) => x !== p)),
+      () => { permissionJournal.resolved(p.requestId); setPending((list) => list.filter((x) => x !== p)); },
       (e) => {
         if (declining) declined.current.delete(p.toolUseId!);
-        if (isTerminalResponseError(e)) setPending((list) => list.filter((x) => x !== p));
+        if (isTerminalResponseError(e)) { permissionJournal.resolved(p.requestId); setPending((list) => list.filter((x) => x !== p)); }
         setError(String(e));
       },
     ).finally(() => deciding.current.delete(p.requestId));

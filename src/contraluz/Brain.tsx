@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { brain, type BrainEntry, type BrainGraphData, type BrainKind, type BrainValidity } from '../ipc';
+import { brain, type BrainDraft, type BrainEntry, type BrainGraphData, type BrainKind, type BrainValidity } from '../ipc';
+import { pushOperationalError } from '../trama/notifications';
+import { toast } from './toast';
 import { Icon } from './kit';
 import { projectName, type Core } from './core';
 import { Seg } from './Settings';
@@ -38,9 +40,12 @@ export function BrainExplorer({ core, st, set }: { core: Core; st: BrainState; s
 }
 
 /** Atlas de Brain: recuerdos reales y sus relaciones, en lista o como mapa. */
+const ro = (_st: BrainState) => false;
 export default function Brain({ core, st, set }: { core: Core; st: BrainState; set: (s: BrainState) => void }) {
   const [data, setData] = useState<BrainGraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState<{ draft: BrainDraft } | null>(null);
+  const [tick, setTick] = useState(0);
   const [entry, setEntry] = useState<{ key: string; value: BrainEntry } | null>(null);
   const project = st.scope === 'proyecto' ? core.project : null;
   useEffect(() => {
@@ -51,7 +56,7 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
         .then((d) => { if (alive) { setData(d); setError(null); } }, (e) => { if (alive) setError(String(e)); });
     }, 160);
     return () => { alive = false; window.clearTimeout(t); };
-  }, [st.q, st.kind, st.validity, project]);
+  }, [st.q, st.kind, st.validity, project, tick]);
   const memories = useMemo(() => (data?.nodes ?? []).filter((n) => !['task', 'pr', 'project'].includes(n.kind)), [data]);
   const sel = memories.find((n) => n.key === st.sel) ?? memories[0] ?? null;
   useEffect(() => {
@@ -68,8 +73,24 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
       <div className="act-head">
         <div className="cl-ttl"><b>Brain</b><span>{st.scope === 'proyecto' ? projectName(core.project, core.ws) : 'Todo Filigranas'} · {memories.length} {memories.length === 1 ? 'recuerdo' : 'recuerdos'}{data?.limited ? ' · vista limitada' : ''}</span></div>
         <label className="search-in" style={{ flex: 1, maxWidth: 320 }}><Icon n="search" /><input value={st.q} onChange={(e) => set({ ...st, q: e.currentTarget.value })} placeholder="Buscar en Brain" aria-label="Buscar en Brain" /></label>
+        <button className="cl-btn cl-sm" onClick={() => setForm({ draft: { id: null, version: null, global: st.scope === 'todo', task: null, kind: 'fact', title: '', body: '', source: 'Escrito en Brain', sourceTask: null, sourceRun: null, share: true, validUntil: null } })}><Icon n="plus" /> Nuevo</button>
         <Seg name="Vista" val={st.view} on={(v) => set({ ...st, view: v })} opts={[['atlas', 'Atlas'], ['lista', 'Lista']]} />
       </div>
+      {form && (
+        <form className="cl-brain-form" onSubmit={(e) => { e.preventDefault();
+          const d = form.draft; if (!d.title.trim() || !d.body.trim()) return;
+          brain.save(d.global ? null : core.project, d, true).then(() => { toast(d.id ? 'Recuerdo actualizado' : 'Recuerdo guardado'); setForm(null); setTick((n) => n + 1); }, (err) => pushOperationalError(String(err))); }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <select value={form.draft.kind} aria-label="Tipo" onChange={(e) => setForm({ draft: { ...form.draft, kind: e.currentTarget.value as BrainKind } })}>
+              {(['fact', 'decision', 'preference', 'constraint', 'evidence', 'outcome'] as BrainKind[]).map((k) => <option key={k} value={k}>{KIND[k][0]}</option>)}
+            </select>
+            <input style={{ flex: 1, minWidth: 200 }} value={form.draft.title} maxLength={160} placeholder="Título" aria-label="Título" onChange={(e) => setForm({ draft: { ...form.draft, title: e.currentTarget.value } })} />
+          </div>
+          <textarea rows={4} value={form.draft.body} maxLength={1200} placeholder="Contenido (hasta 1200 caracteres)" aria-label="Contenido" onChange={(e) => setForm({ draft: { ...form.draft, body: e.currentTarget.value } })} />
+          <input value={form.draft.source} maxLength={400} placeholder="Procedencia" aria-label="Procedencia" onChange={(e) => setForm({ draft: { ...form.draft, source: e.currentTarget.value } })} />
+          <div style={{ display: 'flex', gap: 8 }}><button type="submit" className="cl-btn cl-sm cl-primary">Guardar</button><button type="button" className="cl-btn cl-sm cl-ghost" onClick={() => setForm(null)}>Cancelar</button></div>
+        </form>
+      )}
       {error && <div className="notice" role="alert"><Icon n="warn" /><div className="cl-grow">No se pudo leer Brain.<small>{error}</small></div></div>}
       <div className="cl-split atlassplit">
         <div className="cl-pane cl-list">
@@ -89,6 +110,11 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
               <h2>{sel.title}</h2>
               {shown ? <div className="doc-md"><Markdown remarkPlugins={[remarkGfm]}>{shown.body}</Markdown></div> : sel.body && <p>{sel.body}</p>}
               {(shown?.source || sel.source) && <p className="cl-muted">Fuente: {shown?.source ?? sel.source}</p>}
+              {shown && !ro(st) && <div style={{ display: 'flex', gap: 8, margin: '8px 0' }}>
+                <button className="cl-btn cl-sm" onClick={() => setForm({ draft: { ...shown, id: shown.id, version: shown.version } })}>Editar</button>
+                <button className="cl-btn cl-sm cl-ghost" onClick={() => { if (!window.confirm(`¿Olvidar «${shown.title}»? Se archiva como sustituido.`) || shown.id == null || shown.version == null) return;
+                  brain.forget(shown.global ? null : core.project, shown.id, shown.version).then(() => { toast('Recuerdo olvidado'); setTick((n) => n + 1); }, (err) => pushOperationalError(String(err))); }}>Olvidar</button>
+              </div>}
               {shown && <p className="cl-muted cl-num">Versión {shown.version} · actualizado {new Date(shown.updated * 1000).toLocaleString('es-ES')}</p>}
             </div>
           )}

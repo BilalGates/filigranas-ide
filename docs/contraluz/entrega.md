@@ -61,3 +61,7 @@ Pendientes (no corregidas): CL-03, 04, 07–09, 11–13, 17, 21, 22, 24–26, 28
 Actualización: también CL-44, CL-45, CL-59 (Acerca de y estado de sonido) y CL-07 en lo que respecta al puente de estilos (el compositor real usa ahora las clases que el DOM compartido emite). CL-42 y CL-08 quedan abiertas: la primera exige capturas nativas y la segunda un renderer propio de mensajes por tipo de `CItem`.
 
 CL-08 (parcial): `ItemSkinContext` permite a Contraluz pintar mensajes de usuario y de agente con su gramática (burbuja, cabecera con medallón, cuerpo de lectura) sobre los mismos datos `CItem`; herramientas, comandos, cambios, planes y permisos siguen con el renderer común y su piel. Pendientes de la ficha: tabla de equivalencia completa por tipo, pliegues de artefacto y recibos.
+
+CL-08 completa en lo que Filigranas tiene: razonamiento (recibo), comandos y herramientas (filas de herramienta con salida), avisos (evento), usuario y agente. Los «artefactos» de Resonancia no existen en Filigranas y no se simulan. CL-29: Brain permite crear, editar y olvidar recuerdos (con confirmación) a través de `brain.save`/`brain.forget`.
+
+Siguen sin hacerse: paneles de terminal divididos (CL-21/22), Git Graph (CL-28), pestañas de la lente (CL-17) y las P2.

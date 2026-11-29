@@ -22,7 +22,7 @@ function skin({ it, agent, streaming, Prose }: ItemSkinProps): ReactNode | null 
     if (!text.trim() && !attachments.length) return null;
     return (
       <div className="turn u-turn">
-        {attachments.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>{attachments.map((a, i) => <span key={i} className="chip"><span>{a.name}</span></span>)}</div>}
+        {attachments.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>{attachments.map((a, i) => <span key={i} className="cl-chip"><span>{a.name}</span></span>)}</div>}
         <div className="u-bubble">{text}</div>
       </div>
     );
@@ -50,7 +50,7 @@ function skin({ it, agent, streaming, Prose }: ItemSkinProps): ReactNode | null 
     return (
       <details className="tools-d">
         <summary className="tool-row">{shape(it.status, bad)}<span>ejecutó</span><span className="obj" title={it.command}>$ {it.command}</span><span className="dur">{it.status === 'inProgress' ? '…' : bad ? `salida ${it.exitCode}` : 'ok'}</span></summary>
-        {it.aggregatedOutput && <figure className="code plate"><div className="c-body"><pre>{it.aggregatedOutput}</pre></div></figure>}
+        {it.aggregatedOutput && <figure className="cl-code plate"><div className="c-body"><pre>{it.aggregatedOutput}</pre></div></figure>}
       </details>
     );
   }

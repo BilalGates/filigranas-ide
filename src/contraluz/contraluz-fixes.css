@@ -172,3 +172,6 @@ html.vt-weave::view-transition-old(root) { animation: none; }
 .cl-root .tools-d > summary { list-style: none; cursor: pointer; }
 .cl-root .tools-d > summary::-webkit-details-marker { display: none; }
 .cl-root .receipt-d > summary { list-style: none; cursor: pointer; }
+
+.cl-root .cl-brain-form { display: grid; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--hair); background: var(--subtle); }
+.cl-root .cl-brain-form input, .cl-root .cl-brain-form select, .cl-root .cl-brain-form textarea { background: var(--content); border: 1px solid var(--hair); border-radius: 6px; padding: 6px 8px; color: var(--t1); font: inherit; }

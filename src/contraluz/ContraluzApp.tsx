@@ -15,6 +15,8 @@ import Settings from './Settings';
 import Workbench, { SessionTree, type Slot } from './Workbench';
 import { Tray, resyncTerminals, toggleTray, useTrayOpen, type Tool as LensTool } from './Tools';
 import Home from './Home';
+import { Palette, Attention } from './Palette';
+import { setPref } from './prefs';
 import { cue, soundClose, soundInit } from './sound';
 import { startMilestones } from './milestones';
 import Activity, { type ActView } from './Activity';
@@ -90,6 +92,8 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const [tool, setTool] = useState<LensTool>('archivos');
   useState(() => resyncTerminals());
   const [focus, setFocus] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const [attn, setAttn] = useState(false);
   const [actView, setActView] = useState<ActView>('trabajo');
   const [brainSt, setBrainSt] = useState<BrainState>(initialBrain);
   const explorer = focus ? null : dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
@@ -133,6 +137,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   // Atajos de destino (⌘1–⌘4, ⌘,) y Concentración (⌘⇧J).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((v) => !v); return; }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); setFocus((f) => !f); return; }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j' && dest === 'workbench') { e.preventDefault(); setSlot((v) => v === 'lente' ? null : 'lente'); return; }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
@@ -156,7 +161,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
         <div id="app">
           <div className={['win', 'zoomed', focus ? 'focus' : '', focused ? '' : 'blurred', 'd-' + dest].join(' ')} id="win" role="application" aria-label="Filigranas">
             <div className="win-light" aria-hidden="true" />
-            <Titlebar dest={dest} core={core} slot={slot} setSlot={setSlot} actView={actView} />
+            <Titlebar dest={dest} core={core} slot={slot} setSlot={setSlot} actView={actView} openPalette={() => setPalette(true)} toggleAttn={() => setAttn((v) => !v)} attnOpen={attn} />
             <Rail dest={dest} setDest={setDest} reduce={reduce} />
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
             <main className={`cl-main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
@@ -171,13 +176,17 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
             <Status />
           </div>
         </div>
-        <div id="layers" />
+        <div id="layers">
+          {palette && <Palette core={core} close={() => setPalette(false)} act={{ go: setDest, openTools: () => { setDest('workbench'); setSlot('lente'); }, toggleFocus: () => setFocus((f) => !f), toggleCalma: () => setPref('calma', !prefs.calma), toggleTheme: () => setPref('themePref', dark ? 'claro' : 'oscuro'), dark, calma: prefs.calma, focus }} />}
+          {attn && <Attention core={core} close={() => setAttn(false)} go={(t) => { core.select({ kind: 'session', sessionId: t.sessionId, project: t.project }); setDest('workbench'); }} />}
+        </div>
       </div>
     </div>
   );
 }
 
-function Titlebar({ dest, core, slot, setSlot, actView }: { dest: Dest; core: Core; slot: Slot; setSlot: (v: Slot) => void; actView: ActView }) {
+function Titlebar({ dest, core, slot, setSlot, actView, openPalette, toggleAttn, attnOpen }: { dest: Dest; core: Core; slot: Slot; setSlot: (v: Slot) => void; actView: ActView; openPalette: () => void; toggleAttn: () => void; attnOpen: boolean }) {
+  const attnN = core.catalog.filter((x) => x.status === 'esperando' || !!x.paused).length;
   const trayOpen = useTrayOpen();
   const name = projectName(core.project, core.ws);
   let crumb: ReactNode;
@@ -198,14 +207,14 @@ function Titlebar({ dest, core, slot, setSlot, actView }: { dest: Dest; core: Co
         </div>
       )}
       <div className="crumb" data-tauri-drag-region>{crumb}</div>
-      <button className="cl-search" aria-label="Buscar o ejecutar · ⌘K"><span className="slash" aria-hidden="true">/</span><span>Ir, buscar o ejecutar</span><span className="cl-kbd">⌘K</span></button>
+      <button className="cl-search" aria-label="Buscar o ejecutar · ⌘K" onClick={openPalette}><span className="slash" aria-hidden="true">/</span><span>Ir, buscar o ejecutar</span><span className="cl-kbd">⌘K</span></button>
       <div className="cl-tb-right" data-tauri-drag-region>
         {dest === 'workbench' && <>
           <HilosButton core={core} on={slot === 'hilos'} toggle={() => setSlot(slot === 'hilos' ? null : 'hilos')} />
           <button className={`ib ${slot === 'lente' ? 'cl-on' : ''}`} title="Herramientas · ⌘J" aria-pressed={slot === 'lente'} onClick={() => setSlot(slot === 'lente' ? null : 'lente')}><Icon n="lens" /><span className="hide-narrow">Herramientas</span></button>
           <button className={`ib ${trayOpen ? 'cl-on' : ''}`} aria-pressed={trayOpen} aria-label="Terminales" title="Terminales · ⌃`" onClick={() => core.project && toggleTray(core.project)}><Icon n="termtray" /></button>
         </>}
-        <button className="ib" aria-haspopup="dialog" aria-label="Atención"><Icon n="bell" /></button>
+        <button className={`ib ${attnOpen ? 'cl-on' : ''}`} aria-haspopup="dialog" aria-label={`Atención · ${attnN} elementos`} onClick={toggleAttn}><Icon n="bell" />{attnN > 0 && <span className="count">{attnN}</span>}</button>
       </div>
     </header>
   );

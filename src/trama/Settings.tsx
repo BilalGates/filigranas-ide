@@ -11,13 +11,14 @@ import { setFieldIntensity, setMotion, useMotion, type Motion } from './motion';
 import { Root } from './kit';
 import { setComposerSettings, useComposerSettings } from '../composerStore';
 import { ExtensionsManager } from './ExtensionsSettings';
+import InstructionsSettings from './InstructionsSettings';
 import { ROLE_NAMES, ROLE_ORDER } from './capabilityLabels';
 
 // Ajustes de Trama v2 con configuración real: cada opción indica dónde está
 // definida (global, proyecto o sesión). Lo que no existe en el núcleo no se
 // presenta como un control: se explica dónde se gestiona.
-type Section = 'modelos' | 'skills' | 'permisos' | 'presupuestos' | 'agentes' | 'compositor' | 'apariencia' | 'actualizaciones' | 'atajos';
-const SECS: [Section, string, string][] = [['modelos', 'cube', 'Modelos y herramientas'], ['skills', 'facets', 'Skills y reglas'], ['permisos', 'shield', 'Permisos'], ['presupuestos', 'coin', 'Presupuestos'], ['agentes', 'agent', 'Agentes'], ['compositor', 'wand', 'Compositor inteligente'], ['apariencia', 'sun', 'Movimiento y apariencia'], ['actualizaciones', 'download', 'Actualizaciones'], ['atajos', 'grid', 'Atajos']];
+type Section = 'instrucciones' | 'modelos' | 'skills' | 'permisos' | 'presupuestos' | 'agentes' | 'compositor' | 'apariencia' | 'actualizaciones' | 'atajos';
+const SECS: [Section, string, string][] = [['modelos', 'cube', 'Modelos y herramientas'], ['skills', 'facets', 'Skills y reglas'], ['instrucciones', 'facets', 'Instrucciones de agentes'], ['permisos', 'shield', 'Permisos'], ['presupuestos', 'coin', 'Presupuestos'], ['agentes', 'agent', 'Agentes'], ['compositor', 'wand', 'Compositor inteligente'], ['apariencia', 'sun', 'Movimiento y apariencia'], ['actualizaciones', 'download', 'Actualizaciones'], ['atajos', 'grid', 'Atajos']];
 const sc = (k: 'g' | 'p' | 's') => <span className={`scope ${k}`}>{{ g: 'global', p: 'proyecto', s: 'sesión' }[k]}</span>;
 
 export default function Settings({ agentSessions, project, projectName, tools, checking, autoUpdates, onRefreshTools, onLogin, usage, commands }: {
@@ -57,6 +58,7 @@ export default function Settings({ agentSessions, project, projectName, tools, c
             <p className="lead">Filigranas usa las CLI con su sesión habitual; no guarda tokens. El catálogo muestra el estado de las herramientas disponibles. El modelo de cada conversación se elige en su propio selector.</p>
             <Tools tools={tools} checking={checking} hidden={false} onRefresh={onRefreshTools} autoUpdates={autoUpdates} onLogin={onLogin} surface="settings" />
           </>}
+          {sec === 'instrucciones' && <InstructionsSettings key={project ?? 'global'} project={project} />}
           {sec === 'skills' && <SkillsSec project={project} scope={projectSkills ? project : null} />}
           {sec === 'permisos' && <>
             <h2 className="vt">Permisos</h2>

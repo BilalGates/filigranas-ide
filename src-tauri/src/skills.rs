@@ -18,6 +18,11 @@ const SKILLS: [&str; 7] = [
     include_str!("../resources/skills/xcode/SKILL.md"),
 ];
 
+/// Full compiled sources shared with the read-only Settings inspector.
+pub fn instruction_sources() -> Vec<(&'static str, &'static str, &'static str)> {
+    SKILLS.iter().filter_map(|text| metadata(text).map(|(name, description)| (name, description, *text))).collect()
+}
+
 fn metadata(skill: &str) -> Option<(&str, &str)> {
     let mut lines = skill.lines();
     if lines.next()? != "---" {

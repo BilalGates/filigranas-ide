@@ -45,6 +45,7 @@ mod runs;
 mod services;
 mod system_curl;
 mod skills;
+mod instructions;
 mod sysmon;
 mod tasks;
 mod tools;
@@ -227,6 +228,8 @@ pub fn run() {
             brain_links::brain_links,
             brain_links::brain_link_save,
             brain_links::brain_link_remove,
+            instructions::instructions_list,
+            instructions::instructions_read,
             skills::skills_list,
             skills::skills_rule_status,
             skills::skills_assignments,

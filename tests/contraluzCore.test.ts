@@ -115,3 +115,23 @@ test('el algoritmo de capacidad pliega el explorador y luego pasa el panel a tod
   const w = resolveLayout({ ...base, width: 1440, slot: 'lente', slotW: 9999 });
   assert.ok(w.slotW <= 1440 - 48 - 248 - 6 - 440, 'el panel nunca roba el espacio mínimo de la conversación');
 });
+
+import { streamJournal } from '../src/streamJournal.ts';
+
+test('el búfer de streaming retiene solo lo no persistido mientras la conversación está desmontada', () => {
+  streamJournal.clear();
+  streamJournal.record(1, { type: 'stream_event', n: 0 });
+  assert.equal(streamJournal.size(1), 0, 'montada: no retiene');
+  streamJournal.detach(1);
+  streamJournal.record(1, { type: 'stream_event', n: 1 });
+  streamJournal.record(1, { type: 'stream_event', n: 2 });
+  streamJournal.record(1, { type: 'control_request', request_id: 'x' });
+  assert.equal(streamJournal.size(1), 2, 'los permisos van por su diario');
+  // Un mensaje completo ya está en el historial: se descarta lo anterior.
+  streamJournal.record(1, { type: 'assistant' });
+  streamJournal.record(1, { type: 'stream_event', n: 3 });
+  assert.deepEqual(streamJournal.attach(1).map((m) => m.n), [3]);
+  assert.equal(streamJournal.size(1), 0, 'al montarse deja de retener');
+  streamJournal.record(1, { type: 'stream_event', n: 4 });
+  assert.equal(streamJournal.size(1), 0);
+});

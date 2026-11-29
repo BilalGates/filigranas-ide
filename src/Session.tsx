@@ -4,6 +4,7 @@ import { localMessageId, mergeLateHistory, withoutMessage } from './localMessage
 import { userMessageParts } from './chatAttachments';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { permissionJournal } from './permissionJournal';
+import { streamJournal } from './streamJournal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { sessions, type AcpOption, type Change, type CItem, type ChatAttachment, type Decision, type DiffTarget, type Session as SessionInfo, type SessionEvent } from './ipc';
@@ -298,7 +299,7 @@ export default function Session({ session, project, hidden, switching, providerS
         setPending((p) => p.some((x) => x.requestId === ask.requestId) ? p : [...p, ask]);
       }
     }, () => {});
-    const unlisten = listen<SessionEvent>('session', ({ payload: { id, msg } }) => {
+    const handleEvent = ({ payload: { id, msg } }: { payload: SessionEvent }) => {
       if (id !== session.id) return;
       if ((msg.type === 'control_request' && replayed.has(String(msg.request_id))) || (msg.type === 'permission' && replayed.has(String(msg.requestId)))) return;
       switch (msg.type) {
@@ -463,8 +464,12 @@ export default function Session({ session, project, hidden, switching, providerS
           setPending([]);
           break;
       }
-    });
+    };
+    // Texto en curso que llegó mientras la conversación no estaba montada (cambio de interfaz).
+    streamJournal.attach(session.id).forEach((msg) => handleEvent({ payload: { id: session.id, msg } }));
+    const unlisten = listen<SessionEvent>('session', handleEvent);
     return () => {
+      streamJournal.detach(session.id);
       reconciled = false;
       unlisten.then((off) => off());
     };

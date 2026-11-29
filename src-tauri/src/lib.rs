@@ -334,6 +334,7 @@ pub fn run() {
             codex::coordinator_send,
             codex::coordinator_interrupt,
             codex::coordinator_respond,
+            codex::coordinator_pending_approvals,
             codex::codex_rate_limits,
             codex::codex_pin_model,
             work::work_current,

@@ -89,6 +89,8 @@ struct Shared {
     turns: HashMap<String, String>,
     /// Peticiones de aprobación sin responder (id JSON serializado).
     approvals: HashMap<String,String>,
+    /// Evento de cada aprobación pendiente tal y como lo vio la interfaz (para rehidratarla).
+    approval_events: HashMap<String,Value>,
     /// Paths announced by the provider before a patch approval; never diffs.
     patch_paths: HashMap<String, Vec<String>>,
     /// Hilos internos (p. ej. Larry) cuyos avisos espera el núcleo.
@@ -499,11 +501,14 @@ impl Codex {
                         "turn/completed" => {
                             sh.turns.remove(&thread);
                             sh.approvals.retain(|_,owner|owner!=&thread);
+                            let live: HashSet<String> = sh.approvals.keys().cloned().collect();
+                            sh.approval_events.retain(|key,_| live.contains(key));
                             sh.patch_paths.retain(|key,_| !key.starts_with(&format!("{thread}:")));
                         }
                         // Resuelta por otra vía (p. ej. turno interrumpido).
                         "serverRequest/resolved" => {
                             sh.approvals.remove(&params["requestId"].to_string());
+                            sh.approval_events.remove(&params["requestId"].to_string());
                         }
                         _ => {}
                     }
@@ -578,6 +583,7 @@ impl Codex {
                                 params["origin"] = json!(origin);
                                 if let Some(reason) = reason { params["reason"] = json!(reason); }
                                 sh.approvals.insert(id.to_string(),thread.clone());
+                                sh.approval_events.insert(id.to_string(), json!({ "method": method, "params": params, "requestId": id }));
                                 Event { method, params, request_id: Some(id) }
                             }
                         }
@@ -1117,9 +1123,15 @@ pub fn coordinator_respond(app: AppHandle, state: State<AppState>, request_id: V
         return Err("decisión no válida".into());
     }
     let key=request_id.to_string();
-    let thread=state.codex.shared.lock().map_err(err)?.approvals.remove(&key).ok_or("esa petición ya no está pendiente")?;
+    let (thread,event)={
+        let mut sh=state.codex.shared.lock().map_err(err)?;
+        let thread=sh.approvals.remove(&key).ok_or("esa petición ya no está pendiente")?;
+        (thread,sh.approval_events.remove(&key))
+    };
     if let Err(error)=state.codex.rpc(&app)?.respond(request_id,json!({"decision":decision})) {
-        state.codex.shared.lock().map_err(err)?.approvals.insert(key,thread);
+        let mut sh=state.codex.shared.lock().map_err(err)?;
+        sh.approvals.insert(key.clone(),thread);
+        if let Some(event)=event { sh.approval_events.insert(key,event); }
         return Err(error);
     }
     let waiting=state.codex.shared.lock().map_err(err)?.approvals.values().any(|owner|owner==&thread);
@@ -1128,6 +1140,19 @@ pub fn coordinator_respond(app: AppHandle, state: State<AppState>, request_id: V
         Ok(())
     });
     Ok(())
+}
+
+/// Aprobaciones del PM de Codex sin contestar en un hilo, con el formato del evento
+/// que recibió la interfaz. Solo lectura: contestar sigue siendo `coordinator_respond`.
+fn approvals_of(approvals: &HashMap<String,String>, events: &HashMap<String,Value>, thread: &str) -> Vec<Value> {
+    let mut keys: Vec<&String> = approvals.iter().filter(|(_, owner)| owner.as_str() == thread).map(|(k, _)| k).collect();
+    keys.sort();
+    keys.into_iter().filter_map(|k| events.get(k).cloned()).collect()
+}
+
+#[tauri::command]
+pub fn coordinator_pending_approvals(state: State<AppState>, thread: String) -> Vec<Value> {
+    state.codex.shared.lock().map(|sh| approvals_of(&sh.approvals, &sh.approval_events, &thread)).unwrap_or_default()
 }
 
 /// Lee la cuota de la cuenta sin abrir ni crear una conversación.
@@ -1154,6 +1179,20 @@ fn read_rate_limits(rpc: &Rpc) -> CmdResult<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn approvals_of_lists_only_pending_events_of_that_thread() {
+        let mut approvals = HashMap::new();
+        let mut events = HashMap::new();
+        for (key, thread) in [("1", "t1"), ("2", "t1"), ("3", "t2")] {
+            approvals.insert(key.to_string(), thread.to_string());
+            events.insert(key.to_string(), json!({ "method": "item/commandExecution/requestApproval", "requestId": key.parse::<i64>().unwrap() }));
+        }
+        approvals.insert("4".into(), "t1".into()); // sin evento guardado: no se ofrece
+        let list = approvals_of(&approvals, &events, "t1");
+        assert_eq!(list.iter().map(|e| e["requestId"].as_i64().unwrap()).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(approvals_of(&approvals, &events, "otro").is_empty());
+    }
+
     use super::*;
     use crate::rpc::tests::{fake, write};
 

@@ -5,6 +5,8 @@
  * recupere las peticiones que llegaron antes. Solo guarda la petición original;
  * la decisión sigue pasando por `sessions.respond`.
  */
+import { streamJournal } from './streamJournal.ts';
+
 type Msg = { type?: string; request_id?: unknown; requestId?: unknown; [k: string]: unknown };
 
 const bySession = new Map<number, Map<string, Msg>>();
@@ -44,7 +46,7 @@ export async function startPermissionJournal() {
   started = true;
   const { listen } = await import('@tauri-apps/api/event');
   await listen<{ id: number; msg: Msg }>('session', ({ payload }) => {
-    if (payload && typeof payload.id === 'number' && payload.msg) permissionJournal.record(payload.id, payload.msg);
+    if (payload && typeof payload.id === 'number' && payload.msg) { permissionJournal.record(payload.id, payload.msg); streamJournal.record(payload.id, payload.msg); }
   });
 }
 

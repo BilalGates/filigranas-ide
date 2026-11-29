@@ -24,7 +24,7 @@ export type ActView = 'trabajo' | 'cambios';
 export default function Activity({ core, view, setView }: { core: Core; view: ActView; setView: (v: ActView) => void }) {
   const project = core.project;
   const [flow, setFlow] = useState<TaskFlow | null>(null);
-  const [rep, setRep] = useState<'lista' | 'crono'>('lista');
+  const [rep, setRep] = useState<'flujo' | 'lista' | 'crono'>('flujo');
   const [cview, setCview] = useState<'archivos' | 'historial'>('archivos');
   const [sel, setSel] = useState<number | null>(null);
   useEffect(() => {
@@ -56,7 +56,7 @@ export default function Activity({ core, view, setView }: { core: Core; view: Ac
           <button className={view === 'cambios' ? 'cl-on' : ''} role="tab" aria-selected={view === 'cambios'} onClick={() => setView('cambios')}>Cambios</button>
         </div>
         {view === 'trabajo'
-          ? <Seg name="Representación" val={rep} on={setRep} opts={[['lista', 'Lista'], ['crono', 'Cronología']]} />
+          ? <Seg name="Representación" val={rep} on={setRep} opts={[['flujo', 'Flujo'], ['lista', 'Lista'], ['crono', 'Cronología']]} />
           : <Seg name="Representación" val={cview} on={setCview} opts={[['archivos', 'Archivos'], ['historial', 'Historial']]} />}
       </div>
       {view === 'trabajo' ? (
@@ -64,7 +64,7 @@ export default function Activity({ core, view, setView }: { core: Core; view: Ac
           <div className="cl-pane cl-list" id="worklist">
             {!flow && <div className="skeleton" style={{ width: '60%', margin: 12 }} />}
             {flow && !list.length && <div className="cl-empty" style={{ padding: 24 }}><p>Este proyecto aún no tiene tareas. El Project Manager las propone desde el Workbench.</p></div>}
-            {rep === 'lista' ? (['Requiere intervención', 'En curso', 'En espera', 'Cerradas'] as Group[]).map((g) => {
+            {rep === 'flujo' ? <FlowView flow={flow} current={current?.id ?? null} select={setSel} /> : rep === 'lista' ? (['Requiere intervención', 'En curso', 'En espera', 'Cerradas'] as Group[]).map((g) => {
               const ts = list.filter((t) => groupOf(t) === g); if (!ts.length) return null;
               return <div key={g}><div className="exp-sect" style={{ paddingLeft: 10 }}>{g}<span className="cl-num">{ts.length}</span></div>
                 {ts.map((t) => <button key={t.id} className={`task ${current?.id === t.id ? 'cl-sel' : ''}`} aria-current={current?.id === t.id} onClick={() => setSel(t.id)}>
@@ -135,5 +135,32 @@ function Changes({ core, cview }: { core: Core; cview: 'archivos' | 'historial' 
         <div className="cl-pane detail cl-review-diff">{cview === 'archivos' && selected && <Diff project={project} change={selected} />}</div>
       </div>
     </>
+  );
+}
+
+/** Flujo: filas = quién trabaja, eje = hora real, barras = ejecuciones, hilos = dependencias. */
+function FlowView({ flow, current, select }: { flow: TaskFlow | null; current: number | null; select: (id: number) => void }) {
+  if (!flow) return null;
+  const runs = Object.entries(flow.runs).flatMap(([id, rs]) => rs.map((r) => ({ id: Number(id), r })));
+  if (!runs.length) return <div className="cl-empty" style={{ padding: 24 }}><p>Aún no hay ejecuciones que dibujar. Cada una aparecerá como un hilo en la fila de su agente.</p></div>;
+  const lanes = [...new Set(runs.map((x) => x.r.provider))];
+  const t0 = Math.min(...runs.map((x) => x.r.startedMs)); const now = Date.now();
+  const t1 = Math.max(now, ...runs.map((x) => x.r.startedMs + (x.r.durationMs ?? 0)));
+  const W = 900, LW = 150, RH = 54, H = 56 + lanes.length * RH, span = Math.max(1, t1 - t0);
+  const X = (t: number) => LW + ((t - t0) / span) * (W - LW - 20);
+  const pos = new Map<number, [number, number]>();
+  runs.forEach(({ id, r }) => { if (!pos.has(id)) pos.set(id, [X(r.startedMs), 40 + lanes.indexOf(r.provider) * RH + RH / 2]); });
+  return (
+    <div id="flowwrap" style={{ overflow: 'auto', padding: 12 }}>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 640 }} role="img" aria-label="Flujo del trabajo por agente">
+        {lanes.map((l, i) => <g key={l}><text x={12} y={40 + i * RH + RH / 2 + 4} style={{ fill: 'var(--t2)', fontSize: 12 }}>{providerName(l)}</text>
+          <path d={`M${LW} ${40 + i * RH + RH / 2}H${W - 10}`} stroke="var(--hair)" strokeDasharray="2 4" /></g>)}
+        {flow.tasks.flatMap((t) => t.dependencies.map((d) => { const a = pos.get(d), b = pos.get(t.id); return a && b ? <path key={`${d}-${t.id}`} d={`M${a[0]} ${a[1]}C${a[0] + 40} ${a[1]},${b[0] - 40} ${b[1]},${b[0]} ${b[1]}`} fill="none" stroke="var(--t1)" strokeOpacity=".35" /> : null; }))}
+        {runs.map(({ id, r }) => { const x = X(r.startedMs), y = 40 + lanes.indexOf(r.provider) * RH + RH / 2; const w = Math.max(8, X(r.startedMs + (r.durationMs ?? now - r.startedMs)) - x); const on = id === current;
+          return <g key={r.id} onClick={() => select(id)} style={{ cursor: 'pointer' }}><rect x={x} y={y - 7} width={w} height={14} rx={7} fill={r.error ? 'var(--danger)' : 'var(--t1)'} fillOpacity={on ? .9 : .5} stroke="var(--t1)" strokeOpacity={on ? 1 : 0} />
+            <title>T-{id} · {r.outcome}</title></g>; })}
+        <path d={`M${X(now)} 28V${H - 8}`} stroke="var(--t1)" strokeDasharray="3 3" /><text x={X(now) + 4} y={24} style={{ fill: 'var(--t2)', fontSize: 11 }}>ahora</text>
+      </svg>
+    </div>
   );
 }

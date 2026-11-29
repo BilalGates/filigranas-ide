@@ -179,7 +179,8 @@ export class Ambient {
     if (document.hidden || !this.dynamic()) return;
     if (t - this.last >= 1000 / this.fps) {
       const dt = Math.min(90, t - (this.last || t)); this.last = t;
-      this.shuttles.forEach((sh) => { sh.x += sh.v * dt; if (sh.x > this.w + 60) sh.x = -60; });
+      const speed = this.rushUntil > t ? 6 : 1;
+      this.shuttles.forEach((sh) => { sh.x += sh.v * dt * speed; if (sh.x > this.w + 60) sh.x = -60; });
       this.frame(t);
     }
     this.raf = requestAnimationFrame(this.tick);
@@ -245,6 +246,10 @@ export class Ambient {
     if (!this.selRaf && this.dynamic() && this.cfg.frame && !document.hidden) this.selRaf = requestAnimationFrame(this.selvageTick);
   }
   private selvageStop() { cancelAnimationFrame(this.selRaf); this.selRaf = 0; }
+
+  /** Easter egg: escribir «telar» acelera las lanzaderas un instante. */
+  rush() { this.rushUntil = performance.now() + 2200; this.start(); }
+  private rushUntil = 0;
 
   /** Easter egg de Inicio: otro tejido (solo cambia el fondo). */
   reweave() { SEED++; this.update(this.cfg, true); this.frame(performance.now()); }

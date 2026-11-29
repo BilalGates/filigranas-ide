@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import AppearancePicker from '../AppearancePicker';
 import { setMx, setPref, usePrefs, type Atmos, type Intensity, type ThemePref } from './prefs';
+import { toast } from './toast';
+import { useRef } from 'react';
 import { CUES, cueTest, soundInit, soundSuspend, soundVolume } from './sound';
 
 export function Seg<T extends string>({ name, opts, val, on }: { name: string; opts: [T, string][]; val: T; on: (v: T) => void }) {
@@ -18,6 +20,7 @@ export const Row = ({ l, h, children }: { l: string; h?: ReactNode; children: Re
 /** Ajustes de Contraluz. Bloque 2: apariencia; el resto llega en el bloque 7. */
 export default function Settings() {
   const p = usePrefs();
+  const serial = useRef(0);
   return (
     <div className="cl-home"><div className="set-in">
       <h2>General y apariencia</h2>
@@ -65,6 +68,7 @@ export default function Settings() {
           {Object.entries(CUES).filter(([k]) => k !== 'secreto').map(([k, c]) => <button key={k} title={c.d} disabled={!p.mx.sound} onClick={() => { soundInit(); cueTest(k); }}>{c.l}</button>)}
         </div>
       </Row>
+      <div className="p4-plate" onClick={() => { serial.current++; if (serial.current === 5) { serial.current = 0; toast('Weniger, aber besser.'); } }}>Filigranas · modelo FG-4 · nº 0332 · diseñado en el telar</div>
       <h2>Atajos</h2>
       <Row l="Destinos"><span className="cl-mono">⌘1 – ⌘4 · ⌘,</span></Row>
       <Row l="Herramientas"><span className="cl-mono">⌘J</span></Row>

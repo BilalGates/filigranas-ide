@@ -16,6 +16,7 @@ import Workbench, { SessionTree, type Slot } from './Workbench';
 import { Tray, resyncTerminals, toggleTray, useTrayOpen, type Tool as LensTool } from './Tools';
 import Home from './Home';
 import { Palette, Attention } from './Palette';
+import { toast, useToasts } from './toast';
 import { setPref } from './prefs';
 import { cue, soundClose, soundInit } from './sound';
 import { startMilestones } from './milestones';
@@ -131,6 +132,21 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
     document.addEventListener('keydown', unlock, true);
     return () => { stop(); document.removeEventListener('pointerdown', unlock, true); document.removeEventListener('keydown', unlock, true); soundClose(); };
   }, []);
+  // Sorpresa: escribir «telar» fuera de un campo acelera las lanzaderas un instante.
+  useEffect(() => {
+    let typed = '';
+    const on = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.matches?.('input, textarea, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
+      typed = (typed + e.key.toLowerCase()).slice(-5);
+      if (typed === 'telar') { typed = ''; ambient.current?.rush(); }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, []);
+  const toasts = useToasts();
+  const focusSeen = useRef(false);
+  useEffect(() => { if (!focusSeen.current) { focusSeen.current = true; return; } toast(focus ? 'Concentración · ⌘⇧J para restaurar' : 'Distribución restaurada'); }, [focus]);
   const firstDest = useRef(true);
   useEffect(() => { if (firstDest.current) { firstDest.current = false; return; } cue('nav'); }, [dest]);
 
@@ -175,6 +191,9 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
             </main>
             <Status />
           </div>
+        </div>
+        <div className="toasts" aria-live="polite" style={{ position: 'fixed', bottom: 40, left: '50%', transform: 'translateX(-50%)', zIndex: 60 }}>
+          {toasts.map((t) => <div key={t.id} className="cl-toast"><StateShape st="ok" /><span>{t.text}</span></div>)}
         </div>
         <div id="layers">
           {palette && <Palette core={core} close={() => setPalette(false)} act={{ go: setDest, openTools: () => { setDest('workbench'); setSlot('lente'); }, toggleFocus: () => setFocus((f) => !f), toggleCalma: () => setPref('calma', !prefs.calma), toggleTheme: () => setPref('themePref', dark ? 'claro' : 'oscuro'), dark, calma: prefs.calma, focus }} />}

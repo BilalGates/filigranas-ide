@@ -247,6 +247,19 @@ export const Iso = () => (
 
 /** Hilos: trabajo paralelo del proyecto, agrupado por lo que pide de ti. */
 function Hilos({ core, close }: { core: Core; close: () => void }) {
+  const [compose, setCompose] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [agent, setAgent] = useState<'claude' | 'codex' | 'agy'>('claude');
+  const [busy, setBusy] = useState(false);
+  // Encargo paralelo: crea la sesión y envía el encargo escrito; el hilo activo no cambia.
+  const launch = () => {
+    if (!core.project || !draft.trim() || busy) return;
+    setBusy(true);
+    sessionsApi.create(core.project, agent).then((n) => {
+      if (n.notice) pushOperationalError(n.notice);
+      return sessionsApi.send(n.id, draft.trim(), null, null, [], n.engine).then(() => { setDraft(''); setCompose(false); core.refreshCatalog(); });
+    }).catch((e) => pushOperationalError(String(e))).finally(() => setBusy(false));
+  };
   const [open, setOpen] = useState<Record<number, boolean>>({});
   const [finOpen, setFinOpen] = useState(false);
   const [pending, setPending] = useState<Record<number, boolean>>({});
@@ -319,10 +332,24 @@ function Hilos({ core, close }: { core: Core; close: () => void }) {
     <div className="hilos" id="hilos">
       <div className="h-head">
         <div className="h-title"><h2>Hilos</h2><span className="h-sum">{groups.decide.length ? <><b>{count.decide}</b> · </> : null}{count.run}</span></div>
-        <NewSessionButton core={core} />
+        <button className="ib" aria-label="Nuevo hilo" title="Nuevo hilo" onClick={() => setCompose(!compose)}><Icon n="plus" /></button>
         <button className="ib" aria-label="Cerrar Hilos" title="Cerrar · ⌘⇧H" onClick={close}><Icon n="x" /></button>
       </div>
       <div className="h-body" id="hilos-body">
+        {compose && (
+          <form className="hnew" onSubmit={(e) => { e.preventDefault(); launch(); }}>
+            <label className="sr" htmlFor="hilonew">Describe el nuevo encargo</label>
+            <textarea id="hilonew" rows={2} value={draft} autoFocus onChange={(e) => setDraft(e.currentTarget.value)} placeholder={`Describe el encargo. Empieza en ${projectName(core.project, core.ws)} sin cambiar de conversación.`} />
+            <div className="hnew-b">
+              <div className="cl-seg cl-sm" role="radiogroup" aria-label="Agente">
+                {([['claude', 'Claude'], ['codex', 'Codex'], ['agy', 'Antigravity']] as const).map(([k, l]) => <button type="button" key={k} role="radio" aria-checked={agent === k} className={agent === k ? 'cl-on' : ''} onClick={() => setAgent(k)}>{l}</button>)}
+              </div>
+              <span className="cl-grow" />
+              <button type="button" className="cl-btn cl-sm cl-ghost" onClick={() => setCompose(false)}>Cancelar</button>
+              <button className="cl-btn cl-sm cl-primary" disabled={!draft.trim() || busy}>Empezar</button>
+            </div>
+          </form>
+        )}
         {!roots.length && (
           <div className="h-empty"><h3>Ningún hilo en {projectName(core.project, core.ws)}</h3>
             <p>Un hilo es un encargo con su propia conversación. Los demás siguen trabajando mientras empiezas otro.</p>

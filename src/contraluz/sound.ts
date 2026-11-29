@@ -6,8 +6,8 @@
 import { getPrefs } from './prefs';
 
 type Opts = { key?: string; off?: boolean; close?: boolean };
-const SND: { ac: AudioContext | null; master: GainNode | null; noise: AudioBuffer | null; last: Record<string, number>; lastAny: number; lastHito: number; keys: Set<string> } =
-  { ac: null, master: null, noise: null, last: {}, lastAny: 0, lastHito: 0, keys: new Set() };
+const SND: { an: AnalyserNode | null; ac: AudioContext | null; master: GainNode | null; noise: AudioBuffer | null; last: Record<string, number>; lastAny: number; lastHito: number; keys: Set<string> } =
+  { an: null, ac: null, master: null, noise: null, last: {}, lastAny: 0, lastHito: 0, keys: new Set() };
 
 const vol = () => Math.pow(getPrefs().mx.vol, 1.6) * .9;
 const ready = () => { const m = getPrefs().mx; return !!(SND.ac && m.sound && !m.mute && m.vol > 0); };
@@ -18,15 +18,17 @@ export function soundInit() {
   const ac = SND.ac = new AC();
   const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = .003; comp.release.value = .12;
   SND.master = ac.createGain(); SND.master.gain.value = vol();
-  SND.master.connect(comp); comp.connect(ac.destination);
+  const an = ac.createAnalyser(); an.fftSize = 1024; SND.an = an;
+  SND.master.connect(comp); comp.connect(an); an.connect(ac.destination);
   const len = ac.sampleRate; const b = ac.createBuffer(1, len, ac.sampleRate); const d = b.getChannelData(0); let seed = 12345;
   for (let i = 0; i < len; i++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; d[i] = seed / 0x3fffffff - 1; }
   SND.noise = b; return ac;
 }
 export function soundVolume() { if (SND.master && SND.ac) SND.master.gain.setTargetAtTime(getPrefs().mx.mute ? 0 : vol(), SND.ac.currentTime, .03); }
+export const soundAnalyser = () => SND.an;
 export function soundSuspend() { void SND.ac?.suspend(); }
 /** Libera el contexto de audio al desmontar Contraluz. */
-export function soundClose() { void SND.ac?.close(); SND.ac = null; SND.master = null; SND.noise = null; }
+export function soundClose() { void SND.ac?.close(); SND.ac = null; SND.an = null; SND.master = null; SND.noise = null; }
 
 function out(pan: number): AudioNode { const ac = SND.ac!; if (!pan) return SND.master!; const p = ac.createStereoPanner(); p.pan.value = pan; p.connect(SND.master!); return p; }
 function envGain(t: number, peak: number, a: number, d: number, dest: AudioNode) { const g = SND.ac!.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); g.connect(dest); return g; }

@@ -8,7 +8,7 @@ import { tools as toolsApi, type Tool as CliTool } from '../ipc';
 import { useProviderQuota } from '../usageStore';
 import { openTerminal } from './Tools';
 import type { Core } from './core';
-import { CUES, cue, cueTest, soundInit, soundSuspend, soundVolume } from './sound';
+import { CUES, cue, cueTest, soundAnalyser, soundInit, soundSuspend, soundVolume } from './sound';
 
 export function Seg<T extends string>({ name, opts, val, on }: { name: string; opts: [T, string][]; val: T; on: (v: T) => void }) {
   return (
@@ -94,6 +94,30 @@ function InstrumentPanel({ running }: { running: number }) {
   );
 }
 
+/** Osciloscopio del laboratorio: dibuja la señal real de salida mientras haya sonido. Los demos no cuentan como hitos. */
+function Scope() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current; if (!c) return;
+    let raf = 0; const dpr = Math.min(2, devicePixelRatio || 1);
+    c.width = 320 * dpr; c.height = 64 * dpr;
+    const g = c.getContext('2d')!; g.scale(dpr, dpr);
+    const css = getComputedStyle(c); const ink = css.getPropertyValue('--t1').trim() || '#ddd';
+    const buf = new Uint8Array(1024);
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      g.clearRect(0, 0, 320, 64);
+      g.strokeStyle = ink; g.globalAlpha = .25; g.beginPath(); g.moveTo(0, 32); g.lineTo(320, 32); g.stroke(); g.globalAlpha = 1;
+      const an = soundAnalyser(); if (!an || document.hidden) return;
+      an.getByteTimeDomainData(buf);
+      g.beginPath(); for (let i = 0; i < 320; i++) { const v = buf[Math.floor((i / 320) * buf.length)] / 128 - 1; if (i) g.lineTo(i, 32 + v * 28); else g.moveTo(i, 32 + v * 28); } g.stroke();
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return <canvas ref={ref} aria-label="Osciloscopio de la salida" role="img" style={{ width: 320, height: 64, borderRadius: 8, background: 'var(--recess)', boxShadow: 'inset 0 1px 2.5px rgba(0,0,0,.12)' }} />;
+}
+
 /** Ajustes de Contraluz. Bloque 2: apariencia; el resto llega en el bloque 7. */
 export default function Settings({ running = 0, core }: { running?: number; core?: Core }) {
   const p = usePrefs();
@@ -130,6 +154,7 @@ export default function Settings({ running = 0, core }: { running?: number; core
         <input type="range" min={0} max={1} step={0.05} value={p.mx.vol} aria-label="Volumen" disabled={!p.mx.sound}
           onChange={(e) => { setMx({ vol: Number(e.currentTarget.value) }); soundVolume(); }} />
       </Row>
+      <Row l="Osciloscopio" h="Señal real de salida; los demos no crean tareas ni cuentan como hitos."><Scope /></Row>
       <Row l="Probar" h="Escucha cada material.">
         <div className="cl-seg" role="group" aria-label="Probar sonidos" style={{ flexWrap: 'wrap' }}>
           {Object.entries(CUES).filter(([k]) => k !== 'secreto' || p.secret).map(([k, c]) => <button key={k} title={c.d} disabled={!p.mx.sound} onClick={() => { soundInit(); cueTest(k); }}>{c.l}</button>)}

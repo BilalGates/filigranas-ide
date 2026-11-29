@@ -61,7 +61,12 @@ export function Tray({ core }: { core: Core }) {
   const mine = tabs.filter((t) => t.project === project);
   const active = mine.find((t) => t.id === selected[project ?? '']) ?? mine[0];
   const [confirm, setConfirm] = useState<number | null>(null);
+  // Panel dividido: la pestaña activa y la siguiente (o anterior) a la vez, lado a lado.
+  const [split, setSplit] = useState(false);
   if (!project) return null;
+  const activeIdx = active ? mine.indexOf(active) : -1;
+  const partner = split && mine.length > 1 ? mine[activeIdx + 1] ?? mine[activeIdx - 1] : undefined;
+  const visible = new Set([active?.id, partner?.id]);
   const close = (id: number) => {
     const rest = tabs.filter((t) => t.id !== id);
     const left = rest.filter((t) => t.project === project);
@@ -89,17 +94,18 @@ export function Tray({ core }: { core: Core }) {
         </div>
         <button className="ib" aria-label="Nueva terminal" title="Nueva terminal" onClick={() => openTerminal(project)}><Icon n="plus" /></button>
         <span className="cl-grow" />
+        <button className={`ib ${split ? 'cl-on' : ''}`} aria-pressed={split} aria-label="Dividir panel" title="Dividir panel: dos terminales a la vez" disabled={mine.length < 2} onClick={() => setSplit(!split)}><Icon n="splitv" /></button>
         <button className="ib" aria-label="Ocultar terminales" title="Ocultar · ⌃`" onClick={() => toggleTray(project)}><Icon n="hide" /></button>
       </div>
       {confirm != null && (
         <div className="tray-confirm" role="alertdialog" aria-label="Confirmar cierre"><StateShape st="perm" /><span>Cerrar la terminal termina su proceso.</span><span className="cl-grow" />
           <button className="cl-btn cl-sm cl-ghost" onClick={() => setConfirm(null)}>Cancelar</button><button className="cl-btn cl-sm cl-primary" onClick={() => close(confirm)}>Cerrar terminal</button></div>
       )}
-      <div className="tray-body dir-row">
+      <div className={`tray-body dir-row ${partner ? 'cl-split' : ''}`}>
         {/* Todas las pestañas del proceso siguen montadas: ocultas no se cierran. */}
         {tabs.map((t) => (
           <Terminal key={t.id} keepKey={`t${t.id}`} project={t.project} agentSession={t.session ?? null} initial={t.initial}
-            hidden={t.project !== project || t.id !== active?.id} palette={palette} className="cl-term cl-term" />
+            hidden={t.project !== project || !visible.has(t.id)} palette={palette} className={`cl-term ${partner && visible.has(t.id) ? (t.id === active?.id ? 'cl-pane-a' : 'cl-pane-b') : ''}`} />
         ))}
         {!mine.length && <div className="tray-empty"><p>No hay terminales en {projectName(project, core.ws)}.</p><button className="cl-btn cl-sm" onClick={() => openTerminal(project)}><Icon n="plus" /> Nueva terminal</button></div>}
       </div>
@@ -148,14 +154,32 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
 function Files({ core }: { core: Core }) {
   const s = core.session;
   const root = s?.worktree ?? core.project ?? '';
+  // Pestañas de archivos abiertos, con retorno exacto al árbol.
+  const [tabs, setTabs] = useState<string[]>([]);
   const [file, setFile] = useState<string | null>(null);
-  useEffect(() => setFile(null), [root]);
+  useEffect(() => { setTabs([]); setFile(null); }, [root]);
+  const open = (path: string) => { setTabs((t) => t.includes(path) ? t : [...t, path]); setFile(path); };
+  const close = (path: string) => {
+    setTabs((t) => { const next = t.filter((x) => x !== path); if (file === path) setFile(next[next.length - 1] ?? null); return next; });
+  };
   if (!root) return null;
+  const name = (p: string) => p.split('/').pop() ?? p;
   return (
-    <div className="cl-files">
-      <div className="cl-files-tree"><FileTree root={root} selected={file} onOpen={setFile} /></div>
-      <div className="cl-files-ed">{file ? <Editor path={file} root={root} session={s?.worktree ? s.id : null} onError={(m) => pushOperationalError(m)} />
-        : <div className="cl-empty cl-center"><p>Elige un archivo del árbol.</p></div>}</div>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <div className="cl-tabs" role="tablist" aria-label="Archivos abiertos" style={{ display: 'flex', gap: 2, padding: '4px 8px', overflow: 'auto' }}>
+        <button className={`cl-tab ${file == null ? 'cl-on' : ''}`} role="tab" aria-selected={file == null} onClick={() => setFile(null)}><Icon n="folder" /><span className="cl-n">Proyecto</span></button>
+        {tabs.map((t) => (
+          <div key={t} className={`cl-tab ${file === t ? 'cl-on' : ''}`} role="tab" aria-selected={file === t} tabIndex={0} title={t} onClick={() => setFile(t)}>
+            <span className="cl-n">{name(t)}</span>
+            <button className="cl-x" aria-label={`Cerrar ${name(t)}`} onClick={(e) => { e.stopPropagation(); close(t); }}><Icon n="x" /></button>
+          </div>
+        ))}
+      </div>
+      <div className="cl-files">
+        <div className="cl-files-tree"><FileTree root={root} selected={file} onOpen={open} /></div>
+        <div className="cl-files-ed">{file ? <Editor key={file} path={file} root={root} session={s?.worktree ? s.id : null} onError={(m) => pushOperationalError(m)} />
+          : <div className="cl-empty cl-center"><p>Elige un archivo del árbol.</p></div>}</div>
+      </div>
     </div>
   );
 }

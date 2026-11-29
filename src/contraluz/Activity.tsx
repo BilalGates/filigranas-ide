@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import Diff from '../Diff';
 import Entrega from '../trama/Entrega';
+import GitGraph, { layoutGraph, parseRefs, GIT_ROW_HEIGHT } from '../GitGraph';
 import { git, tasks as tasksApi, type Change, type LogRow, type Task, type TaskFlow, type TaskPhase } from '../ipc';
 import { pushOperationalError } from '../trama/notifications';
 import { Icon, StateShape, type Shape } from './kit';
@@ -134,7 +135,7 @@ function Changes({ core, cview }: { core: Core; cview: 'archivos' | 'historial' 
           {cview === 'archivos'
             ? (changes ?? []).map((c) => <button key={c.path} className={`task ${selected?.path === c.path ? 'cl-sel' : ''}`} onClick={() => setSel(c.path)}>
               <span className="id cl-mono">{c.status}</span><span className="tt">{c.path.split('/').pop()}<small>{c.path}</small></span><span className="cl-stt cl-num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span></button>)
-            : (log ?? []).map((r) => <div key={r.hash} className="task"><span className="id cl-mono">{r.hash.slice(0, 7)}</span><span className="tt">{r.subject}<small>{r.author} · {r.date}</small></span>{r.refs && <span className="cl-stt">{r.refs}</span>}</div>)}
+            : <HistoryGraph rows={log ?? []} />}
           {cview === 'archivos' && changes?.length === 0 && <div className="cl-empty" style={{ padding: 24 }}><p>Sin cambios en el árbol de trabajo.</p></div>}
         </div>
         <div className="cl-pane detail cl-review-diff">{cview === 'archivos' && selected && <Diff project={project} change={selected} />}</div>
@@ -166,6 +167,22 @@ function FlowView({ flow, current, select }: { flow: TaskFlow | null; current: n
             <title>T-{id} · {r.outcome}</title></g>; })}
         <path d={`M${X(now)} 28V${H - 8}`} stroke="var(--t1)" strokeDasharray="3 3" /><text x={X(now) + 4} y={24} style={{ fill: 'var(--t2)', fontSize: 11 }}>ahora</text>
       </svg>
+    </div>
+  );
+}
+
+/** Historial navegable: el grafo de Git real con sus ramas, etiquetas y cabeza. */
+function HistoryGraph({ rows }: { rows: LogRow[] }) {
+  const graph = useMemo(() => layoutGraph(rows, -1, 0), [rows]);
+  return (
+    <div className="cl-gitlog" style={{ position: 'relative', paddingLeft: graph.width + 14 }}>
+      <div style={{ position: 'absolute', left: 8, top: 0 }}><GitGraph graph={graph} selected={-1} /></div>
+      {rows.map((r) => (
+        <div key={r.hash} className="cl-gitrow" style={{ height: GIT_ROW_HEIGHT }} title={`${r.hash} · ${r.author} · ${r.date}`}>
+          {parseRefs(r.refs).map((ref) => <span key={ref.name} className="cl-gitref" data-kind={ref.kind}>{ref.kind === 'head' ? '✓ ' : ''}{ref.name}</span>)}
+          <span className="cl-gitsub">{r.subject}</span><span className="cl-gitmeta cl-mono">{r.hash.slice(0, 7)}</span>
+        </div>
+      ))}
     </div>
   );
 }

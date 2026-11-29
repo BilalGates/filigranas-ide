@@ -65,3 +65,5 @@ CL-08 (parcial): `ItemSkinContext` permite a Contraluz pintar mensajes de usuari
 CL-08 completa en lo que Filigranas tiene: razonamiento (recibo), comandos y herramientas (filas de herramienta con salida), avisos (evento), usuario y agente. Los «artefactos» de Resonancia no existen en Filigranas y no se simulan. CL-29: Brain permite crear, editar y olvidar recuerdos (con confirmación) a través de `brain.save`/`brain.forget`.
 
 Siguen sin hacerse: paneles de terminal divididos (CL-21/22), Git Graph (CL-28), pestañas de la lente (CL-17) y las P2.
+
+Hecho después: CL-28 (Historial con el grafo de Git real: ramas, etiquetas y cabeza), CL-21/22 (panel de terminales dividido: dos pestañas a la vez), CL-17 (pestañas de archivos en la lente, con retorno al árbol). Pendientes: las demás P1 sin listar arriba (CL-03, 04, 09, 11–13, 24–26, 32, 34, 39, 46–49, 51, 52, 54–58, 60) y las P2, y toda la validación nativa.

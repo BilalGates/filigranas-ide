@@ -66,3 +66,23 @@ test('el diario del Project Manager sigue el ciclo de vida de Codex sin duplicar
   coordinatorJournal.record('server/closed', {}, null);
   assert.deepEqual(coordinatorJournal.pending('t1'), []);
 });
+
+import { terminalHost, type LiveTerminal } from '../src/terminalHost.ts';
+
+test('un terminal aparcado sigue vivo mientras su pestaña exista y se cierra al quitarla', () => {
+  resetContinuity();
+  let disposed = 0;
+  const fake = (): LiveTerminal => ({ el: { remove() {} } as unknown as HTMLDivElement, dispose: () => { disposed++; } } as unknown as LiveTerminal);
+  const a = continuity.nextTerminalId(), b = continuity.nextTerminalId();
+  continuity.setTerminals([{ id: a, project: '/p', number: 1 }, { id: b, project: '/p', number: 2 }], {}, true);
+  terminalHost.park(`t${a}`, fake());
+  terminalHost.park(`t${b}`, fake());
+  assert.equal(terminalHost.parkedCount, 2);
+  // Cerrar la pestaña b en cualquier interfaz termina su proceso aparcado.
+  continuity.setTerminals([{ id: a, project: '/p', number: 1 }], {}, true);
+  assert.equal(disposed, 1);
+  assert.equal(terminalHost.parkedCount, 1);
+  // La interfaz que vuelve a mostrar a recoge el mismo terminal, sin crear otro.
+  assert.ok(terminalHost.take(`t${a}`));
+  assert.equal(terminalHost.parkedCount, 0);
+});

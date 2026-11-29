@@ -12,7 +12,8 @@ import { tools as toolsApi, type Tool } from '../ipc';
 import { continuity } from '../continuity';
 import Onboarding from '../Onboarding';
 import Settings from './Settings';
-import Workbench, { SessionTree } from './Workbench';
+import Workbench, { SessionTree, type Slot } from './Workbench';
+import { Tray, resyncTerminals, toggleTray, useTrayOpen, type Tool as LensTool } from './Tools';
 import Home from './Home';
 
 export type Dest = 'inicio' | 'workbench' | 'actividad' | 'brain' | 'ajustes';
@@ -81,7 +82,9 @@ export default function ContraluzApp() {
 
 function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs: Prefs; dark: boolean; rootStyle: CSSProperties; nativeAttr: object }) {
   const [dest, setDest] = useState<Dest>('inicio');
-  const [hilosOpen, setHilosOpen] = useState(true);
+  const [slot, setSlot] = useState<Slot>('hilos');
+  const [tool, setTool] = useState<LensTool>('archivos');
+  useState(() => resyncTerminals());
   const explorer = dest === 'workbench' ? <SessionTree core={core} /> : null;
   const focused = useWindowFocus();
   const { w, h } = useViewport();
@@ -133,12 +136,12 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
         <div id="app">
           <div className={['win', 'zoomed', focused ? '' : 'blurred', 'd-' + dest].join(' ')} id="win" role="application" aria-label="Filigranas">
             <div className="win-light" aria-hidden="true" />
-            <Titlebar dest={dest} core={core} hilosOpen={hilosOpen} setHilosOpen={setHilosOpen} />
+            <Titlebar dest={dest} core={core} slot={slot} setSlot={setSlot} />
             <Rail dest={dest} setDest={setDest} reduce={reduce} />
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
             <main className={`main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
               <div className={`mesa m-${dest}`}>
-                {dest === 'workbench' ? <Workbench core={core} hilosOpen={hilosOpen} setHilosOpen={setHilosOpen} tray={null} />
+                {dest === 'workbench' ? <Workbench core={core} slot={slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={<Tray core={core} />} />
                   : dest === 'inicio' ? <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />
                   : <Main dest={dest} core={core} />}
               </div>
@@ -152,7 +155,8 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   );
 }
 
-function Titlebar({ dest, core, hilosOpen, setHilosOpen }: { dest: Dest; core: Core; hilosOpen: boolean; setHilosOpen: (v: boolean) => void }) {
+function Titlebar({ dest, core, slot, setSlot }: { dest: Dest; core: Core; slot: Slot; setSlot: (v: Slot) => void }) {
+  const trayOpen = useTrayOpen();
   const name = projectName(core.project, core.ws);
   let crumb: ReactNode;
   if (dest === 'inicio') crumb = <span className="wordmark">filigranas</span>;
@@ -174,7 +178,11 @@ function Titlebar({ dest, core, hilosOpen, setHilosOpen }: { dest: Dest; core: C
       <div className="crumb" data-tauri-drag-region>{crumb}</div>
       <button className="search" aria-label="Buscar o ejecutar · ⌘K"><span className="slash" aria-hidden="true">/</span><span>Ir, buscar o ejecutar</span><span className="kbd">⌘K</span></button>
       <div className="tb-right" data-tauri-drag-region>
-        {dest === 'workbench' && <HilosButton core={core} on={hilosOpen} toggle={() => setHilosOpen(!hilosOpen)} />}
+        {dest === 'workbench' && <>
+          <HilosButton core={core} on={slot === 'hilos'} toggle={() => setSlot(slot === 'hilos' ? null : 'hilos')} />
+          <button className={`ib ${slot === 'lente' ? 'on' : ''}`} title="Herramientas · ⌘J" aria-pressed={slot === 'lente'} onClick={() => setSlot(slot === 'lente' ? null : 'lente')}><Icon n="lens" /><span className="hide-narrow">Herramientas</span></button>
+          <button className={`ib ${trayOpen ? 'on' : ''}`} aria-pressed={trayOpen} aria-label="Terminales" title="Terminales · ⌃`" onClick={() => core.project && toggleTray(core.project)}><Icon n="termtray" /></button>
+        </>}
         <button className="ib" aria-haspopup="dialog" aria-label="Atención"><Icon n="bell" /></button>
       </div>
     </header>

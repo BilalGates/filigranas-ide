@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import { pty, type PtyEvent } from './ipc';
 import { darkQuery } from './monacoLoader';
 import { terminalHost, type LiveTerminal } from './terminalHost';
+import { continuity } from './continuity';
 
 // Colores tomados de los tokens de styles.css, para que el terminal siga el
 // tema claro/oscuro igual que el resto de la interfaz.
@@ -146,7 +147,9 @@ export default function Terminal({ project, agentSession = null, hidden, initial
       observer.disconnect();
       current.onExit = null;
       live.current = null;
-      if (keepKey && terminalHost.detaching) terminalHost.park(keepKey, current);
+      // Mientras la pestaña siga abierta (en cualquier interfaz), el terminal se aparca.
+      const open = continuity.terminals.some((t) => `t${t.id}` === keepKey);
+      if (keepKey && (terminalHost.detaching || open)) terminalHost.park(keepKey, current);
       else current.dispose();
     };
   }, [project, session, agentSession, keepKey]);

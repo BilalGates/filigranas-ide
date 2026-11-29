@@ -15,6 +15,7 @@ export function useCore() {
   const [ws, setWs] = useState<Workspace | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<Session[]>([]);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [pmClaude, setPmClaude] = useState<Record<string, Session>>({});
   const [selection, setSelection] = useState<Selection | null>(null);
   const [lastByProject, setLast] = useState<Record<string, Selection>>({});
@@ -32,7 +33,7 @@ export function useCore() {
 
   const refreshCatalog = useCallback(() => {
     if (!paths.length) return;
-    sessionsApi.catalog(paths).then((c) => { setCatalog(c.sessions); setPmClaude(c.pmClaude); }, (e) => setError(String(e)));
+    sessionsApi.catalog(paths).then((c) => { setCatalog(c.sessions); setPmClaude(c.pmClaude); setCatalogLoaded(true); }, (e) => setError(String(e)));
   }, [pathsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(refreshCatalog, [refreshCatalog]);
   useEffect(() => {
@@ -51,6 +52,12 @@ export function useCore() {
     if (!selection || !paths.length) return;
     savePersistedContext(selection, lastByProject, paths);
   }, [selection, lastByProject, pathsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Una sesión guardada que ya no existe (cerrada o limpiada) vuelve al Project Manager de su proyecto.
+  useEffect(() => {
+    if (!catalogLoaded || selection?.kind !== 'session') return;
+    if (!catalog.some((s) => s.id === selection.sessionId)) setSelection({ kind: 'pm', project: selection.project });
+  }, [catalogLoaded, catalog, selection]);
 
   const select = useCallback((next: Selection) => {
     setSelection(next);

@@ -80,3 +80,15 @@ html.vt-weave::view-transition-old(root) { animation: none; }
    aplican dentro de la conversación: allí manda su propia maqueta. */
 .cl-root .cl-convo .row { height: auto; padding: 0; }
 .cl-root .cl-convo .menu { position: static; }
+
+/* Herramientas: archivos y revisión en dos columnas; el editor y el diff son los
+   componentes compartidos, con el puente de variables de la conversación. */
+.cl-root .lens-body { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.cl-root .cl-files, .cl-root .cl-review { display: grid; grid-template-columns: minmax(160px, 34%) minmax(0, 1fr); flex: 1; min-height: 0; }
+.cl-root .cl-files-tree, .cl-root .cl-review-list { overflow: auto; border-right: 1px solid var(--hair-soft); padding: 6px; }
+.cl-root .cl-files-ed, .cl-root .cl-review-diff { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+.cl-root .cl-files, .cl-root .cl-review, .cl-root .lens-body { --tx: var(--t1); --tx2: var(--t2); --tx3: var(--t3); --line: var(--hair-soft); --line-2: var(--hair); --hover: var(--hair-soft); --raised: var(--content); --panel: transparent; --ui: var(--sans); }
+.cl-root .cl-review-list .row { width: 100%; display: flex; gap: 6px; align-items: center; }
+.cl-root .tray-body { position: relative; flex: 1; min-height: 0; }
+.cl-root .cl-term { position: absolute; inset: 4px 8px; }
+.cl-root .cl-term[hidden] { display: none; }

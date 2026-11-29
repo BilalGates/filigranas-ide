@@ -1,3 +1,5 @@
+import { terminalHost } from './terminalHost.ts';
+
 /**
  * Contexto de trabajo que sobrevive al cambio entre Trama y Contraluz.
  * Vive en memoria del proceso: no se persiste entre reinicios (para eso están
@@ -40,6 +42,8 @@ export const continuity = {
     state.terminals = tabs;
     state.selectedTerminal = selected;
     state.terminalOpen = open;
+    // Un terminal aparcado cuya pestaña ya se cerró termina su proceso.
+    terminalHost.closeParked((key) => tabs.some((t) => `t${t.id}` === key));
   },
   /** Identificadores únicos en todo el proceso, para que ninguna interfaz reutilice uno vivo. */
   nextTerminalId() { return state.nextTerminal++; },

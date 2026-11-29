@@ -5,6 +5,7 @@ import { sessions as sessionsApi, type Session } from '../ipc';
 import { pushOperationalError } from '../trama/notifications';
 import { Icon, PLogo, StateShape, type Shape } from './kit';
 import { projectName, type Core } from './core';
+import { Lens, type Tool } from './Tools';
 
 /** Estado legible de una sesión real (forma de la referencia). */
 export function sessionShape(s: Session): Shape {
@@ -36,10 +37,11 @@ function verb(s: Session): string {
 const PM_KEY = 'filigranas.pm';
 const pmEnabled = (project: string) => { try { return (JSON.parse(localStorage.getItem(PM_KEY) ?? '[]') as string[]).includes(project); } catch { return false; } };
 
-type Props = { core: Core; hilosOpen: boolean; setHilosOpen: (v: boolean) => void; tray: ReactNode };
+export type Slot = 'hilos' | 'lente' | null;
+type Props = { core: Core; slot: Slot; setSlot: (v: Slot) => void; tool: Tool; setTool: (t: Tool) => void; tray: ReactNode };
 
 /** Workbench: conversación real, Hilos de trabajo y bandeja de terminales. */
-export default function Workbench({ core, hilosOpen, setHilosOpen, tray }: Props) {
+export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: Props) {
   const { project, selection } = core;
   // Conversaciones visitadas: siguen montadas (ocultas) para no perder el flujo en curso.
   const [visited, setVisited] = useState<string[]>([]);
@@ -75,9 +77,11 @@ export default function Workbench({ core, hilosOpen, setHilosOpen, tray }: Props
           <div className="surface" id="surface">
             {project ? <>{head}{conversations}</> : <div className="empty center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
           </div>
-          {hilosOpen && <>
-            <div className="divider" role="separator" aria-orientation="vertical" aria-label="Dividir conversación y Hilos" />
-            <div className="lens slot s-hilos" style={{ width: 312, flex: 'none' }} id="lens"><Hilos core={core} close={() => setHilosOpen(false)} /></div>
+          {slot && <>
+            <div className="divider" role="separator" aria-orientation="vertical" aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} />
+            <div className={`lens slot s-${slot}`} style={{ width: slot === 'hilos' ? 312 : 'min(46%, 620px)', flex: 'none' }} id="lens">
+              {slot === 'hilos' ? <Hilos core={core} close={() => setSlot(null)} /> : <Lens core={core} tool={tool} setTool={setTool} close={() => setSlot(null)} />}
+            </div>
           </>}
         </div>
       {tray}

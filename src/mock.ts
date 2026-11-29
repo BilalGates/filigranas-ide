@@ -749,6 +749,8 @@ mockIPC(
         mockLinks.splice(0, mockLinks.length, ...mockLinks.filter((l) => l.from !== a.id && l.to !== a.id));
         return null;
       }
+      case 'brain_memory_links':
+        return mockLinks.filter((l) => a.project == null || l.project === a.project).map((l) => ({ ...l, id: a.project == null ? -l.id : l.id }));
       case 'brain_links':
         return mockLinks.filter((l) => l.project === a.project);
       case 'brain_link_save': {

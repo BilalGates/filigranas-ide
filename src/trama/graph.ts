@@ -18,6 +18,7 @@ export type GraphOptions = {
   dim?: boolean;
   pad?: [number, number, number, number];
   minFit?: number;
+  minZoom?: number;
   /** Flow keeps user pan/zoom when geometry changes. Default unchanged. */
   preserveCamera?: boolean;
   maxFit?: number;
@@ -172,7 +173,7 @@ export function createGraph(svg: SVGSVGElement, o: GraphOptions) {
     if (!quiet) o.onSelect?.(id);
   }
   function zoom(f: number) {
-    const r = svg.getBoundingClientRect(), k2 = Math.max(0.3, Math.min(2.6, st.k * f));
+    const r = svg.getBoundingClientRect(), k2 = Math.max(o.minZoom ?? 0.3, Math.min(2.6, st.k * f));
     anim({ k: k2, x: r.width / 2 - ((r.width / 2 - st.x) * k2) / st.k, y: r.height / 2 - ((r.height / 2 - st.y) * k2) / st.k }, 260);
   }
   /** Cambia la disposición conservando la posición de los nodos comunes (continuidad espacial). */
@@ -226,7 +227,7 @@ export function createGraph(svg: SVGSVGElement, o: GraphOptions) {
     cancelAnimationFrame(st.anim);
     if (e.ctrlKey || e.metaKey) {
       const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-      const k2 = Math.max(0.3, Math.min(2.6, st.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002))));
+      const k2 = Math.max(o.minZoom ?? 0.3, Math.min(2.6, st.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002))));
       st.x = mx - ((mx - st.x) * k2) / st.k; st.y = my - ((my - st.y) * k2) / st.k; st.k = k2;
     } else { st.x -= e.deltaX; st.y -= e.deltaY; }
     apply();

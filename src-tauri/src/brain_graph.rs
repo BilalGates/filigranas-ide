@@ -123,7 +123,7 @@ WITH workspace_projects AS (SELECT key AS path,value AS name FROM json_each(?8))
              OR (validity IS NOT NULL AND id IN (SELECT rowid FROM brain_search WHERE brain_search MATCH ?9)))
         AND (?2 IS NULL OR kind=?2) AND (?3 IS NULL OR date>=?3) AND (?4 IS NULL OR date<?4)
     )
-    ORDER BY key=('m:'||?12) DESC,kind='project' DESC,date DESC,key LIMIT (?5+1)
+    ORDER BY key=('m:'||?12) DESC,kind='project' DESC,date DESC,key LIMIT CASE WHEN ?5<0 THEN -1 ELSE ?5+1 END
 ), anchors AS (
     SELECT key FROM candidates ORDER BY key=('m:'||?12) DESC,key LIKE 'project:%' DESC,date DESC,key LIMIT ?5
 ), adjacent AS (
@@ -133,7 +133,7 @@ WITH workspace_projects AS (SELECT key AS path,value AS name FROM json_each(?8))
 ), neighbors AS (
     SELECT n.key,n.date FROM nodes n JOIN adjacent a ON a.key=n.key
     WHERE n.key NOT IN (SELECT key FROM anchors)
-    ORDER BY n.date DESC,n.key LIMIT (?6+1)
+    ORDER BY n.date DESC,n.key LIMIT CASE WHEN ?6<0 THEN -1 ELSE ?6+1 END
 ), visible AS (
     SELECT key,1 AS matched FROM anchors
     UNION ALL
@@ -158,11 +158,15 @@ fn read(conn: &Connection, filter: &Filter) -> CmdResult<Graph> {
     }
     let terms = query.map(|q| crate::brain::keywords(q, true)).unwrap_or_default();
     let terms = if terms.is_empty() { "\"\"" } else { &terms };
-    let bindings = params![filter.project,filter.kind,filter.from,filter.until,ANCHORS,NEIGHBORS,query,filter.workspace,
+    // The memory library must be complete. Only the mixed tasks/PR network is bounded.
+    let anchors = if filter.memory_only { -1 } else { ANCHORS };
+    let neighbors = if filter.memory_only { -1 } else { NEIGHBORS };
+    let edge_limit = if filter.memory_only { -1 } else { EDGES + 1 };
+    let bindings = params![filter.project,filter.kind,filter.from,filter.until,anchors,neighbors,query,filter.workspace,
         terms,filter.memory_only,filter.validity,filter.focus_id];
     let mut q = conn.prepare(&format!("{GRAPH_SQL}
         SELECT n.key,n.kind,n.title,n.date,n.id,n.url,v.matched,
-               (SELECT count(*) FROM candidates)>?5 OR (SELECT count(*) FROM neighbors)>?6,
+               (?5>=0 AND (SELECT count(*) FROM candidates)>?5) OR (?6>=0 AND (SELECT count(*) FROM neighbors)>?6),
                n.project,n.body,n.source,n.source_task,n.source_run,n.valid_until,n.validity
         FROM visible v JOIN nodes n ON n.key=v.key ORDER BY v.matched DESC,n.date DESC,n.key")).map_err(err)?;
     let mut rows = q.query(bindings).map_err(err)?;
@@ -180,11 +184,13 @@ fn read(conn: &Connection, filter: &Filter) -> CmdResult<Graph> {
     let mut q = conn.prepare(&format!("{GRAPH_SQL}
         SELECT l.origin,l.target,l.kind FROM links l
         JOIN visible a ON a.key=l.origin JOIN visible b ON b.key=l.target
-        ORDER BY a.matched+b.matched DESC,l.origin,l.target,l.kind LIMIT {}", EDGES + 1)).map_err(err)?;
+        ORDER BY a.matched+b.matched DESC,l.origin,l.target,l.kind LIMIT {}", edge_limit)).map_err(err)?;
     graph.edges = q.query_map(bindings, |r| Ok(Edge { from:r.get(0)?,to:r.get(1)?,kind:r.get(2)? }))
         .map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
-    graph.limited |= graph.edges.len() > EDGES as usize;
-    graph.edges.truncate(EDGES as usize);
+    if !filter.memory_only {
+        graph.limited |= graph.edges.len() > EDGES as usize;
+        graph.edges.truncate(EDGES as usize);
+    }
     Ok(graph)
 }
 
@@ -268,6 +274,17 @@ mod tests {
     }
 
     #[test]
+    fn memory_library_includes_every_record_beyond_the_old_240_limit() {
+        let conn = fixture();
+        conn.execute_batch("WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<800)
+            INSERT INTO brain_entries(project,kind,title,body,source,share,updated)
+            SELECT 'web','evidence','Archivo '||i,'texto completo','fuente',0,i FROM ids;").unwrap();
+        let graph = read(&conn, &Filter {memory_only:true,..filter(None)}).unwrap();
+        assert_eq!(graph.nodes.iter().filter(|n| n.validity.is_some()).count(),803);
+        assert!(!graph.limited);
+    }
+
+    #[test]
     fn reports_when_a_view_is_limited() {
         let conn = fixture();
         conn.execute_batch(
@@ -292,7 +309,7 @@ mod tests {
              SELECT 'web','decision','Nota reciente '||i,'contexto','acta reciente',0,1000+i FROM ids;",
         ).unwrap();
         let unfiltered = read(&conn, &Filter { memory_only: true, ..filter(None) }).unwrap();
-        assert!(!unfiltered.nodes.iter().any(|node| node.id == 40 && node.kind == "decision"));
+        assert!(unfiltered.nodes.iter().any(|node| node.id == 40 && node.kind == "decision"));
         let graph = read(&conn, &Filter {
             query: Some("arbol acces".into()), validity: Some("caducado".into()), memory_only: true, ..filter(None)
         }).unwrap();

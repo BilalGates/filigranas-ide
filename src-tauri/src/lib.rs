@@ -226,6 +226,7 @@ pub fn run() {
             brain::brain_correct_inference,
             brain::brain_decide_inference,
             brain_links::brain_links,
+            brain_links::brain_memory_links,
             brain_links::brain_link_save,
             brain_links::brain_link_remove,
             instructions::instructions_list,

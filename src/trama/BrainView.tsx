@@ -5,6 +5,7 @@ import { createGraph, escapeXml, type GEdge, type GNode, type GraphHandle } from
 import { ICON_PATHS, Icon } from './icons';
 import { EmptyArt, Root } from './kit';
 import { ErrorNote, Modal } from './ui';
+import { memoryLibrary, memoryMap, memoryMatches } from './brainLibrary';
 import { BrainNetwork, brainNetworkLabel, NetworkConnections } from './BrainNetwork';
 
 // Brain de Trama v2 sobre la memoria real: brain_graph (recuerdos, tareas y PR
@@ -13,7 +14,7 @@ import { BrainNetwork, brainNetworkLabel, NetworkConnections } from './BrainNetw
 // se leen aparte del índice de recuerdos y del contexto de los agentes.
 type Lens = 'map' | 'focus' | 'index' | 'ctx';
 type BNode = BrainGraphData['nodes'][number];
-type Mem = { id: number; key: string; k: BrainKind; x: string; why: string; source: string; date: number; project: string | null; status: BrainValidity; validUntil: number | null; matched: boolean; inferred?: BrainInference; origins: Origin[]; used: { id: number; title: string }[] };
+type Mem = { id: number; key: string; k: BrainKind; x: string; why: string; source: string; date: number; project: string | null; status: BrainValidity; validUntil: number | null; matched: boolean; fragments?: number[]; inferred?: BrainInference; origins: Origin[]; used: { id: number; title: string }[] };
 type Origin = { t: 'doc' | 'task' | 'pr' | 'run'; label: string; ref: string | number; url?: string | null };
 export const KIND: Record<BrainKind, [string, string, string]> = {
   decision: ['Decisiones', '#9db6ff', 'decisión'],
@@ -86,7 +87,7 @@ export default function BrainView({ project, projects, onOpenTask, onUseInChat }
   const [graph, setGraph] = useState<BrainGraphData | null>(null);
   const [inferences, setInferences] = useState<BrainInference[]>([]);
   const [showInferences, setShowInferences] = useState(true);
-  const [links, setLinks] = useState<BrainLink[]>([]);
+  const [rawLinks, setLinks] = useState<BrainLink[]>([]);
   const [sel, setSel] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const [hist, setHist] = useState<number[]>([]);
@@ -112,21 +113,21 @@ export default function BrainView({ project, projects, onOpenTask, onUseInChat }
     const timer = window.setTimeout(() => setQuery(q.trim()), 140);
     return () => window.clearTimeout(timer);
   }, [q]);
+  const graphRequest = JSON.stringify({ project: p, query: inNetwork ? graphQuery : null, kind: inNetwork ? graphKind : null, from: inNetwork ? from : null, until: inNetwork ? until : null, memoryOnly: !inNetwork, validity: inNetwork ? validity : null, focusId: inNetwork ? focusId : null });
   const latest = useRef(0);
   const load = useCallback(async () => {
     const request = ++latest.current;
     if (!validDays) return;
     try {
       const [g, l, pending] = await Promise.all([
-        brain.graph({ query: graphQuery, project: p, kind: graphKind, from, until,
-          memoryOnly: !inNetwork, validity, focusId }),
-        linkProject ? brain.links(linkProject) : Promise.resolve([] as BrainLink[]),
+        brain.graph(JSON.parse(graphRequest)),
+        brain.memoryLinks(p),
         p && !inNetwork && lens !== 'ctx' ? brain.inferences(p) : Promise.resolve([] as BrainInference[]),
       ]);
       if (request !== latest.current) return;
       setGraph(g); setLinks(l); setInferences(pending); setError(null);
     } catch (err) { if (request === latest.current) setError(String(err)); }
-  }, [p, linkProject, validDays, from, until, graphQuery, graphKind, inNetwork, validity, focusId, lens]);
+  }, [p, validDays, graphRequest, inNetwork, lens]);
   useEffect(() => {
     setGraph(null);
     setLinks([]);
@@ -136,7 +137,9 @@ export default function BrainView({ project, projects, onOpenTask, onUseInChat }
   }, [load]);
   useEffect(() => { setSel(null); setFocus(null); setHist([]); setNetworkNode(null); }, [p, fromDay, toDay]);
 
-  const mems = useMemo(() => graph ? buildMems(graph) : [], [graph]);
+  const library = useMemo(() => memoryLibrary(graph ? buildMems(graph) : [], rawLinks), [graph, rawLinks]);
+  const mems = library.memories;
+  const links = library.links;
   const visibleInferences = useMemo(() => {
     if (!p || !showInferences || inNetwork || lens === 'ctx' || validity) return [];
     const normalize = (text: string) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
@@ -151,7 +154,7 @@ export default function BrainView({ project, projects, onOpenTask, onUseInChat }
       }));
   }, [p, showInferences, inNetwork, lens, validity, query, inferences, graphKind, from, until]);
   const visibleMemories = useMemo(() => [...mems, ...visibleInferences], [mems, visibleInferences]);
-  const filtered = useMemo(() => visibleMemories.filter((memory) => memory.matched), [visibleMemories]);
+  const filtered = useMemo(() => visibleMemories.filter((memory) => memoryMatches(memory, { query, kind: fk, validity: fv, from, until })), [visibleMemories, query, fk, fv, from, until]);
   const selectedNode = inNetwork ? graph?.nodes.find((node) => node.key === networkNode) : undefined;
   const selectNetwork = (key: string | null) => {
     setNetworkNode(key);
@@ -176,7 +179,8 @@ export default function BrainView({ project, projects, onOpenTask, onUseInChat }
       <div className={`brain${lens === 'map' && !inNetwork ? ' map-inspection' : ''}${inspOpen ? ' insp-open' : ''}`}>
         <div className="brainh">
           <h2 className="vt">Brain{projectName ? ` · ${projectName}` : ''}</h2>
-          <span className="chip">{mems.length} aprobados</span>
+          <span className="chip">{mems.length} notas y recuerdos</span>
+          {mems.some((m) => m.fragments) && <span className="chip dash">{mems.filter((m) => m.fragments).length} de Obsidian</span>}
           {inferences.length > 0 && <span className="chip dash">{Math.min(inferences.length, 60)}{inferences.length > 60 ? '+' : ''} inferidos por confirmar</span>}
           {mems.length - vig > 0 && <span className="chip dash">{mems.length - vig} sustituidos o caducados</span>}
           <label className="bsearch"><Icon name="search" size={14} /><input placeholder="Buscar en la memoria" value={q} maxLength={300} onChange={(e) => setQ(e.currentTarget.value)} aria-label="Buscar en la memoria" /></label>
@@ -297,7 +301,7 @@ function memNode(n: GNode, sel: boolean) {
     const m = n.m as Mem;
     const color = KIND[m.k][1], left = n.x < 0, r = n.h / 2, live = !m.inferred && m.status === 'vigente';
     const ring = `<circle class="memory-ring" r="${r + 9}" fill="none" stroke="${color}" stroke-opacity=".35"/>`;
-    return `<circle class="memory-dot" r="${r}" fill="${live ? color : '#0b0c0f'}" stroke="${color}" ${live ? '' : 'stroke-dasharray="2 2"'}/>${ring}<text class="memory-label" x="${(left ? -1 : 1) * (r + 7)}" y="4" text-anchor="${left ? 'end' : 'start'}">${escapeXml(tr(m.x, 34))}</text>`;
+    return `<title>${escapeXml(m.x)}</title><circle class="memory-dot" r="${r}" fill="${live ? color : '#0b0c0f'}" stroke="${color}" ${live ? '' : 'stroke-dasharray="2 2"'}/>${ring}<text class="memory-label" x="${(left ? -1 : 1) * (r + 7)}" y="4" text-anchor="${left ? 'end' : 'start'}">${escapeXml(tr(m.x, 34))}</text>`;
   }
   if (n.kind === 'more') return `<rect class="body more" x="-110" y="-18" width="220" height="36" rx="18"/><text x="0" y="5" text-anchor="middle" class="s">+ ${n.n} más · abrir en Índice</text>`;
   if (n.kind === 'origin') { const o = n.o as Origin, ic = ORIGT[o.t]; return `<rect class="body org" x="-120" y="-23" width="240" height="46" rx="10"/><g transform="translate(-106,-8) scale(.68)" class="oic" fill="none" stroke="currentColor" stroke-width="1.6">${ICON_PATHS[ic[0]] ?? ''}</g><text x="-84" y="-3">${escapeXml(tr(o.label, 28))}</text><text class="s" x="-84" y="13">${ic[1]}</text>`; }
@@ -309,63 +313,10 @@ function memNode(n: GNode, sel: boolean) {
   return `<rect class="body" x="-${w / 2}" y="-${n.h / 2}" width="${w}" height="${n.h}" rx="10"/><circle cx="${-w / 2 + 14}" cy="-6" r="4" fill="${c}" stroke="${c}" stroke-width="1.3"/><text x="${-w / 2 + 26}" y="-2" class="${m.status === 'sustituido' ? 'strike' : ''}">${escapeXml(tr(m.x, 30))}</text><text class="s" x="${-w / 2 + 26}" y="13">${state}${m.project && n.showProject ? ` · ${escapeXml(m.project.split('/').pop() ?? '')}` : ''}</text>`;
 }
 
-function mapModel(mems: Mem[], links: BrainLink[], label: string, grouped: boolean) {
-  const center: GNode = { id: 'P', kind: 'project', aria: label, x: 0, y: 0, w: Math.max(32, label.length * 7), h: 32, keep: true };
-  const nodes: GNode[] = [center];
-  const edges: GEdge[] = [];
-  const order: BrainKind[] = ['decision', 'fact', 'preference', 'constraint', 'outcome'];
-  if (mems.some((memory) => memory.k === 'evidence')) order.push('evidence');
-  for (const [i, kind] of order.entries()) {
-    const angle = i / order.length * 2 * Math.PI - Math.PI / 2;
-    const all = mems.filter((m) => m.k === kind);
-    if (!all.length) continue;
-    if (grouped) {
-      const r = 10 + Math.min(36, all.length * 3);
-      const id = `K-${kind}`;
-      nodes.push({ id, k: kind, kind: 'cluster', aria: `${KIND[kind][0]} · ${all.length}`,
-        x: Math.cos(angle) * 230, y: Math.sin(angle) * 170, w: 2 * r, h: 2 * r });
-      edges.push({ from: center.id, to: id, cls: 'memory-anchor' });
-      continue;
-    }
-    const shown = all.slice(0, 10);
-    for (const [j, m] of shown.entries()) {
-      const direction = angle + (j - (shown.length - 1) / 2) * 0.42;
-      const radius = 200 + (j % 2) * 70;
-      const id = String(m.id);
-      nodes.push({ id, kind: 'radial', m, x: Math.cos(direction) * radius * 1.25, y: Math.sin(direction) * radius,
-        w: Math.max(32, tr(m.x, 34).length * 8), h: !m.inferred && m.status === 'vigente' ? 14 : 12, aria: `${KIND[kind][2]}: ${m.x}${m.inferred ? ' · por confirmar' : ''}` });
-      edges.push({ from: center.id, to: id, cls: 'memory-anchor' });
-    }
-    if (all.length > shown.length) nodes.push({ id: `more-${kind}`, kind: 'more', k: kind, n: all.length - shown.length,
-      x: Math.cos(angle) * 480, y: Math.sin(angle) * 395, w: 220, h: 36, aria: `${all.length - shown.length} más` });
-  }
-  const ids = new Set(nodes.map((n) => n.id));
-  links.forEach((l) => {
-    if (ids.has(String(l.from)) && ids.has(String(l.to))) edges.push({ from: String(l.from), to: String(l.to), cls: `r-${l.kind}` });
-  });
-  // Reproduce la separación de etiquetas del export en grafos pequeños.
-  // En proyectos grandes el presupuesto de iteraciones se mantiene acotado.
-  const iterations = nodes.length <= 18 ? 160 : 24;
-  for (let i = 0; i < iterations; i++) {
-    for (const a of nodes) {
-      if (a === center) continue;
-      for (const b of nodes) {
-        if (a === b) continue;
-        const dx = a.x - b.x, dy = a.y - b.y;
-        if ((a.x < 0) === (b.x < 0) && Math.abs(dx) < 230 && Math.abs(dy) < 30)
-          a.y += Math.sign(dy || 1) * (30 - Math.abs(dy)) * 0.3;
-        const d = Math.hypot(dx, dy) || 1;
-        const gap = (a.h + b.h) / 2 + 40;
-        if (d < gap) {
-          const force = (gap - d) / d * 0.25;
-          a.x += dx * force;
-          a.y += dy * force;
-        }
-      }
-    }
-  }
-  return { nodes, edges, under: () => '' };
+function mapModel(mems: Mem[], links: BrainLink[], _label: string, grouped: boolean) {
+  return memoryMap(mems, links, grouped);
 }
+
 function mapExtent(n: GNode): [number, number, number, number] | undefined {
   const { x, y } = n;
   const radius = n.h / 2;
@@ -429,7 +380,7 @@ function BrainGraphView({ lens, mems, all, links, sel, focus, q, grouped, scopeL
     if (!g.current) {
       g.current = createGraph(el, {
         nodes: model.nodes, edges: model.edges, under: model.under, node: memNode, extent: mapExtent, edgePath: brainEdgePath, dim: true,
-        selected: lens === 'focus' ? (fm ? String(fm.id) : null) : sel != null ? String(sel) : null, pad: lens === 'focus' ? [60, 240, 60, 160] : [70, 20, 20, 20], maxFit: lens === 'focus' ? 1.1 : 1, minFit: 0.5,
+        selected: lens === 'focus' ? (fm ? String(fm.id) : null) : sel != null ? String(sel) : null, pad: lens === 'focus' ? [60, 240, 60, 160] : [70, 20, 20, 20], maxFit: lens === 'focus' ? 1.1 : 1, minFit: lens === 'focus' ? 0.5 : 0.01, minZoom: lens === 'focus' ? 0.3 : 0.01,
         label: 'Mapa de conocimiento: flechas para moverse, Intro abre el foco',
         onSelect: (id) => {
           if (!id) { cb.current.onSel(null); return; }
@@ -608,6 +559,7 @@ function Insp({ m, mems, links, project, scopeAll, lens, onSel, onFocus, onTask,
   const rels = relsOf(m, links);
   const grouped: Record<string, typeof rels> = {};
   rels.forEach((r) => { (grouped[`${r.type}:${r.inv}`] = grouped[`${r.type}:${r.inv}`] || []).push(r); });
+  const multipart = (m.fragments?.length ?? 0) > 1;
   const sameProject = !scopeAll || m.project === project || m.project == null;
   return (
     <>
@@ -620,10 +572,10 @@ function Insp({ m, mems, links, project, scopeAll, lens, onSel, onFocus, onTask,
               <Icon name="chat" size={12} /> Usar en chat
             </button>
           )}
-          <button className="btn sm" disabled={!full} onClick={() => full && onEdit(full)}><Icon name="edit" size={12} /> Corregir</button>
+          <button className="btn sm" disabled={!full || multipart} title={multipart ? "Esta nota importada se conserva completa; no se edita una parte por separado" : undefined} onClick={() => full && onEdit(full)}><Icon name="edit" size={12} /> Corregir</button>
           {lens !== 'focus' && <button className="btn sm" onClick={() => onFocus(m.id)}><Icon name="focus" size={12} /> Foco</button>}
           <span className="grow" />
-          <button className="btn sm danger" disabled={!full} onClick={() => setForget(true)}>Olvidar</button>
+          <button className="btn sm danger" disabled={!full || multipart} title={multipart ? "No se puede borrar solo una parte de la nota" : undefined} onClick={() => setForget(true)}>Olvidar</button>
         </div>
       </div>
       <div className="sec">
@@ -647,7 +599,7 @@ function Insp({ m, mems, links, project, scopeAll, lens, onSel, onFocus, onTask,
                   const other = mems.find((memory) => memory.id === relation.to);
                   return other && <div key={relation.id} className="relrow">
                     <button className="lnk" onClick={() => onSel(other.id)}>{other.x}</button>
-                    {project && sameProject && <button className="tbtn" aria-label="Quitar relación" onClick={() =>
+                    {project && sameProject && relation.id > 0 && <button className="tbtn" aria-label="Quitar relación" onClick={() =>
                       brain.unlink(project, relation.id).then(onChanged, (e) => setError(String(e)))}><Icon name="close" size={11} /></button>}
                   </div>;
                 })}
@@ -665,9 +617,10 @@ function Insp({ m, mems, links, project, scopeAll, lens, onSel, onFocus, onTask,
             <button className="btn sm" disabled={!ok || target === ''} onClick={() => brain.link(project, { id: null, from: m.id, to: Number(target), kind, note: '' }, true).then(() => { setTarget(''); setOk(false); onChanged(); }, (e) => setError(String(e)))}><Icon name="link" size={12} /> Relacionar</button>
           </div></details>
         )}
+        {m.fragments && <div className="brain-document-content"><h3>Contenido completo</h3><div className="brain-memory-context">{m.why || "Nota vacía"}</div></div>}
         <details className="brain-inspector-details" open={m.status !== 'vigente' || undefined}>
           <summary className="lab">Vigencia y contexto</summary>
-          {m.why && m.why !== m.x && <p className="mut2 brain-memory-context">{m.why}</p>}
+          {!m.fragments && m.why && m.why !== m.x && <p className="mut2 brain-memory-context">{m.why}</p>}
           <div className="vig">
             {m.status === 'sustituido' ? <><span className="chip">Sustituido</span> {rels.filter((r) => r.type === 'sustituye' && r.inv).map((r) => <button key={r.id} className="lnk" onClick={() => onSel(r.to)}>Ver el recuerdo que lo sustituye</button>)}</>
               : m.status === 'caducado' ? <><span className="chip amber">Caducado</span> <span className="mut2">vigente hasta el {fecha(m.validUntil!)}</span></>

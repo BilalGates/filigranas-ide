@@ -17,6 +17,7 @@ import { Tray, resyncTerminals, toggleTray, useTrayOpen, type Tool as LensTool }
 import Home from './Home';
 import { Palette, Attention } from './Palette';
 import { toast, useToasts } from './toast';
+import { viewState } from './viewState';
 import { useNotifications } from '../trama/notifications';
 import { setPref } from './prefs';
 import { cue, cueTest, soundClose, soundInit, soundSuspend, soundVolume } from './sound';
@@ -98,17 +99,18 @@ export default function ContraluzApp() {
 }
 
 function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs: Prefs; dark: boolean; rootStyle: CSSProperties; nativeAttr: object }) {
-  const [dest, setDest] = useState<Dest>('inicio');
-  const [slot, setSlot] = useState<Slot>('hilos');
-  const [tool, setTool] = useState<LensTool>('archivos');
+  const [dest, setDest] = useState<Dest>(viewState.dest as Dest);
+  const [slot, setSlot] = useState<Slot>(viewState.slot);
+  const [tool, setTool] = useState<LensTool>(viewState.tool as LensTool);
   useState(() => resyncTerminals());
   const [focus, setFocus] = useState(false);
   const [wbSeen, setWbSeen] = useState(false);
   useEffect(() => { if (dest === 'workbench') setWbSeen(true); }, [dest]);
   const [palette, setPalette] = useState(false);
   const [attn, setAttn] = useState(false);
-  const [actView, setActView] = useState<ActView>('trabajo');
-  const [brainSt, setBrainSt] = useState<BrainState>(initialBrain);
+  const [actView, setActView] = useState<ActView>(viewState.actView as ActView);
+  const [brainSt, setBrainSt] = useState<BrainState>((viewState.brain as BrainState | null) ?? initialBrain);
+  useEffect(() => { Object.assign(viewState, { dest, slot, tool, actView, brain: brainSt }); }, [dest, slot, tool, actView, brainSt]);
   const explorer = focus ? null : dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
   const focused = useWindowFocus();
   const { w, h } = useViewport();

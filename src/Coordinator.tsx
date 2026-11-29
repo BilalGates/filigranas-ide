@@ -4,6 +4,7 @@ import { localMessageId, withoutMessage } from './localMessages';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { coordinatorJournal } from './permissionJournal';
 import { coordinator, type Change, type CItem, type ChatAttachment, type CoordinatorEvent, type Decision, type Opened } from './ipc';
 import { buildEffortOptions, Composer, ConversationLog, ConversationObservation, effortLabel, nearestEffort, attachmentPreviews, useChatHistory, withAttachmentNames, type Ask } from './Conversation';
 import ModelConfigMenu, { type ProviderSwitch } from './ModelConfigMenu';
@@ -72,7 +73,8 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
         setInfo(o);
         setItems(o.turns.flatMap((t) => t.items.map((item) => sessionId == null && item.type === 'agentMessage' ? { ...item, by: undefined } : item)));
         setRunning(o.activeTurn);
-        setApprovals([]);
+        // Aprobaciones que llegaron antes de montarse (cambio de interfaz).
+        setApprovals(o.threadId ? coordinatorJournal.pending(o.threadId) : []);
         setEffort(o.efforts.includes('medium') ? 'medium' : (o.efforts[0] ?? 'medium'));
         setOpening(false);
       },
@@ -121,7 +123,7 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
         return;
       }
       if (!thread.current || params?.threadId !== thread.current) return;
-      if (APPROVAL_METHODS.includes(method)) return setApprovals((a) => [...a, { requestId, method, params }]);
+      if (APPROVAL_METHODS.includes(method)) return setApprovals((a) => a.some((x) => JSON.stringify(x.requestId) === JSON.stringify(requestId)) ? a : [...a, { requestId, method, params }]);
       if (method === 'filigranas/autoApproved') {
         const p = params?.params ?? {};
         const what = params?.request === 'item/fileChange/requestApproval' ? 'cambio de archivos' : p.command ? `orden «${String(p.command).slice(0, 120)}»` : 'orden';
@@ -201,9 +203,9 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
     if (responding.current.has(key)) return;
     responding.current.add(key);
     coordinator.respond(a.requestId, decision).then(
-      () => setApprovals((list) => list.filter((x) => x !== a)),
+      () => { coordinatorJournal.resolved(a.requestId); setApprovals((list) => list.filter((x) => x !== a)); },
       (e) => {
-        if (isTerminalResponseError(e)) setApprovals((list) => list.filter((x) => x !== a));
+        if (isTerminalResponseError(e)) { coordinatorJournal.resolved(a.requestId); setApprovals((list) => list.filter((x) => x !== a)); }
         setError(String(e));
       },
     ).finally(() => responding.current.delete(key));

@@ -20,6 +20,7 @@ import { toast, useToasts } from './toast';
 import { setPref } from './prefs';
 import { cue, cueTest, soundClose, soundInit, soundSuspend, soundVolume } from './sound';
 import { startMilestones } from './milestones';
+import { watchTenthPass } from './tenth';
 import Activity, { type ActView } from './Activity';
 import Brain, { BrainExplorer, initialBrain, type BrainState } from './Brain';
 
@@ -127,10 +128,11 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   // Sonido: hitos de eventos reales; el audio solo arranca tras un gesto.
   useEffect(() => {
     const stop = startMilestones();
+    const unwatch = watchTenthPass();
     const unlock = () => { if (getPrefs().mx.sound) soundInit(); };
     document.addEventListener('pointerdown', unlock, true);
     document.addEventListener('keydown', unlock, true);
-    return () => { stop(); document.removeEventListener('pointerdown', unlock, true); document.removeEventListener('keydown', unlock, true); soundClose(); };
+    return () => { stop(); unwatch(); document.removeEventListener('pointerdown', unlock, true); document.removeEventListener('keydown', unlock, true); soundClose(); };
   }, []);
   // Sorpresa: escribir «telar» fuera de un campo acelera las lanzaderas un instante.
   useEffect(() => {

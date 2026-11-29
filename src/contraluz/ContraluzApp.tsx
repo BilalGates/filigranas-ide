@@ -256,7 +256,7 @@ function Titlebar({ dest, core, slot, setSlot, actView, openPalette, toggleAttn,
   return (
     <header className="cl-titlebar" data-tauri-drag-region onDoubleClick={(e) => { if (e.target === e.currentTarget) zoom(); }}>
       {/* En la app nativa, el semáforo es el de macOS (16 pt de margen, 23 pt entre centros). */}
-      {native && mac ? <div className="lights native" data-tauri-drag-region aria-hidden="true" /> : (
+      {native ? <div className={`lights ${mac ? 'native' : 'os-owned'}`} data-tauri-drag-region aria-hidden="true" /> : (
         <div className="lights">
           <button className="l-close" aria-label="Cerrar ventana"><svg viewBox="0 0 8 8"><path d="m2 2 4 4M6 2 2 6" /></svg></button>
           <button className="l-min" aria-label="Minimizar"><svg viewBox="0 0 8 8"><path d="M1.5 4h5" /></svg></button>

@@ -80,6 +80,12 @@ export function useCore() {
     if (!catalog.some((s) => s.id === selection.sessionId)) setSelection({ kind: 'pm', project: selection.project });
   }, [catalogLoaded, catalog, selection]);
 
+  // Un proyecto archivado o retirado no puede seguir seleccionado.
+  useEffect(() => {
+    if (!selection || !paths.length || paths.includes(selection.project)) return;
+    setSelection({ kind: 'pm', project: paths[0] });
+  }, [selection, pathsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const select = useCallback((next: Selection) => {
     setSelection(next);
     setLast((cur) => ({ ...cur, [next.project]: next }));

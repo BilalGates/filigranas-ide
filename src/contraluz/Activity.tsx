@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import Diff from '../Diff';
 import Entrega from '../trama/Entrega';
+import FlowReal from '../trama/Flow';
+import { sessions as sessionsApi2 } from '../ipc';
 import GitGraph, { layoutGraph, parseRefs, GIT_ROW_HEIGHT } from '../GitGraph';
 import { git, tasks as tasksApi, type Change, type LogRow, type Task, type TaskFlow, type TaskPhase } from '../ipc';
 import { pushOperationalError } from '../trama/notifications';
@@ -26,7 +28,7 @@ export type ActView = 'trabajo' | 'cambios';
 export default function Activity({ core, view, setView }: { core: Core; view: ActView; setView: (v: ActView) => void }) {
   const project = core.project;
   const [flow, setFlow] = useState<TaskFlow | null>(null);
-  const [rep, setRep] = useState<'flujo' | 'lista' | 'crono'>('flujo');
+  const [rep, setRep] = useState<'flujo' | 'lista' | 'crono' | 'plan'>('flujo');
   const [cview, setCview] = useState<'archivos' | 'historial' | 'entrega'>('entrega');
   const [sel, setSel] = useState<number | null>(null);
   useEffect(() => {
@@ -58,10 +60,17 @@ export default function Activity({ core, view, setView }: { core: Core; view: Ac
           <button className={view === 'cambios' ? 'cl-on' : ''} role="tab" aria-selected={view === 'cambios'} onClick={() => setView('cambios')}>Cambios</button>
         </div>
         {view === 'trabajo'
-          ? <Seg name="Representación" val={rep} on={setRep} opts={[['flujo', 'Flujo'], ['lista', 'Lista'], ['crono', 'Cronología']]} />
+          ? <Seg name="Representación" val={rep} on={setRep} opts={[['flujo', 'Flujo'], ['lista', 'Lista'], ['crono', 'Cronología'], ['plan', 'Plan']]} />
           : <Seg name="Representación" val={cview} on={setCview} opts={[['entrega', 'Entrega'], ['archivos', 'Archivos'], ['historial', 'Historial']]} />}
       </div>
-      {view === 'trabajo' ? (
+      {view === 'trabajo' && rep === 'plan' ? (
+        // Plan operativo: asignación, aceptación, reintentos, pausa y dependencias, con las reglas de siempre.
+        <div className="cl-convo" style={{ overflow: 'auto', flex: 1 }}><FlowReal key={project} project={project} projectName={projectName(project, core.ws)} agentSessions={core.projectSessions}
+          pm={core.pmClaude[project!] ? { engine: 'Claude' } : null}
+          onOpenSession={(id) => core.select(id === 'coach' ? { kind: 'pm', project: project! } : { kind: 'session', sessionId: id, project: project! })}
+          onAuto={() => core.select({ kind: 'pm', project: project! })} onStartPm={() => core.select({ kind: 'pm', project: project! })}
+          onDirect={(engine, task) => { sessionsApi2.create(project!, engine, task).then((n) => { core.refreshCatalog(); core.select({ kind: 'session', sessionId: n.id, project: n.project }); }, (e) => pushOperationalError(String(e))); }} /></div>
+      ) : view === 'trabajo' ? (
         <div className="cl-split">
           <div className="cl-pane cl-list" id="worklist">
             {!flow && <div className="skeleton" style={{ width: '60%', margin: 12 }} />}

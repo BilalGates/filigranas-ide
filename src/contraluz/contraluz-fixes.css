@@ -187,3 +187,6 @@ html.vt-weave::view-transition-old(root) { animation: none; }
 .cl-root .cl-term.cl-pane-a { right: 50%; margin-right: 3px; }
 .cl-root .cl-term.cl-pane-b { left: 50%; margin-left: 3px; }
 .cl-root .tray-body.cl-split::after { content: ""; position: absolute; left: 50%; top: 6px; bottom: 6px; width: 1px; background: var(--hair); }
+
+/* Windows: los controles los pinta WindowControls; aquí solo se reserva el hueco de arrastre. */
+.cl-root .lights.os-owned { width: 16px; height: 100%; flex: none; }

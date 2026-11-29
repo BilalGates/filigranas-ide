@@ -7,6 +7,7 @@ import { Icon, PLogo, StateShape, type Shape } from './kit';
 import { projectName, type Core } from './core';
 import { Lens, type Tool } from './Tools';
 import Corredera from './Corredera';
+import { ItemSkinProvider } from './ItemSkin';
 
 /** Estado legible de una sesión real (forma de la referencia). */
 import { outcomes } from './outcomes';
@@ -88,7 +89,7 @@ export default function Workbench({ goActivity, core, slot, setSlot, tool, setTo
     <div className="wb">
         <div className="wb-top">
           <div className="surface" id="surface" ref={surface} style={{ position: 'relative' }}>
-            {project ? <>{head}{conversations}<Corredera host={surface} /></> : <div className="cl-empty cl-center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
+            {project ? <ItemSkinProvider>{head}{conversations}<Corredera host={surface} /></ItemSkinProvider> : <div className="cl-empty cl-center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
           </div>
           {slot && <>
             <div className="divider" role="separator" aria-orientation="vertical" aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} />

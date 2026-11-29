@@ -86,3 +86,16 @@ test('un terminal aparcado sigue vivo mientras su pestaña exista y se cierra al
   assert.ok(terminalHost.take(`t${a}`));
   assert.equal(terminalHost.parkedCount, 0);
 });
+
+import { milestoneKey } from '../src/contraluz/milestoneKey.ts';
+
+test('los hitos sonoros se derivan de eventos reales con una clave única', () => {
+  assert.deepEqual(milestoneKey('session', 3, { type: 'control_request', request_id: 'r9' }), ['permiso', 'perm:r9']);
+  assert.deepEqual(milestoneKey('session', 3, { type: 'permission', requestId: 'r9' }), ['permiso', 'perm:r9']);
+  assert.equal(milestoneKey('session', 3, { type: 'assistant' }), null);
+  assert.equal(milestoneKey('session', 3, { type: 'result', is_error: true, session_id: 'x', duration_ms: 5 })?.[0], 'error');
+  const a = milestoneKey('coordinator', 0, { method: 'item/fileChange/requestApproval', requestId: 4 });
+  const b = milestoneKey('coordinator', 0, { method: 'item/fileChange/requestApproval', requestId: 4 });
+  assert.deepEqual(a, b);
+  assert.equal(milestoneKey('coordinator', 0, { method: 'item/agentMessage/delta' }), null);
+});

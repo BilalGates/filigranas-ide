@@ -5,7 +5,7 @@ import './contraluz.css';
 import './contraluz-fixes.css';
 import { Ambient, frameTexture, type AmbientSource } from './ambient';
 import { Icon, PLogo, StateShape } from './kit';
-import { motionLevel, sysReduced, usePrefs, type Prefs } from './prefs';
+import { getPrefs, motionLevel, sysReduced, usePrefs, type Prefs } from './prefs';
 import { useCore, projectName, type Core } from './core';
 import { useProviderQuota, useQuotaEvents } from '../usageStore';
 import { tools as toolsApi, type Tool } from '../ipc';
@@ -15,6 +15,8 @@ import Settings from './Settings';
 import Workbench, { SessionTree, type Slot } from './Workbench';
 import { Tray, resyncTerminals, toggleTray, useTrayOpen, type Tool as LensTool } from './Tools';
 import Home from './Home';
+import { cue, soundClose, soundInit } from './sound';
+import { startMilestones } from './milestones';
 import Activity, { type ActView } from './Activity';
 import Brain, { BrainExplorer, initialBrain, type BrainState } from './Brain';
 
@@ -87,9 +89,10 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const [slot, setSlot] = useState<Slot>('hilos');
   const [tool, setTool] = useState<LensTool>('archivos');
   useState(() => resyncTerminals());
+  const [focus, setFocus] = useState(false);
   const [actView, setActView] = useState<ActView>('trabajo');
   const [brainSt, setBrainSt] = useState<BrainState>(initialBrain);
-  const explorer = dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
+  const explorer = focus ? null : dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
   const focused = useWindowFocus();
   const { w, h } = useViewport();
   const reduce = motionLevel(prefs) === 0 || sysReduced();
@@ -116,9 +119,22 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
     setTex(frameTexture(dark, Math.round(w), Math.round(h)));
   }, [dark, w, h, prefs.grain, prefs.calma]);
 
-  // Atajos de destino (⌘1–⌘4, ⌘,).
+  // Sonido: hitos de eventos reales; el audio solo arranca tras un gesto.
+  useEffect(() => {
+    const stop = startMilestones();
+    const unlock = () => { if (getPrefs().mx.sound) soundInit(); };
+    document.addEventListener('pointerdown', unlock, true);
+    document.addEventListener('keydown', unlock, true);
+    return () => { stop(); document.removeEventListener('pointerdown', unlock, true); document.removeEventListener('keydown', unlock, true); soundClose(); };
+  }, []);
+  const firstDest = useRef(true);
+  useEffect(() => { if (firstDest.current) { firstDest.current = false; return; } cue('nav'); }, [dest]);
+
+  // Atajos de destino (⌘1–⌘4, ⌘,) y Concentración (⌘⇧J).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); setFocus((f) => !f); return; }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j' && dest === 'workbench') { e.preventDefault(); setSlot((v) => v === 'lente' ? null : 'lente'); return; }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       const map: Record<string, Dest> = { '1': 'inicio', '2': 'workbench', '3': 'actividad', '4': 'brain', ',': 'ajustes' };
       const d = map[e.key];
@@ -126,7 +142,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [dest]);
 
   const bodyCls = ['cl-body', prefs.calma ? 'calma' : '', prefs.transp ? '' : 'no-transp', prefs.grain ? '' : 'no-grain', reduce ? 'reduce' : '',
     w < 1180 ? 'tb-compact' : '', w < 900 ? 'tb-tight' : '', prefs.atmos === 'apagada' || prefs.calma ? 'atmos-off' : ''].join(' ');
@@ -138,14 +154,14 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
         <div id="desk"><canvas id="weave" ref={weave} aria-hidden="true" /><canvas id="shuttle" ref={shuttle} aria-hidden="true" /></div>
         <canvas id="selvage" ref={selvage} aria-hidden="true" />
         <div id="app">
-          <div className={['win', 'zoomed', focused ? '' : 'blurred', 'd-' + dest].join(' ')} id="win" role="application" aria-label="Filigranas">
+          <div className={['win', 'zoomed', focus ? 'focus' : '', focused ? '' : 'blurred', 'd-' + dest].join(' ')} id="win" role="application" aria-label="Filigranas">
             <div className="win-light" aria-hidden="true" />
             <Titlebar dest={dest} core={core} slot={slot} setSlot={setSlot} actView={actView} />
             <Rail dest={dest} setDest={setDest} reduce={reduce} />
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
             <main className={`cl-main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
               <div className={`mesa m-${dest}`}>
-                {dest === 'workbench' ? <Workbench core={core} slot={slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={<Tray core={core} />} />
+                {dest === 'workbench' ? <Workbench core={core} slot={focus ? null : slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={focus ? null : <Tray core={core} />} />
                   : dest === 'inicio' ? <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />
                   : dest === 'actividad' ? <Activity core={core} view={actView} setView={setActView} />
                   : dest === 'brain' ? <Brain core={core} st={brainSt} set={setBrainSt} />

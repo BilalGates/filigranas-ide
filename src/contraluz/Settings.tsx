@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import AppearancePicker from '../AppearancePicker';
 import { setMx, setPref, usePrefs, type Atmos, type Intensity, type ThemePref } from './prefs';
+import { CUES, cueTest, soundInit, soundSuspend, soundVolume } from './sound';
 
 export function Seg<T extends string>({ name, opts, val, on }: { name: string; opts: [T, string][]; val: T; on: (v: T) => void }) {
   return (
@@ -45,6 +46,29 @@ export default function Settings() {
       <Row l="Grano" h="Lino y semitono del marco.">
         <Switch val={p.grain} label="Grano" on={(v) => setPref('grain', v)} />
       </Row>
+      <h2>Sonido</h2>
+      <Row l="Sonido" h="Desactivado por defecto. Nada suena hasta que lo activas; cada evento real suena una sola vez.">
+        <Switch val={p.mx.sound} label="Sonido" on={(v) => { setMx({ sound: v }); if (v) { soundInit(); soundVolume(); } else soundSuspend(); }} />
+      </Row>
+      <Row l="Hitos" h="Permisos pedidos, turnos y tareas terminadas, errores.">
+        <Switch val={p.mx.sndHitos} label="Hitos" on={(v) => setMx({ sndHitos: v })} />
+      </Row>
+      <Row l="Interfaz" h="Navegación entre destinos.">
+        <Switch val={p.mx.sndUI} label="Sonidos de interfaz" on={(v) => setMx({ sndUI: v })} />
+      </Row>
+      <Row l="Volumen">
+        <input type="range" min={0} max={1} step={0.05} value={p.mx.vol} aria-label="Volumen" disabled={!p.mx.sound}
+          onChange={(e) => { setMx({ vol: Number(e.currentTarget.value) }); soundVolume(); }} />
+      </Row>
+      <Row l="Probar" h="Escucha cada material.">
+        <div className="cl-seg" role="group" aria-label="Probar sonidos" style={{ flexWrap: 'wrap' }}>
+          {Object.entries(CUES).filter(([k]) => k !== 'secreto').map(([k, c]) => <button key={k} title={c.d} disabled={!p.mx.sound} onClick={() => { soundInit(); cueTest(k); }}>{c.l}</button>)}
+        </div>
+      </Row>
+      <h2>Atajos</h2>
+      <Row l="Destinos"><span className="cl-mono">⌘1 – ⌘4 · ⌘,</span></Row>
+      <Row l="Herramientas"><span className="cl-mono">⌘J</span></Row>
+      <Row l="Concentración" h="Oculta explorador, Hilos, herramientas y terminales (siguen en marcha)."><span className="cl-mono">⌘⇧J</span></Row>
     </div></div>
   );
 }

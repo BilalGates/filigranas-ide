@@ -324,7 +324,7 @@ mod tests {
         let guides = root.join("xcode").join("references").join("apple");
         let linked: Vec<_> = xcode.split("](").skip(1).filter_map(|rest| rest.split_once(')')).map(|(path, _)| path).collect();
         assert_eq!(linked.len(), std::fs::read_dir(&guides).unwrap().count());
-        assert!(linked.iter().all(|path| path.starts_with(&*guides.to_string_lossy()) && Path::new(path).is_file()));
+        assert!(linked.iter().all(|path| Path::new(path).starts_with(&guides) && Path::new(path).is_file()));
     }
 
     #[test]

@@ -11,6 +11,7 @@ import { setFieldIntensity, setMotion, useMotion, type Motion } from './motion';
 import { Root } from './kit';
 import { setComposerSettings, useComposerSettings } from '../composerStore';
 import { ExtensionsManager } from './ExtensionsSettings';
+import AppearancePicker from '../AppearancePicker';
 import { ROLE_NAMES, ROLE_ORDER } from './capabilityLabels';
 
 // Ajustes de Trama v2 con configuración real: cada opción indica dónde está
@@ -293,6 +294,8 @@ function Look() {
   return <>
     <h2 className="vt">Movimiento y apariencia</h2>
     <p className="lead">El movimiento siempre comunica un estado real. Puedes reducirlo sin perder información: el estado se sigue leyendo por forma y color.</p>
+    <div className="srow ap-row"><div><div className="t">Interfaz</div><div className="d">Trama es la estable. Contraluz es experimental. El cambio no reinicia la aplicación ni detiene agentes, terminales o tareas, y no depende del tema.</div></div>
+      <AppearancePicker /></div>
     <div className="srow"><div><div className="t">Movimiento {sc('g')}</div><div className="d">{m.systemReduced ? 'El sistema pide movimiento reducido: se respeta siempre.' : 'Completo, sin ambiente (estados animados, fondo quieto) o reducido.'}</div></div>
       <div className="seg" role="radiogroup" aria-label="Movimiento">{([['completo', 'Completo'], ['sin-ambiente', 'Sin ambiente'], ['reducido', 'Reducido']] as [Motion, string][]).map(([id, l]) => <button key={id} className={m.motion === id ? 'on' : ''} role="radio" aria-checked={m.motion === id} onClick={() => setMotion(id)}>{l}</button>)}</div></div>
     <div className="motiongrid">{ST.map(([st, t, d]) => (

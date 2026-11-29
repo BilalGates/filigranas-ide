@@ -6,7 +6,8 @@ import './trama/fonts.css';
 import './trama/trama.css';
 import './trama/artifact.css';
 import './trama/shell.css';
-import App from './App';
+import Root from './Root';
+import { startCoordinatorJournal, startPermissionJournal } from './permissionJournal';
 import WindowControls from './WindowControls';
 import CloseGuard from './CloseGuard';
 import { restoreLayout } from './Splitter';
@@ -42,9 +43,11 @@ async function start() {
     html.dataset.browser = 'true';
     await import('./mock');
   }
+  // Permisos que llegan mientras una conversación no está montada.
+  await Promise.all([startPermissionJournal(), startCoordinatorJournal()]).catch(() => {});
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App />
+      <Root />
       {native && html.dataset.platform === 'win' && <WindowControls />}
       {native && <CloseGuard />}
     </StrictMode>,

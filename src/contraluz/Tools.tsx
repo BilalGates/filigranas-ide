@@ -202,7 +202,7 @@ function ChangeList({ core, observe }: { core: Core; observe?: boolean }) {
     const read = sid != null ? sessionsApi.changes(sid) : git.status(project);
     read.then((st) => { if (alive) { setChanges(st.changes); setBranch(st.branch); setSel(st.changes[0] ?? null); } }, (e) => pushOperationalError(String(e)));
     return () => { alive = false; };
-  }, [project, sid, core.catalog]);
+  }, [project, sid, core.catalog, core.changeTick]);
   if (!project) return null;
   if (observe && sid == null) return <div className="cl-empty cl-center"><p>{core.session ? 'Esta sesión trabaja en el proyecto, no en un worktree propio: no hay cambios atribuibles solo a ella.' : 'Elige una sesión para ver los archivos que toca.'}</p></div>;
   if (!changes) return <div className="receipt" style={{ padding: 12 }}><Icon n="clock" /> Leyendo cambios…</div>;

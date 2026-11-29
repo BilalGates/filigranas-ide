@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { api, sessions as sessionsApi, tasks as tasksApi, type Session, type Workspace } from '../ipc';
+import { api, git, sessions as sessionsApi, tasks as tasksApi, type Session, type Workspace } from '../ipc';
 import { setOutcomes } from './outcomes';
 import { loadPersistedContext, savePersistedContext, type ActiveSelection } from '../trama/workspaceContext';
 
@@ -95,12 +95,25 @@ export function useCore() {
   }, [lastByProject]);
 
   const project = selection?.project ?? paths[0] ?? null;
+  // Watcher del proyecto (o del worktree de la sesión visible) y avance de revisiones al cambiar el árbol.
+  const [changeTick, setChangeTick] = useState(0);
+  const watchedSession = selection?.kind === 'session' ? catalog.find((s) => s.id === selection.sessionId && s.worktree)?.id ?? null : null;
+  useEffect(() => {
+    if (!project) return;
+    git.watch(project, watchedSession).catch(() => {});
+    return () => { git.watch(null, null).catch(() => {}); };
+  }, [project, watchedSession]);
+  useEffect(() => {
+    let t = 0;
+    const off = listen('project-changed', () => { window.clearTimeout(t); t = window.setTimeout(() => setChangeTick((n) => n + 1), 200); });
+    return () => { window.clearTimeout(t); void off.then((f) => f()); };
+  }, []);
   const projectInfo = projects.find((p) => p.path === project) ?? null;
   const projectSessions = useMemo(() => catalog.filter((s) => s.project === project), [catalog, project]);
   const session = selection?.kind === 'session' ? catalog.find((s) => s.id === selection.sessionId) ?? null : null;
 
   void outcomeTick;
-  return { ws, error, projects, paths, catalog, pmClaude, selection, select, selectProject, project, projectInfo, projectSessions, session, refreshCatalog, refreshWorkspace, setWs };
+  return { changeTick, ws, error, projects, paths, catalog, pmClaude, selection, select, selectProject, project, projectInfo, projectSessions, session, refreshCatalog, refreshWorkspace, setWs };
 }
 export type Core = ReturnType<typeof useCore>;
 

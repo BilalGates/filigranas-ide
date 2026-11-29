@@ -18,6 +18,7 @@ import Home from './Home';
 import { Palette, Attention } from './Palette';
 import { toast, useToasts } from './toast';
 import { viewState } from './viewState';
+import { useMonacoTheme } from './monacoTheme';
 import { useNotifications } from '../trama/notifications';
 import { setPref } from './prefs';
 import { cue, cueTest, soundClose, soundInit, soundSuspend, soundVolume } from './sound';
@@ -114,6 +115,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const explorer = focus ? null : dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
   const focused = useWindowFocus();
   const { w, h } = useViewport();
+  useMonacoTheme(dark);
   const sysRed = useSysReduced();
   const reduce = motionLevel(prefs) === 0 || sysRed;
 

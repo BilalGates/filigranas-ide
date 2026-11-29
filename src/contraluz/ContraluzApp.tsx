@@ -339,7 +339,7 @@ function SoundKey() {
       onPointerDown={() => { hold.current = window.setTimeout(() => { if (on) { cueTest('secreto'); toast('Afinado · la, mi, si'); skip.current = true; } }, 1200); }}
       onPointerUp={() => window.clearTimeout(hold.current)} onPointerLeave={() => window.clearTimeout(hold.current)}
       onClick={() => { if (skip.current) { skip.current = false; return; } const next = !p.mx.sound; setMx({ sound: next }); if (next) { soundInit(); soundVolume(); cue('registro'); } else soundSuspend(); }}>
-      <Icon n={on ? 'wave' : 'wave'} /><span>Sonido</span>
+      <Icon n={on ? 'wave' : 'offline'} /><span>Sonido</span>
     </button>
   );
 }

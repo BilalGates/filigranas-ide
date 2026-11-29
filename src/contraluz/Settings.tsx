@@ -139,6 +139,13 @@ export default function Settings({ running = 0, core }: { running?: number; core
       <Row l="Destinos"><span className="cl-mono">⌘1 – ⌘4 · ⌘,</span></Row>
       <Row l="Herramientas"><span className="cl-mono">⌘J</span></Row>
       <Row l="Concentración" h="Oculta explorador, Hilos, herramientas y terminales (siguen en marcha)."><span className="cl-mono">⌘⇧J</span></Row>
+      <h2>Acerca de</h2>
+      <section className="cl-about" aria-label="Acerca de Filigranas">
+        <span className="cl-about-mark" aria-hidden="true"><svg viewBox="0 0 40 40" style={{ width: '100%', height: '100%' }}><rect x="7" y="5" width="26" height="30" rx="3" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M14 5v30M20 5v30M26 5v30" stroke="currentColor" strokeWidth=".8" opacity=".45" /><path d="M7 25c5 0 6-10 13-10s8 10 13 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></span>
+        <div><div className="cl-l">Filigranas · Contraluz IV.2 · Resonancia</div>
+          <div className="cl-h">Compuesto en grafito sobre papel mineral. Tipografías Geist, Geist Mono e Instrument Serif (SIL OFL 1.1).</div>
+          <div className="cl-h">Sorpresas: {p.secret ? 'la caja de música está desbloqueada' : 'hay algunas por descubrir'}. Ninguna altera la lógica y todas se apagan con Calma.</div></div>
+      </section>
       <h2>Configuración de Filigranas</h2>
       <p className="cl-muted" style={{ margin: '0 0 10px' }}>Los mismos formularios de siempre (modelos, skills y reglas, instrucciones, permisos, presupuestos, agentes, compositor, actualizaciones) con sus protecciones.</p>
       {core && <div className="cl-convo cl-tsettings">

@@ -1072,7 +1072,9 @@ fn permission(request: &Value, decision: &str) -> Value {
 /// Es de solo lectura: contestar sigue pasando por `session_respond`.
 #[tauri::command]
 pub fn session_pending_permissions(state: State<AppState>, id: i64) -> Vec<Value> {
-    state.claude.pending_requests(id)
+    let mut list = state.claude.pending_requests(id);
+    list.extend(state.acp.pending_events(id));
+    list
 }
 
 #[tauri::command]

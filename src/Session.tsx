@@ -290,10 +290,10 @@ export default function Session({ session, project, hidden, switching, providerS
     }
     // Reconciliación autoritativa: lo que el núcleo aún espera, aunque el diario no lo viera.
     let reconciled = true;
-    if (isClaude) void sessions.pendingPermissions(session.id).then((list) => {
+    if (!isCodex) void sessions.pendingPermissions(session.id).then((list) => {
       if (!reconciled) return;
       for (const msg of list) {
-        const ask = claudeAsk(msg);
+        const ask = msg.type === 'permission' ? acpAsk(msg) : claudeAsk(msg);
         replayed.add(String(ask.requestId));
         setPending((p) => p.some((x) => x.requestId === ask.requestId) ? p : [...p, ask]);
       }

@@ -18,6 +18,7 @@ import Home from './Home';
 import { Palette, Attention } from './Palette';
 import { toast, useToasts } from './toast';
 import { viewState } from './viewState';
+import { resolveLayout } from './layout';
 import { useMonacoTheme } from './monacoTheme';
 import { useNotifications } from '../trama/notifications';
 import { setPref } from './prefs';
@@ -112,9 +113,10 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const [actView, setActView] = useState<ActView>(viewState.actView as ActView);
   const [brainSt, setBrainSt] = useState<BrainState>((viewState.brain as BrainState | null) ?? initialBrain);
   useEffect(() => { Object.assign(viewState, { dest, slot, tool, actView, brain: brainSt }); }, [dest, slot, tool, actView, brainSt]);
-  const explorer = focus ? null : dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
-  const focused = useWindowFocus();
   const { w, h } = useViewport();
+  const wbLayout = resolveLayout({ width: w, explorerW: prefs.explorerW, hasExplorer: true, slot: focus ? null : slot, slotW: null });
+  const explorer = focus ? null : dest === 'workbench' ? (wbLayout.explorerVisible ? <SessionTree core={core} /> : null) : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
+  const focused = useWindowFocus();
   useMonacoTheme(dark);
   const sysRed = useSysReduced();
   const reduce = motionLevel(prefs) === 0 || sysRed;
@@ -221,7 +223,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
             <main className={`cl-main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
               <div className={`mesa m-${dest}`}>
-                {(wbSeen || dest === 'workbench') && <div style={{ display: dest === 'workbench' ? 'contents' : 'none' }} hidden={dest !== 'workbench'}><Workbench goActivity={() => setDest('actividad')} core={core} slot={focus ? null : slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={focus ? null : <Tray core={core} />} /></div>}
+                {(wbSeen || dest === 'workbench') && <div style={{ display: dest === 'workbench' ? 'contents' : 'none' }} hidden={dest !== 'workbench'}><Workbench width={w} explorerW={prefs.explorerW} goActivity={() => setDest('actividad')} core={core} slot={focus ? null : slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={focus ? null : <Tray core={core} />} /></div>}
                 {dest === 'inicio' && <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />}
                 {dest === 'actividad' && <Activity core={core} view={actView} setView={setActView} />}
                 {dest === 'brain' && <Brain core={core} st={brainSt} set={setBrainSt} />}

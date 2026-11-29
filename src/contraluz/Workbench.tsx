@@ -7,6 +7,7 @@ import { Icon, PLogo, StateShape, type Shape } from './kit';
 import { projectName, type Core } from './core';
 import { Lens, type Tool } from './Tools';
 import Corredera from './Corredera';
+import { resolveLayout, slotMin } from './layout';
 import { ItemSkinProvider } from './ItemSkin';
 
 /** Estado legible de una sesión real (forma de la referencia). */
@@ -44,10 +45,10 @@ const PM_KEY = 'filigranas.pm';
 const pmEnabled = (project: string) => { try { return (JSON.parse(localStorage.getItem(PM_KEY) ?? '[]') as string[]).includes(project); } catch { return false; } };
 
 export type Slot = 'hilos' | 'lente' | null;
-type Props = { goActivity: () => void; core: Core; slot: Slot; setSlot: (v: Slot) => void; tool: Tool; setTool: (t: Tool) => void; tray: ReactNode };
+type Props = { width: number; explorerW: number; goActivity: () => void; core: Core; slot: Slot; setSlot: (v: Slot) => void; tool: Tool; setTool: (t: Tool) => void; tray: ReactNode };
 
 /** Workbench: conversación real, Hilos de trabajo y bandeja de terminales. */
-export default function Workbench({ goActivity, core, slot, setSlot, tool, setTool, tray }: Props) {
+export default function Workbench({ width, explorerW, goActivity, core, slot, setSlot, tool, setTool, tray }: Props) {
   const { project, selection } = core;
   // Conversaciones visitadas: siguen montadas (ocultas) para no perder el flujo en curso.
   const [visited, setVisited] = useState<string[]>([]);
@@ -58,6 +59,17 @@ export default function Workbench({ goActivity, core, slot, setSlot, tool, setTo
   useEffect(() => { setVisited((v) => v.filter((k) => k.startsWith('pm:') ? core.paths.includes(k.slice(3)) : byKey.has(k))); }, [byKey, core.paths]);
 
   const surface = useRef<HTMLDivElement>(null);
+  const [slotW, setSlotW] = useState<number | null>(null);
+  const L = resolveLayout({ width, explorerW, hasExplorer: true, slot, slotW });
+  const dragDivider = (e: React.PointerEvent) => {
+    e.preventDefault(); const startX = e.clientX; const start = L.slotW;
+    const move = (ev: PointerEvent) => setSlotW(Math.max(slotMin(slot ?? 'hilos'), start - (ev.clientX - startX)));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+  const keyDivider = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); setSlotW(L.slotW + 24); } else if (e.key === 'ArrowRight') { e.preventDefault(); setSlotW(Math.max(slotMin(slot ?? 'hilos'), L.slotW - 24)); } else if (e.key === 'Home') { e.preventDefault(); setSlotW(null); }
+  };
   // Plan, equipo y solicitudes delegadas del PM: los mismos del núcleo, con acciones de Contraluz.
   const workflowFor = (target: string) => ({
     sessions: core.catalog.filter((x) => x.project === target),
@@ -88,12 +100,17 @@ export default function Workbench({ goActivity, core, slot, setSlot, tool, setTo
   return (
     <div className="wb">
         <div className="wb-top">
-          <div className="surface" id="surface" ref={surface} style={{ position: 'relative' }}>
+          {L.mode !== 'object' && <div className="surface" id="surface" ref={surface} style={{ position: 'relative' }}>
             {project ? <ItemSkinProvider>{head}{conversations}<Corredera host={surface} /></ItemSkinProvider> : <div className="cl-empty cl-center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
-          </div>
+          </div>}
+          {L.mode === 'object' && <div className="surface" id="surface" ref={surface} hidden style={{ position: 'relative' }}>
+            {project && <ItemSkinProvider>{head}{conversations}</ItemSkinProvider>}
+          </div>}
           {slot && <>
-            <div className="divider" role="separator" aria-orientation="vertical" aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} />
-            <div className={`lens slot s-${slot}`} style={{ width: slot === 'hilos' ? 312 : 'min(46%, 620px)', flex: 'none' }} id="lens">
+            {L.mode === 'parallel' && <div className="divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-valuenow={L.slotW} aria-valuemin={slotMin(slot)}
+              aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} onPointerDown={dragDivider} onKeyDown={keyDivider} onDoubleClick={() => setSlotW(null)} />}
+            <div className={`lens slot s-${slot} ${L.mode === 'object' ? 'object' : ''}`} style={L.mode === 'object' ? { flex: 1 } : { width: L.slotW, flex: 'none' }} id="lens">
+              {L.mode === 'object' && <div className="return-bar"><button className="cl-btn cl-sm cl-ghost" onClick={() => setSlot(null)}><Icon n="chevl" /> Volver a la conversación</button></div>}
               {slot === 'hilos' ? <Hilos core={core} close={() => setSlot(null)} /> : <Lens core={core} tool={tool} setTool={setTool} close={() => setSlot(null)} />}
             </div>
           </>}

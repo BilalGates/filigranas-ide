@@ -100,3 +100,18 @@ test('los hitos sonoros llevan la sesión y no se confunden entre sesiones ni tu
   assert.equal(milestoneKey('session', 3, { type: 'result', uuid: 'u1' })![1], milestoneKey('session', 3, { type: 'result', uuid: 'u1' })![1]);
   assert.equal(milestoneKey('coordinator', 0, { method: 'item/agentMessage/delta' }), null);
 });
+
+import { resolveLayout } from '../src/contraluz/layout.ts';
+
+test('el algoritmo de capacidad pliega el explorador y luego pasa el panel a toda la mesa', () => {
+  const base = { explorerW: 248, hasExplorer: true, slotW: null as number | null };
+  assert.equal(resolveLayout({ ...base, width: 1440, slot: 'hilos' }).mode, 'parallel');
+  assert.equal(resolveLayout({ ...base, width: 1440, slot: 'hilos' }).explorerVisible, true);
+  const mid = resolveLayout({ ...base, width: 1000, slot: 'lente' });
+  assert.equal(mid.explorerVisible, false);
+  assert.equal(mid.mode, 'parallel');
+  assert.equal(resolveLayout({ ...base, width: 780, slot: 'lente' }).mode, 'object');
+  assert.equal(resolveLayout({ ...base, width: 1440, slot: null }).mode, 'thread');
+  const w = resolveLayout({ ...base, width: 1440, slot: 'lente', slotW: 9999 });
+  assert.ok(w.slotW <= 1440 - 48 - 248 - 6 - 440, 'el panel nunca roba el espacio mínimo de la conversación');
+});

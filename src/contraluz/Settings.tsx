@@ -2,7 +2,12 @@ import type { ReactNode } from 'react';
 import AppearancePicker from '../AppearancePicker';
 import { setMx, setPref, usePrefs, type Atmos, type Intensity, type Prefs, type ThemePref } from './prefs';
 import { toast } from './toast';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import TramaSettings from '../trama/Settings';
+import { tools as toolsApi, type Tool as CliTool } from '../ipc';
+import { useProviderQuota } from '../usageStore';
+import { openTerminal } from './Tools';
+import type { Core } from './core';
 import { CUES, cue, cueTest, soundInit, soundSuspend, soundVolume } from './sound';
 
 export function Seg<T extends string>({ name, opts, val, on }: { name: string; opts: [T, string][]; val: T; on: (v: T) => void }) {
@@ -90,8 +95,13 @@ function InstrumentPanel({ running }: { running: number }) {
 }
 
 /** Ajustes de Contraluz. Bloque 2: apariencia; el resto llega en el bloque 7. */
-export default function Settings({ running = 0 }: { running?: number }) {
+export default function Settings({ running = 0, core }: { running?: number; core?: Core }) {
   const p = usePrefs();
+  const [tools, setTools] = useState<CliTool[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const refresh = () => { setChecking(true); toolsApi.status().then(setTools, () => {}).finally(() => setChecking(false)); };
+  useEffect(refresh, []);
+  const quota = useProviderQuota(null, null, false);
   return (
     <div className="cl-home"><div className="set-in">
       <h2>General y apariencia</h2>
@@ -129,6 +139,14 @@ export default function Settings({ running = 0 }: { running?: number }) {
       <Row l="Destinos"><span className="cl-mono">⌘1 – ⌘4 · ⌘,</span></Row>
       <Row l="Herramientas"><span className="cl-mono">⌘J</span></Row>
       <Row l="Concentración" h="Oculta explorador, Hilos, herramientas y terminales (siguen en marcha)."><span className="cl-mono">⌘⇧J</span></Row>
+      <h2>Configuración de Filigranas</h2>
+      <p className="cl-muted" style={{ margin: '0 0 10px' }}>Los mismos formularios de siempre (modelos, skills y reglas, instrucciones, permisos, presupuestos, agentes, compositor, actualizaciones) con sus protecciones.</p>
+      {core && <div className="cl-convo cl-tsettings">
+        <TramaSettings agentSessions={core.projectSessions} project={core.project} projectName={core.project ? core.ws?.projects.find((x) => x.path === core.project)?.name ?? null : null}
+          tools={tools} checking={checking} autoUpdates={null} onRefreshTools={refresh}
+          onLogin={core.project ? (command) => openTerminal(core.project!, command) : null}
+          usage={{ engine: null, label: null, model: null, quota }} commands={[]} />
+      </div>}
     </div></div>
   );
 }

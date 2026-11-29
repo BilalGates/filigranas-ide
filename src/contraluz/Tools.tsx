@@ -27,11 +27,11 @@ const useTerms = () => useSyncExternalStore((l) => { listeners.add(l); return ()
 /** Al montar Contraluz, toma lo que dejó Trama. */
 export function resyncTerminals() { snapshot = { tabs: continuity.terminals, selected: continuity.selectedTerminal, open: continuity.terminalOpen }; }
 
-export function openTerminal(project: string) {
+export function openTerminal(project: string, initial?: string) {
   const { tabs, selected } = snapshot;
   const id = continuity.nextTerminalId();
   const number = Math.max(0, ...tabs.filter((t) => t.project === project && t.session == null).map((t) => t.number)) + 1;
-  commit([...tabs, { id, project, number }], { ...selected, [project]: id }, true);
+  commit([...tabs, { id, project, number, initial, label: initial?.split(' ')[0] }], { ...selected, [project]: id }, true);
 }
 export function toggleTray(project: string) {
   const { tabs, selected, open } = snapshot;

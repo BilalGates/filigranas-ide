@@ -354,7 +354,7 @@ function Status() {
 }
 
 function Main({ dest, core }: { dest: Dest; core: Core }) {
-  if (dest === 'ajustes') return <Settings running={core.catalog.filter((x) => x.status === 'trabajando').length} />;
+  if (dest === 'ajustes') return <Settings core={core} running={core.catalog.filter((x) => x.status === 'trabajando').length} />;
   return (
     <div className="cl-pending" role="status">
       <h1>{DESTS.find((d) => d[0] === dest)?.[2]}</h1>

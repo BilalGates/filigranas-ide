@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import Diff from '../Diff';
+import Entrega from '../trama/Entrega';
 import { git, tasks as tasksApi, type Change, type LogRow, type Task, type TaskFlow, type TaskPhase } from '../ipc';
 import { pushOperationalError } from '../trama/notifications';
 import { Icon, StateShape, type Shape } from './kit';
@@ -25,7 +26,7 @@ export default function Activity({ core, view, setView }: { core: Core; view: Ac
   const project = core.project;
   const [flow, setFlow] = useState<TaskFlow | null>(null);
   const [rep, setRep] = useState<'flujo' | 'lista' | 'crono'>('flujo');
-  const [cview, setCview] = useState<'archivos' | 'historial'>('archivos');
+  const [cview, setCview] = useState<'archivos' | 'historial' | 'entrega'>('entrega');
   const [sel, setSel] = useState<number | null>(null);
   useEffect(() => {
     if (!project) return;
@@ -57,7 +58,7 @@ export default function Activity({ core, view, setView }: { core: Core; view: Ac
         </div>
         {view === 'trabajo'
           ? <Seg name="Representación" val={rep} on={setRep} opts={[['flujo', 'Flujo'], ['lista', 'Lista'], ['crono', 'Cronología']]} />
-          : <Seg name="Representación" val={cview} on={setCview} opts={[['archivos', 'Archivos'], ['historial', 'Historial']]} />}
+          : <Seg name="Representación" val={cview} on={setCview} opts={[['entrega', 'Entrega'], ['archivos', 'Archivos'], ['historial', 'Historial']]} />}
       </div>
       {view === 'trabajo' ? (
         <div className="cl-split">
@@ -108,8 +109,12 @@ function TaskDetail({ t, flow, select }: { t: Task; flow: TaskFlow; select: (id:
   );
 }
 
-function Changes({ core, cview }: { core: Core; cview: 'archivos' | 'historial' }) {
+function Changes({ core, cview }: { core: Core; cview: 'archivos' | 'historial' | 'entrega' }) {
   const project = core.project!;
+  if (cview === 'entrega') {
+    // Entrega completa: pruebas, commits (Larry), ramas, PR, CI, aprobación e integración, con sus protecciones.
+    return <div className="cl-convo cl-entrega" style={{ overflow: 'auto', flex: 1 }}><Entrega key={project} project={project} projectName={projectName(project, core.ws)} agentSessions={core.projectSessions} onFile={() => {}} /></div>;
+  }
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [log, setLog] = useState<LogRow[] | null>(null);
   const [branch, setBranch] = useState<string | null>(null);

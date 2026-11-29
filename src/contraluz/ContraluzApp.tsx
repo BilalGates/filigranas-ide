@@ -13,6 +13,7 @@ import { continuity } from '../continuity';
 import Onboarding from '../Onboarding';
 import Settings from './Settings';
 import Workbench, { SessionTree } from './Workbench';
+import Home from './Home';
 
 export type Dest = 'inicio' | 'workbench' | 'actividad' | 'brain' | 'ajustes';
 const DESTS: [Dest, string, string, string][] = [['inicio', 'home', 'Inicio', '⌘1'], ['workbench', 'bench', 'Workbench', '⌘2'], ['actividad', 'activity', 'Actividad', '⌘3'], ['brain', 'brain', 'Brain', '⌘4']];
@@ -137,7 +138,9 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
             <main className={`main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
               <div className={`mesa m-${dest}`}>
-                {dest === 'workbench' ? <Workbench core={core} hilosOpen={hilosOpen} setHilosOpen={setHilosOpen} tray={null} /> : <Main dest={dest} core={core} />}
+                {dest === 'workbench' ? <Workbench core={core} hilosOpen={hilosOpen} setHilosOpen={setHilosOpen} tray={null} />
+                  : dest === 'inicio' ? <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />
+                  : <Main dest={dest} core={core} />}
               </div>
             </main>
             <Status />

@@ -24,7 +24,7 @@ export type AmbientConfig = {
 };
 
 type Thread = (x: number) => number;
-const SEED = 7;
+let SEED = 7;
 const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16);
 
 export function rng(seed: number) {
@@ -245,6 +245,9 @@ export class Ambient {
     if (!this.selRaf && this.dynamic() && this.cfg.frame && !document.hidden) this.selRaf = requestAnimationFrame(this.selvageTick);
   }
   private selvageStop() { cancelAnimationFrame(this.selRaf); this.selRaf = 0; }
+
+  /** Easter egg de Inicio: otro tejido (solo cambia el fondo). */
+  reweave() { SEED++; this.update(this.cfg, true); this.frame(performance.now()); }
 
   /** Fotogramas por segundo activos (para medir): 0 si está quieto. */
   get running() { return this.raf !== 0 || this.selRaf !== 0; }

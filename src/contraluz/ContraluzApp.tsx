@@ -70,7 +70,7 @@ export default function ContraluzApp() {
   const [toolList, setToolList] = useState<Tool[] | null>(null);
   const checkTools = () => { toolsApi.status().then(setToolList, () => {}); };
   useEffect(() => { if (!confirmed) checkTools(); }, [confirmed]);
-  const rootStyle = { '--ts': 1, '--row': ({ compacta: '28px', normal: '32px', comoda: '38px' })[prefs.density] } as CSSProperties;
+  const rootStyle = { '--ts': prefs.ts, '--row': ({ compacta: '28px', normal: '32px', comoda: '38px' })[prefs.density] } as CSSProperties;
   const nativeAttr = native && mac ? { 'data-native': '' } : {};
 
   if (!confirmed || !core.ws?.root) {
@@ -145,8 +145,8 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
     return () => window.removeEventListener('keydown', on);
   }, []);
   const toasts = useToasts();
-  const focusSeen = useRef(false);
-  useEffect(() => { if (!focusSeen.current) { focusSeen.current = true; return; } toast(focus ? 'Concentración · ⌘⇧J para restaurar' : 'Distribución restaurada'); }, [focus]);
+  const focusPrev = useRef(focus);
+  useEffect(() => { if (focusPrev.current === focus) return; focusPrev.current = focus; toast(focus ? 'Concentración · ⌘⇧J para restaurar' : 'Distribución restaurada'); }, [focus]);
   const firstDest = useRef(true);
   useEffect(() => { if (firstDest.current) { firstDest.current = false; return; } cue('nav'); }, [dest]);
 
@@ -165,7 +165,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
     return () => window.removeEventListener('keydown', onKey);
   }, [dest]);
 
-  const bodyCls = ['cl-body', prefs.calma ? 'calma' : '', prefs.transp ? '' : 'no-transp', prefs.grain ? '' : 'no-grain', reduce ? 'reduce' : '',
+  const bodyCls = ['cl-body', prefs.calma ? 'calma' : '', prefs.semantic ? 'sem' : '', prefs.transp ? '' : 'no-transp', prefs.grain ? '' : 'no-grain', reduce ? 'reduce' : '',
     w < 1180 ? 'tb-compact' : '', w < 900 ? 'tb-tight' : '', prefs.atmos === 'apagada' || prefs.calma ? 'atmos-off' : ''].join(' ');
   const style = { ...rootStyle, '--frame-tex': tex ?? 'none' } as CSSProperties;
 
@@ -304,7 +304,7 @@ function Status() {
 }
 
 function Main({ dest, core }: { dest: Dest; core: Core }) {
-  if (dest === 'ajustes') return <Settings />;
+  if (dest === 'ajustes') return <Settings running={core.catalog.filter((x) => x.status === 'trabajando').length} />;
   return (
     <div className="cl-pending" role="status">
       <h1>{DESTS.find((d) => d[0] === dest)?.[2]}</h1>

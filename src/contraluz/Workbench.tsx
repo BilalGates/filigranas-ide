@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import SessionView from '../Session';
 import Coordinator from '../Coordinator';
 import { sessions as sessionsApi, type Session } from '../ipc';
@@ -6,6 +6,7 @@ import { pushOperationalError } from '../trama/notifications';
 import { Icon, PLogo, StateShape, type Shape } from './kit';
 import { projectName, type Core } from './core';
 import { Lens, type Tool } from './Tools';
+import Corredera from './Corredera';
 
 /** Estado legible de una sesión real (forma de la referencia). */
 export function sessionShape(s: Session): Shape {
@@ -51,6 +52,7 @@ export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: 
   // Se retiran las que ya no existen.
   useEffect(() => { setVisited((v) => v.filter((k) => k.startsWith('pm:') ? core.paths.includes(k.slice(3)) : byKey.has(k))); }, [byKey, core.paths]);
 
+  const surface = useRef<HTMLDivElement>(null);
   const head = <ThreadHead core={core} />;
   const conversations = visited.map((k) => {
     const shown = k === key;
@@ -74,8 +76,8 @@ export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: 
   return (
     <div className="wb">
         <div className="wb-top">
-          <div className="surface" id="surface">
-            {project ? <>{head}{conversations}</> : <div className="cl-empty cl-center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
+          <div className="surface" id="surface" ref={surface} style={{ position: 'relative' }}>
+            {project ? <>{head}{conversations}<Corredera host={surface} /></> : <div className="cl-empty cl-center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
           </div>
           {slot && <>
             <div className="divider" role="separator" aria-orientation="vertical" aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} />

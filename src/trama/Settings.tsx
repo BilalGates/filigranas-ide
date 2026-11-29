@@ -83,7 +83,7 @@ export default function Settings({ agentSessions, project, projectName, tools, c
 const ROLES: [SkillRole, string][] = ROLE_ORDER.map((role) => [role, ROLE_NAMES[role]]);
 const SKILL_NAMES: Record<string, string> = {
   implement: 'Implementación', debug: 'Depuración', research: 'Investigación',
-  'design-loop': 'Diseño', 'code-review': 'Revisión', 'github-flow': 'GitHub',
+  'design-loop': 'Diseño', 'code-review': 'Revisión', 'github-flow': 'GitHub', xcode: 'Xcode',
 };
 
 function SkillsSec({ project, scope }: { project: string | null; scope: string | null }) {

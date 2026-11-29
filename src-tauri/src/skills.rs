@@ -8,13 +8,14 @@ use crate::{db, err, workspace::project_path, AppState, CmdResult};
 
 pub const RULES: &str = include_str!("../resources/reglas.md");
 
-const SKILLS: [&str; 6] = [
+const SKILLS: [&str; 7] = [
     include_str!("../resources/skills/implement/SKILL.md"),
     include_str!("../resources/skills/debug/SKILL.md"),
     include_str!("../resources/skills/design-loop/SKILL.md"),
     include_str!("../resources/skills/code-review/SKILL.md"),
     include_str!("../resources/skills/github-flow/SKILL.md"),
     include_str!("../resources/skills/research/SKILL.md"),
+    include_str!("../resources/skills/xcode/SKILL.md"),
 ];
 
 fn metadata(skill: &str) -> Option<(&str, &str)> {
@@ -120,6 +121,7 @@ fn default_assignment(role: Role, skill: &str) -> bool {
         "research" => role == Role::Researcher,
         "design-loop" => matches!(role, Role::Designer | Role::Graphic),
         "code-review" => matches!(role, Role::Auditor | Role::Auditor2 | Role::Security),
+        "xcode" => matches!(role, Role::Senior | Role::Junior | Role::Verifier | Role::Designer),
         _ => false,
     }
 }
@@ -311,13 +313,18 @@ mod tests {
             assert!(names.insert(name));
             assert_eq!(std::fs::read_to_string(root.join(name).join("SKILL.md")).unwrap(), skill);
         }
-        assert_eq!(names, ["code-review", "debug", "design-loop", "github-flow", "implement", "research"].into());
+        assert_eq!(names, ["code-review", "debug", "design-loop", "github-flow", "implement", "research", "xcode"].into());
         assert_eq!(metadata("---\r\nname: debug\r\ndescription: Diagnóstico\r\n---\r\n"), Some(("debug", "Diagnóstico")));
         let designer = methods(&db, "p", Role::Designer, Some(&root)).unwrap();
         let (_, text) = designer.iter().find(|(n, _)| *n == "design-loop").unwrap();
         assert!(!text.starts_with("---") && !text.contains("description:"));
         let references = root.join("design-loop").join("references");
         assert!(text.contains(&format!("{}/semaforo-macos.md", references.display())) && references.join("semaforo-macos.md").is_file());
+        let (_, xcode) = designer.iter().find(|(n, _)| *n == "xcode").unwrap();
+        let guides = root.join("xcode").join("references").join("apple");
+        let linked: Vec<_> = xcode.split("](").skip(1).filter_map(|rest| rest.split_once(')')).map(|(path, _)| path).collect();
+        assert_eq!(linked.len(), std::fs::read_dir(&guides).unwrap().count());
+        assert!(linked.iter().all(|path| path.starts_with(&*guides.to_string_lossy()) && Path::new(path).is_file()));
     }
 
     #[test]
@@ -325,11 +332,11 @@ mod tests {
         let db = crate::db::open(Path::new(":memory:")).unwrap();
         let names = |role| methods(&db, "p", role, None).unwrap().into_iter().map(|(n, _)| n).collect::<Vec<_>>();
         assert!(names(Role::Pm).is_empty());
-        assert_eq!(names(Role::Senior), ["implement", "debug"]);
+        assert_eq!(names(Role::Senior), ["implement", "debug", "xcode"]);
         assert_eq!(names(Role::Researcher), ["research"]);
-        assert_eq!(names(Role::Designer), ["design-loop"]);
+        assert_eq!(names(Role::Designer), ["design-loop", "xcode"]);
         assert_eq!(names(Role::Security), ["code-review"]);
-        assert_eq!(names(Role::Verifier), ["debug"]);
+        assert_eq!(names(Role::Verifier), ["debug", "xcode"]);
         assert!(ROLES.iter().all(|role| names(*role).iter().all(|n| *n != "github-flow")));
         assert!(ROLES.iter().filter(|r| **r != Role::Pm).all(|r| !r.instructions().trim().is_empty()));
     }

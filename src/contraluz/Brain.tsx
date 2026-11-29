@@ -14,8 +14,8 @@ const KIND: Record<string, [string, string]> = {
 };
 const VALID: [BrainValidity | 'todas', string][] = [['vigente', 'Vigentes'], ['sustituido', 'Sustituidas'], ['caducado', 'Caducadas'], ['todas', 'Todas']];
 
-export type BrainState = { scope: 'proyecto' | 'todo'; kind: BrainKind | null; validity: BrainValidity | 'todas'; q: string; view: 'lista' | 'atlas'; sel: string | null };
-export const initialBrain: BrainState = { scope: 'proyecto', kind: null, validity: 'vigente', q: '', view: 'atlas', sel: null };
+export type BrainState = { full: boolean; scope: 'proyecto' | 'todo'; kind: BrainKind | null; validity: BrainValidity | 'todas'; q: string; view: 'lista' | 'atlas'; sel: string | null };
+export const initialBrain: BrainState = { full: false, scope: 'proyecto', kind: null, validity: 'vigente', q: '', view: 'atlas', sel: null };
 
 /** Explorador de Brain: alcance, tipo y vigencia. */
 export function BrainExplorer({ core, st, set }: { core: Core; st: BrainState; set: (s: BrainState) => void }) {
@@ -52,11 +52,11 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
     let alive = true;
     setData(null);
     const t = window.setTimeout(() => {
-      brain.graph({ query: st.q.trim() || null, project, kind: st.kind, from: null, until: null, memoryOnly: true, validity: st.validity === 'todas' ? null : st.validity })
+      brain.graph({ query: st.q.trim() || null, project, kind: st.kind, from: null, until: null, memoryOnly: !st.full, validity: st.validity === 'todas' ? null : st.validity })
         .then((d) => { if (alive) { setData(d); setError(null); } }, (e) => { if (alive) setError(String(e)); });
     }, 160);
     return () => { alive = false; window.clearTimeout(t); };
-  }, [st.q, st.kind, st.validity, project, tick]);
+  }, [st.q, st.kind, st.validity, st.full, project, tick]);
   const memories = useMemo(() => (data?.nodes ?? []).filter((n) => !['task', 'pr', 'project'].includes(n.kind)), [data]);
   const sel = memories.find((n) => n.key === st.sel) ?? memories[0] ?? null;
   useEffect(() => {
@@ -74,6 +74,7 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
         <div className="cl-ttl"><b>Brain</b><span>{st.scope === 'proyecto' ? projectName(core.project, core.ws) : 'Todo Filigranas'} · {memories.length} {memories.length === 1 ? 'recuerdo' : 'recuerdos'}{data?.limited ? ' · vista limitada' : ''}</span></div>
         <label className="search-in" style={{ flex: 1, maxWidth: 320 }}><Icon n="search" /><input value={st.q} onChange={(e) => set({ ...st, q: e.currentTarget.value })} placeholder="Buscar en Brain" aria-label="Buscar en Brain" /></label>
         <button className="cl-btn cl-sm" onClick={() => setForm({ draft: { id: null, version: null, global: st.scope === 'todo', task: null, kind: 'fact', title: '', body: '', source: 'Escrito en Brain', sourceTask: null, sourceRun: null, share: true, validUntil: null } })}><Icon n="plus" /> Nuevo</button>
+        <Seg<'memoria' | 'todo'> name="Contenido" val={st.full ? 'todo' : 'memoria'} on={(v) => set({ ...st, full: v === 'todo' })} opts={[['memoria', 'Memoria'], ['todo', 'Con tareas y PR']]} />
         <Seg name="Vista" val={st.view} on={(v) => set({ ...st, view: v })} opts={[['atlas', 'Atlas'], ['lista', 'Lista']]} />
       </div>
       {form && (

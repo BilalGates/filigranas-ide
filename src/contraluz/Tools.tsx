@@ -126,6 +126,8 @@ const TOOLS: Record<Tool, { n: string; i: string; d: string }> = {
 
 export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; setTool: (t: Tool) => void; close: () => void }) {
   const [menu, setMenu] = useState(false);
+  // URL que Entorno pide abrir en el Navegador (solo http/https, como siempre).
+  const [target, setTarget] = useState<{ url: string } | null>(null);
   const T = TOOLS[tool];
   return (
     <>
@@ -142,10 +144,10 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
       <div className="lens-body" id="lensbody">
         {tool === 'archivos' && <Files core={core} />}
         {tool === 'revision' && <Review core={core} />}
-        {tool === 'studio' && <StudioTool core={core} />}
-        {tool === 'entorno' && core.project && <Containers project={core.project} projectName={projectName(core.project, core.ws)} onOpen={() => setTool('navegador')} />}
+        {tool === 'studio' && <StudioTool core={core} openBrowser={() => setTool('navegador')} />}
+        {tool === 'entorno' && core.project && <Containers project={core.project} projectName={projectName(core.project, core.ws)} onOpen={(url) => { setTarget({ url }); setTool('navegador'); }} />}
         {tool === 'observar' && <ChangeList core={core} observe />}
-        {tool === 'navegador' && <Browser visible covered={false} target={null} project={core.project} projectName={projectName(core.project, core.ws)} />}
+        {tool === 'navegador' && <Browser visible covered={false} target={target} project={core.project} projectName={projectName(core.project, core.ws)} />}
       </div>
     </>
   );
@@ -228,13 +230,13 @@ function ChangeList({ core, observe }: { core: Core; observe?: boolean }) {
 }
 function Review({ core }: { core: Core }) { return <ChangeList core={core} />; }
 
-function StudioTool({ core }: { core: Core }) {
+function StudioTool({ core, openBrowser }: { core: Core; openBrowser: () => void }) {
   const [view, setView] = useState<'captures' | 'canvas'>('captures');
   const project = core.project;
   if (!project) return null;
   return (
     <Studio key={project} project={project} projectName={projectName(project, core.ws)} agentSessions={core.projectSessions} view={view} onView={setView}
       canvas={<DesignCanvas key={project} project={project} reference={sidebarReference(core.ws!, project, core.projectSessions, !!core.pmClaude[project], core.selection?.kind === 'session' ? core.selection.sessionId : 'coach')} archived={core.ws?.projects.filter((p) => p.archived).length ?? 0} conversation={null} />}
-      onNewSession={() => {}} onOpenSession={(id) => { const s = core.catalog.find((x) => x.id === id); if (s) core.select({ kind: 'session', sessionId: s.id, project: s.project }); }} onBrowser={() => {}} />
+      onNewSession={() => { if (!core.project) return; sessionsApi.create(core.project, 'claude', null, 'designer').then((n) => { core.refreshCatalog(); core.select({ kind: 'session', sessionId: n.id, project: n.project }); }, (e) => pushOperationalError(String(e))); }} onOpenSession={(id) => { const s = core.catalog.find((x) => x.id === id); if (s) core.select({ kind: 'session', sessionId: s.id, project: s.project }); }} onBrowser={openBrowser} />
   );
 }

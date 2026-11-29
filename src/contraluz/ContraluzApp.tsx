@@ -1,11 +1,237 @@
-import AppearancePicker from '../AppearancePicker';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import './contraluz.css';
+import './contraluz-fixes.css';
+import { Ambient, frameTexture, type AmbientSource } from './ambient';
+import { Icon, PLogo, StateShape } from './kit';
+import { motionLevel, sysReduced, usePrefs, type Prefs } from './prefs';
+import { useCore, projectName, type Core } from './core';
+import { useProviderQuota, useQuotaEvents } from '../usageStore';
+import { tools as toolsApi, type Tool } from '../ipc';
+import { continuity } from '../continuity';
+import Onboarding from '../Onboarding';
+import Settings from './Settings';
 
-/** Contraluz IV.2 · Resonancia. Se construye por bloques (ver docs/contraluz/plan.md). */
+export type Dest = 'inicio' | 'workbench' | 'actividad' | 'brain' | 'ajustes';
+const DESTS: [Dest, string, string, string][] = [['inicio', 'home', 'Inicio', '⌘1'], ['workbench', 'bench', 'Workbench', '⌘2'], ['actividad', 'activity', 'Actividad', '⌘3'], ['brain', 'brain', 'Brain', '⌘4']];
+const native = isTauri();
+const mac = document.documentElement.dataset.platform === 'mac';
+
+function useDark(pref: Prefs['themePref']) {
+  const query = useMemo(() => matchMedia('(prefers-color-scheme: dark)'), []);
+  const [sys, setSys] = useState(query.matches);
+  useEffect(() => {
+    const on = () => setSys(query.matches);
+    query.addEventListener('change', on);
+    return () => query.removeEventListener('change', on);
+  }, [query]);
+  return pref === 'sistema' ? sys : pref === 'oscuro';
+}
+
+function useWindowFocus() {
+  const [focused, setFocused] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const on = () => setFocused(true), off = () => setFocused(false);
+    window.addEventListener('focus', on); window.addEventListener('blur', off);
+    return () => { window.removeEventListener('focus', on); window.removeEventListener('blur', off); };
+  }, []);
+  return focused;
+}
+
+function useViewport() {
+  const [size, setSize] = useState({ w: innerWidth, h: innerHeight });
+  useEffect(() => {
+    let t = 0;
+    const on = () => { clearTimeout(t); t = window.setTimeout(() => setSize({ w: innerWidth, h: innerHeight }), 60); };
+    window.addEventListener('resize', on);
+    return () => { clearTimeout(t); window.removeEventListener('resize', on); };
+  }, []);
+  return size;
+}
+
+/** Contraluz IV.2 · Resonancia: arranque (confirmación del espacio) y ventana. */
 export default function ContraluzApp() {
+  useQuotaEvents();
+  const prefs = usePrefs();
+  const dark = useDark(prefs.themePref);
+  const core = useCore();
+  const [confirmed, setConfirmed] = useState(() => continuity.startupConfirmed);
+  const [toolList, setToolList] = useState<Tool[] | null>(null);
+  const checkTools = () => { toolsApi.status().then(setToolList, () => {}); };
+  useEffect(() => { if (!confirmed) checkTools(); }, [confirmed]);
+  const rootStyle = { '--ts': 1, '--row': ({ compacta: '28px', normal: '32px', comoda: '38px' })[prefs.density] } as CSSProperties;
+  const nativeAttr = native && mac ? { 'data-native': '' } : {};
+
+  if (!confirmed || !core.ws?.root) {
+    return (
+      <div className="cl-root cl-onboarding" data-theme={dark ? 'dark' : 'light'} style={rootStyle} {...nativeAttr}>
+        {(core.ws || core.error) && (
+          <Onboarding initialRoot={core.ws?.root ?? null} recoveryError={core.error} onRetry={() => void core.refreshWorkspace()}
+            github={toolList?.find((t) => t.id === 'gh')} onToolsRefresh={checkTools}
+            onDone={(workspace) => { core.setWs(workspace); continuity.confirmStartup(); setConfirmed(true); }} />
+        )}
+      </div>
+    );
+  }
+  return <Shell core={core} prefs={prefs} dark={dark} rootStyle={rootStyle} nativeAttr={nativeAttr} />;
+}
+
+function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs: Prefs; dark: boolean; rootStyle: CSSProperties; nativeAttr: object }) {
+  const [dest, setDest] = useState<Dest>('inicio');
+  const focused = useWindowFocus();
+  const { w, h } = useViewport();
+  const reduce = motionLevel(prefs) === 0 || sysReduced();
+
+  // Motor ambiental: un único ejemplar mientras Contraluz está montado.
+  const weave = useRef<HTMLCanvasElement>(null);
+  const shuttle = useRef<HTMLCanvasElement>(null);
+  const selvage = useRef<HTMLCanvasElement>(null);
+  const ambient = useRef<Ambient | null>(null);
+  const sources = useMemo<AmbientSource[]>(() => core.catalog
+    .filter((s) => s.status === 'trabajando' || s.status === 'esperando')
+    .map((s) => ({ id: String(s.id), st: s.status === 'esperando' ? 'perm' : 'run' })), [core.catalog]);
+  const ambientCfg = { dark, atmos: prefs.atmos, calma: prefs.calma, motion: motionLevel(prefs), dyn: prefs.mx.dyn, frame: prefs.mx.frame, grain: prefs.grain, sources };
+  useEffect(() => {
+    ambient.current = new Ambient(weave.current!, shuttle.current!, selvage.current!, ambientCfg);
+    return () => { ambient.current?.destroy(); ambient.current = null; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { ambient.current?.update(ambientCfg); });
+
+  // Textura del marco: una vez por tamaño y tema.
+  const [tex, setTex] = useState<string | null>(null);
+  useEffect(() => {
+    if (!prefs.grain || prefs.calma) { setTex(null); return; }
+    setTex(frameTexture(dark, Math.round(w), Math.round(h)));
+  }, [dark, w, h, prefs.grain, prefs.calma]);
+
+  // Atajos de destino (⌘1–⌘4, ⌘,).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const map: Record<string, Dest> = { '1': 'inicio', '2': 'workbench', '3': 'actividad', '4': 'brain', ',': 'ajustes' };
+      const d = map[e.key];
+      if (d) { e.preventDefault(); setDest(d); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const bodyCls = ['cl-body', prefs.calma ? 'calma' : '', prefs.transp ? '' : 'no-transp', prefs.grain ? '' : 'no-grain', reduce ? 'reduce' : '',
+    w < 1180 ? 'tb-compact' : '', w < 900 ? 'tb-tight' : '', prefs.atmos === 'apagada' || prefs.calma ? 'atmos-off' : ''].join(' ');
+  const style = { ...rootStyle, '--frame-tex': tex ?? 'none' } as CSSProperties;
+
   return (
-    <div className="cl-root" style={{ padding: 40 }}>
-      <h1>Contraluz</h1>
-      <AppearancePicker />
+    <div className="cl-root" data-theme={dark ? 'dark' : 'light'} style={style} {...nativeAttr}>
+      <div className={bodyCls}>
+        <div id="desk"><canvas id="weave" ref={weave} aria-hidden="true" /><canvas id="shuttle" ref={shuttle} aria-hidden="true" /></div>
+        <canvas id="selvage" ref={selvage} aria-hidden="true" />
+        <div id="app">
+          <div className={['win', 'zoomed', focused ? '' : 'blurred', 'd-' + dest].join(' ')} id="win" role="application" aria-label="Filigranas">
+            <div className="win-light" aria-hidden="true" />
+            <Titlebar dest={dest} core={core} />
+            <Rail dest={dest} setDest={setDest} reduce={reduce} />
+            <main className="main nox" style={{ gridColumn: '2/4' }} id="main">
+              <div className={`mesa m-${dest}`}>
+                <Main dest={dest} core={core} />
+              </div>
+            </main>
+            <Status />
+          </div>
+        </div>
+        <div id="layers" />
+      </div>
+    </div>
+  );
+}
+
+function Titlebar({ dest, core }: { dest: Dest; core: Core }) {
+  const name = projectName(core.project, core.ws);
+  let crumb: ReactNode;
+  if (dest === 'inicio') crumb = <span className="wordmark">filigranas</span>;
+  else if (dest === 'workbench') crumb = <><b>{name}</b><span className="sep">/</span><span className="cur">{core.session ? (core.session.title || core.session.name) : 'Project Manager'}</span></>;
+  else if (dest === 'actividad') crumb = <><b>{name}</b><span className="sep">/</span><span className="cur">Actividad</span></>;
+  else if (dest === 'brain') crumb = <><b>{name}</b><span className="sep">/</span><span className="cur">Brain</span></>;
+  else crumb = <><b>Ajustes</b><span className="sep">/</span><span className="cur">Apariencia</span></>;
+  const zoom = () => { if (native) void getCurrentWindow().toggleMaximize(); };
+  return (
+    <header className="titlebar" data-tauri-drag-region onDoubleClick={(e) => { if (e.target === e.currentTarget) zoom(); }}>
+      {/* En la app nativa, el semáforo es el de macOS (16 pt de margen, 23 pt entre centros). */}
+      {native && mac ? <div className="lights native" data-tauri-drag-region aria-hidden="true" /> : (
+        <div className="lights">
+          <button className="l-close" aria-label="Cerrar ventana"><svg viewBox="0 0 8 8"><path d="m2 2 4 4M6 2 2 6" /></svg></button>
+          <button className="l-min" aria-label="Minimizar"><svg viewBox="0 0 8 8"><path d="M1.5 4h5" /></svg></button>
+          <button className="l-zoom" aria-label="Ampliar ventana" onClick={zoom}><svg viewBox="0 0 8 8"><path d="M2 5.5V2h3.5M6 2.5V6H2.5" /></svg></button>
+        </div>
+      )}
+      <div className="crumb" data-tauri-drag-region>{crumb}</div>
+      <button className="search" aria-label="Buscar o ejecutar · ⌘K"><span className="slash" aria-hidden="true">/</span><span>Ir, buscar o ejecutar</span><span className="kbd">⌘K</span></button>
+      <div className="tb-right" data-tauri-drag-region>
+        <button className="ib" aria-haspopup="dialog" aria-label="Atención"><Icon n="bell" /></button>
+      </div>
+    </header>
+  );
+}
+
+function Rail({ dest, setDest, reduce }: { dest: Dest; setDest: (d: Dest) => void; reduce: boolean }) {
+  const nav = useRef<HTMLElement>(null);
+  const plate = useRef<HTMLSpanElement>(null);
+  const placed = useRef(false);
+  // La placa recorre solo entre destinos; sin movimiento o en la primera colocación, salta.
+  useLayoutEffect(() => {
+    const ind = plate.current, b = nav.current?.querySelector<HTMLElement>(`[data-rail="${dest}"]`);
+    if (!ind || !b) return;
+    const top = b.offsetTop + (b.offsetHeight - ind.offsetHeight) / 2;
+    if (!placed.current || reduce) { ind.classList.add('jump'); ind.style.top = top + 'px'; placed.current = true; }
+    else { ind.classList.remove('jump'); ind.style.top = top + 'px'; }
+  }, [dest, reduce]);
+  const btn = (id: Dest, ic: string, n: string, k: string) => (
+    <button key={id} className={`ib ${dest === id ? 'on' : ''}`} data-rail={id} aria-label={n} aria-current={dest === id ? 'page' : 'false'} title={`${n} · ${k}`} onClick={() => setDest(id)}>
+      <Icon n={ic} cls="r" />
+    </button>
+  );
+  return (
+    <nav className="rail" aria-label="Destinos" ref={nav}>
+      <span className="rail-plate jump" ref={plate} aria-hidden="true" />
+      {DESTS.map(([id, ic, n, k]) => btn(id, ic, n, k))}
+      <div className="spacer" />
+      {btn('ajustes', 'gear', 'Ajustes', '⌘,')}
+    </nav>
+  );
+}
+
+function Quota({ engine, label }: { engine: 'claude' | 'codex' | 'agy'; label: string }) {
+  const q = useProviderQuota(engine, null, engine === 'codex');
+  const down = q.provider?.connected === false;
+  const used = q.used;
+  const n = used == null ? 0 : Math.max(0, Math.min(5, Math.round(used / 20)));
+  return (
+    <button aria-label={`${label}: ${down ? 'no conectado' : used == null ? 'uso no disponible' : Math.round(used) + ' % de cuota usada'}`} title={q.status}>
+      <PLogo p={engine} />
+      {down ? <span>No conectado</span> : used == null ? <span className="hide-narrow">Uso no disponible</span>
+        : <span className="quota"><span className="bar" aria-hidden="true">{'▰'.repeat(n)}<i>{'▱'.repeat(5 - n)}</i></span><span className="num">{Math.round(used)} %</span></span>}
+    </button>
+  );
+}
+
+function Status() {
+  return (
+    <footer className="status">
+      <button><StateShape st="done" /><span>Local · este equipo</span></button>
+      <span className="grow" />
+      <Quota engine="claude" label="Claude" />
+      <Quota engine="codex" label="Codex" />
+      <Quota engine="agy" label="Antigravity" />
+    </footer>
+  );
+}
+
+function Main({ dest, core }: { dest: Dest; core: Core }) {
+  if (dest === 'ajustes') return <Settings />;
+  return (
+    <div className="cl-pending" role="status">
+      <h1>{DESTS.find((d) => d[0] === dest)?.[2]}</h1>
+      <p>{projectName(core.project, core.ws)} · {core.projectSessions.length} sesiones</p>
     </div>
   );
 }

@@ -1,0 +1,52 @@
+/* Correcciones de Contraluz para la aplicación nativa y última revisión visual
+   del riel (esquina superior izquierda). Se cargan después de contraluz.css. */
+
+/* La raíz sustituye a body: ocupa la vista. */
+.cl-root { position: fixed; inset: 0; }
+.cl-root .cl-body { position: absolute; inset: 0; }
+.cl-root.cl-onboarding { overflow: auto; background: var(--desk); }
+
+/* Ventana nativa: la ventana es la vista; sin junta ni sombra de escritorio. */
+.cl-root .win.zoomed { inset: 0; border-radius: 0; }
+
+/* Semáforo de macOS (norma obligatoria): 16 pt de margen, 14 pt de diámetro y
+   23 pt entre centros → el grupo ocupa de 16 a 76 pt. La cabecera mide 48 pt. */
+.cl-root .win { grid-template-rows: 48px minmax(0, 1fr) 26px; }
+.cl-root[data-native] .titlebar { padding-left: 16px; }
+.cl-root .lights.native { width: 60px; height: 100%; flex: none; }
+
+/* Riel: placa de selección.
+   1. El indicador lateral ya no cae sobre el canto de la ventana (x = 0), donde
+      se recortaba y chocaba con el borde: queda dentro de la placa, centrado.
+   2. La placa y su indicador se alinean con los iconos (36 px en un riel de 48). */
+.cl-root .rail-plate { left: 6px; z-index: 0; }
+.cl-root .rail-plate::after { left: 3px; top: 11px; bottom: 11px; width: 2px; border-radius: 2px; opacity: .9; }
+.cl-root .rail .ib { z-index: 1; }
+
+/* Velo del riel: continúa bajo el semáforo sin escalón con la cabecera y sin
+   radio propio (el de la ventana lo pone macOS). */
+.cl-root .rail::before { top: -48px; border-radius: 0;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 64px);
+          mask-image: linear-gradient(180deg, transparent 0, #000 64px); }
+
+/* Ventana inactiva: el vidrio y los acentos bajan un punto, como en macOS. */
+.cl-root .win.blurred .rail-plate::after { background: var(--t3); }
+.cl-root .win.blurred .rail .ib.on { color: var(--t2); }
+.cl-root .win.blurred .titlebar .crumb { color: var(--t2); }
+
+/* Las transiciones de vista se declaran en el documento, no dentro de la raíz. */
+html.vt-weave::view-transition-old(root) { animation: none; }
+
+/* Marcador de destinos aún no trasladados (bloques 3 a 6). */
+.cl-root .cl-pending { padding: 40px 48px; color: var(--t2); }
+.cl-root .cl-pending h1 { font-family: var(--serif); font-weight: 400; color: var(--t1); margin: 0 0 6px; }
+
+/* Selector de interfaz dentro de Ajustes de Contraluz. */
+.cl-root .set-row.ap-row { flex-wrap: wrap; align-items: flex-start; }
+.cl-root .ap-picker { --ap-accent: var(--t1); }
+
+/* Colocación explícita en la rejilla de la ventana (React no garantiza el
+   orden de colocación automática de la referencia). */
+.cl-root .win > .rail { grid-column: 1; grid-row: 2; }
+.cl-root .win > .main { grid-row: 2; }
+.cl-root .win > .explorer { grid-column: 2; grid-row: 2; }

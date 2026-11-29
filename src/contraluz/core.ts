@@ -1,0 +1,73 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
+import { api, sessions as sessionsApi, type Session, type Workspace } from '../ipc';
+import { loadPersistedContext, savePersistedContext, type ActiveSelection } from '../trama/workspaceContext';
+
+export type Selection = Exclude<ActiveSelection, null>;
+
+/**
+ * Núcleo de datos de Contraluz: espacio de trabajo, catálogo de sesiones y
+ * selección. Usa las mismas órdenes que Trama y comparte con ella el contexto
+ * persistido (`filigranas.context.v1`), así que al cambiar de interfaz se sigue
+ * en el mismo proyecto y la misma conversación.
+ */
+export function useCore() {
+  const [ws, setWs] = useState<Workspace | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<Session[]>([]);
+  const [pmClaude, setPmClaude] = useState<Record<string, Session>>({});
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [lastByProject, setLast] = useState<Record<string, Selection>>({});
+
+  const projects = useMemo(() => (ws?.projects ?? []).filter((p) => !p.archived), [ws]);
+  const paths = useMemo(() => projects.map((p) => p.path), [projects]);
+  const pathsKey = paths.join('\n');
+
+  const refreshWorkspace = useCallback(() => api.workspace().then(setWs, (e) => setError(String(e))), []);
+  useEffect(() => { void refreshWorkspace(); }, [refreshWorkspace]);
+  useEffect(() => {
+    const off = listen('workspace-changed', () => void refreshWorkspace());
+    return () => { void off.then((f) => f()); };
+  }, [refreshWorkspace]);
+
+  const refreshCatalog = useCallback(() => {
+    if (!paths.length) return;
+    sessionsApi.catalog(paths).then((c) => { setCatalog(c.sessions); setPmClaude(c.pmClaude); }, (e) => setError(String(e)));
+  }, [pathsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(refreshCatalog, [refreshCatalog]);
+  useEffect(() => {
+    const off = listen('sessions-changed', refreshCatalog);
+    return () => { void off.then((f) => f()); };
+  }, [refreshCatalog]);
+
+  // Selección compartida con Trama.
+  useEffect(() => {
+    if (!paths.length || selection) return;
+    const persisted = loadPersistedContext(paths);
+    setLast(persisted.lastByProject as Record<string, Selection>);
+    setSelection((persisted.active as Selection | null) ?? { kind: 'pm', project: paths[0] });
+  }, [pathsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!selection || !paths.length) return;
+    savePersistedContext(selection, lastByProject, paths);
+  }, [selection, lastByProject, pathsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const select = useCallback((next: Selection) => {
+    setSelection(next);
+    setLast((cur) => ({ ...cur, [next.project]: next }));
+  }, []);
+  const selectProject = useCallback((project: string) => {
+    setSelection(lastByProject[project] ?? { kind: 'pm', project });
+  }, [lastByProject]);
+
+  const project = selection?.project ?? paths[0] ?? null;
+  const projectInfo = projects.find((p) => p.path === project) ?? null;
+  const projectSessions = useMemo(() => catalog.filter((s) => s.project === project), [catalog, project]);
+  const session = selection?.kind === 'session' ? catalog.find((s) => s.id === selection.sessionId) ?? null : null;
+
+  return { ws, error, projects, paths, catalog, pmClaude, selection, select, selectProject, project, projectInfo, projectSessions, session, refreshCatalog, refreshWorkspace, setWs };
+}
+export type Core = ReturnType<typeof useCore>;
+
+export const projectName = (path: string | null, ws: Workspace | null) =>
+  ws?.projects.find((p) => p.path === path)?.name ?? path?.split(/[\\/]/).filter(Boolean).pop() ?? '—';

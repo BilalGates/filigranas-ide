@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ItemSkinContext, type ItemSkinProps } from '../Conversation';
+import { ItemSkinContext, LogWindowContext, type ItemSkinProps } from '../Conversation';
 import { userMessageParts } from '../chatAttachments';
 import { providerName } from './Workbench';
 import { Icon, StateShape } from './kit';
@@ -69,4 +69,4 @@ function skin({ it, agent, streaming, Prose }: ItemSkinProps): ReactNode | null 
   return null;
 }
 
-export const ItemSkinProvider = ({ children }: { children: ReactNode }) => <ItemSkinContext.Provider value={skin}>{children}</ItemSkinContext.Provider>;
+export const ItemSkinProvider = ({ children }: { children: ReactNode }) => <ItemSkinContext.Provider value={skin}><LogWindowContext.Provider value={200}>{children}</LogWindowContext.Provider></ItemSkinContext.Provider>;

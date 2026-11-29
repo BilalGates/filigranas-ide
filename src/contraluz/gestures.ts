@@ -25,7 +25,7 @@ export function pasada() {
   const m = document.querySelector<HTMLElement>('.cl-root .mesa'); if (!m) return;
   const r = m.getBoundingClientRect();
   overlay({ left: `${r.left}px`, top: `${r.top + 1}px`, width: `${r.width}px`, height: '1px', background: 'linear-gradient(90deg,transparent,var(--t1) 12%,var(--t1) 88%,transparent)', transformOrigin: 'left' },
-    560, [{ transform: 'scaleX(0)', opacity: 1 }, { transform: 'scaleX(1)', opacity: 1, offset: .7 }, { transform: 'scaleX(1)', opacity: 0 }]);
+    680, [{ transform: 'scaleX(0)', opacity: 1 }, { transform: 'scaleX(1)', opacity: 1, offset: .7 }, { transform: 'scaleX(1)', opacity: 0 }]);
 }
 /** Batán: compresión breve y asiento del compositor al enviar. */
 export function batan() {
@@ -41,7 +41,7 @@ export function lanzadera() {
 /** Lente: iris al abrir; persiana al cerrar. */
 export function lente(opening: boolean, el: HTMLElement | null) {
   if (!on() || !el) return;
-  el.animate(opening ? [{ clipPath: 'inset(0 0 0 100%)', opacity: .6 }, { clipPath: 'inset(0)', opacity: 1 }] : [{ clipPath: 'inset(0)' }, { clipPath: 'inset(50% 0 50% 0)' }], { duration: 260, easing: ease });
+  el.animate(opening ? [{ clipPath: 'inset(0 0 0 100%)', opacity: .6 }, { clipPath: 'inset(0)', opacity: 1 }] : [{ clipPath: 'inset(0)' }, { clipPath: 'inset(50% 0 50% 0)' }], { duration: 240, easing: ease });
 }
 /** Registro: tope mecánico con rebote mínimo. */
 export function registro(el: HTMLElement) {

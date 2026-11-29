@@ -30,3 +30,22 @@ Pendientes de la auditoría tras esta tanda: CL-48 (consolidación del CSS por m
 - CL-49: nodos del Atlas enfocables con Enter o Espacio (además de la vista Lista como alternativa), menú de proyecto con Escape, radios con flechas y separadores con teclas.
 - CL-59: Acerca de con isotipo y licencia, muestras de materiales (papel, grafito, vidrio, tecla) y estado de sonido con icono propio. La marca nueva explorada no se incorpora hasta que el usuario la apruebe.
 - CL-48 (medido en navegador, sin borrar nada): de 1.820 reglas con selector bajo `.cl-root`, 518 (28 %) se alcanzan recorriendo Inicio, Workbench con sesión, Actividad, Brain y Ajustes. El resto corresponde a estados no visitados (menús, permisos, terminales activos, ventana inactiva) o es código heredado de la referencia; eliminarlo sin cobertura de esos estados rompería la fidelidad. La consolidación por cobertura queda a la espera de las capturas nativas por estado.
+
+## Medidas de los gestos del Telar (navegador, Vite, 1440×900; Chromium del panel)
+
+| Gesto | Declarado (ms) | Medido (ms) | Referencia |
+|---|---|---|---|
+| Pasada | 680 | ≈ 730 | `--vt-ms` 680 |
+| Lanzadera | 900 | 939 | — |
+| Lente (abrir) | 240 | ≈ 270 | `lensIn` 240 |
+| Lente (cerrar) | 240 | ≈ 300 | — |
+| Revelado | 380 | 406 | — |
+| Nudo | 520 | 573 | — |
+| Rotura | 700 | 739 | — |
+
+La diferencia entre declarado y medido (30–60 ms) es la latencia de fotograma y de `finished` en el panel; el tiempo declarado es el aprobado. Registro (160 ms) se mide al pulsar un interruptor real. En nativo (WKWebView) hay que repetir la medida.
+
+## CL-01/02 y CL-56 cerradas
+
+- Búfer compartido de eventos (`src/streamJournal.ts`): fuera de cualquier interfaz montada; retiene los eventos no persistidos desde la última frontera (mensaje completo o fin de turno) mientras la conversación está desmontada y los reproduce al montarse. Prueba en `tests/contraluzCore.test.ts`.
+- CL-56: `coordinator_pending_approvals` (Rust, con prueba) devuelve las aprobaciones pendientes del PM de Codex con el formato del evento; `Coordinator` se rehidrata con él. Todos los resultados se validan como lista (el modo navegador con núcleo simulado devuelve `null`).

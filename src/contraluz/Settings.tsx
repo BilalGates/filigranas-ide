@@ -11,9 +11,17 @@ import type { Core } from './core';
 import { CUES, cue, cueTest, soundAnalyser, soundInit, soundSuspend, soundVolume } from './sound';
 
 export function Seg<T extends string>({ name, opts, val, on }: { name: string; opts: [T, string][]; val: T; on: (v: T) => void }) {
+  // Patrón de radios con tabulador único y flechas, Inicio y Fin.
+  const i = Math.max(0, opts.findIndex((o) => o[0] === val));
+  const move = (e: React.KeyboardEvent, d: number | 'home' | 'end') => {
+    const n = opts.length; const next = d === 'home' ? 0 : d === 'end' ? n - 1 : (i + d + n) % n;
+    e.preventDefault(); on(opts[next][0]);
+    requestAnimationFrame(() => (e.currentTarget.parentElement?.querySelectorAll('button')[next] as HTMLElement | undefined)?.focus());
+  };
   return (
     <div className="cl-seg" role="radiogroup" aria-label={name}>
-      {opts.map(([id, l]) => <button key={id} role="radio" aria-checked={id === val} className={id === val ? 'cl-on' : ''} onClick={() => on(id)}>{l}</button>)}
+      {opts.map(([id, l], j) => <button key={id} role="radio" aria-checked={id === val} tabIndex={j === i ? 0 : -1} className={id === val ? 'cl-on' : ''} onClick={() => on(id)}
+        onKeyDown={(e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowDown') move(e, 1); else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') move(e, -1); else if (e.key === 'Home') move(e, 'home'); else if (e.key === 'End') move(e, 'end'); }}>{l}</button>)}
     </div>
   );
 }

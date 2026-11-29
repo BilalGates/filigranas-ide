@@ -4,6 +4,7 @@
  * y cada evento real suena una sola vez (clave por evento).
  */
 import { getPrefs } from './prefs';
+import { gestureForCue } from './gestures';
 
 type Opts = { key?: string; off?: boolean; close?: boolean };
 const SND: { an: AnalyserNode | null; ac: AudioContext | null; master: GainNode | null; noise: AudioBuffer | null; last: Record<string, number>; lastAny: number; lastHito: number; keys: Set<string> } =
@@ -48,6 +49,7 @@ const glass = (t: number, f = 1568, g = 1, len = .9, pan = 0) => ([[1, 1], [2.76
 const pluck = (t: number, f = 440, g = 1, len = .7, pan = 0) => { nz(t, { f: f * 6, q: 1, dur: .006, peak: .18 * g, pan }); ([[1, 1], [2, .45], [3, .22], [4, .1]] as const).forEach(([r, a], i) => tn(t, f * r * (1 + i * .0016), { dur: len / (1 + i * .9), peak: .16 * g * a, a: .003, pan })); };
 const paper = (t: number, up = true, g = 1, dur = .14, pan = 0) => nz(t, { f: up ? 900 : 2200, f2: up ? 2600 : 800, q: .8, dur, a: .02, peak: .16 * g, pan });
 
+const gestureKeys = new Set<string>();
 export const CUES: Record<string, { cat: 'ui' | 'hito'; l: string; d: string; play: (t: number, o: Opts) => void }> = {
   tecla: { cat: 'ui', l: 'Tecla', d: 'Pulsación de un botón: lengüeta corta', play: (t) => click(t, 1, .6) },
   registro: { cat: 'ui', l: 'Registro', d: 'Interruptor o selector: clic y tope', play: (t, o) => { click(t, o.off ? .82 : 1.08, .75); click(t + .024, o.off ? .7 : .92, .45); } },
@@ -68,6 +70,8 @@ export const CUES: Record<string, { cat: 'ui' | 'hito'; l: string; d: string; pl
 /** Un único punto de entrada. `key` impide que el mismo evento suene dos veces. */
 export function cue(name: keyof typeof CUES, opts: Opts = {}) {
   const c = CUES[name]; const m = getPrefs().mx;
+  // El gesto no depende del sonido: se mueve una sola vez por evento aunque el audio esté apagado.
+  if (c && (!opts.key || !gestureKeys.has(opts.key))) { if (opts.key) { gestureKeys.add(opts.key); if (gestureKeys.size > 2000) gestureKeys.clear(); } gestureForCue(name as string); }
   if (!c || !ready() || getPrefs().calma) return false;
   if (c.cat === 'ui' && !m.sndUI) return false;
   if (c.cat === 'hito' && !m.sndHitos) return false;

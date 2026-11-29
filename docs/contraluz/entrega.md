@@ -83,3 +83,5 @@ CL-34 completa: laboratorio con teclas físicas por sonido, lectura LCD, oscilos
 CL-60: Contraluz refleja su tema efectivo en `html.is-light` (sin persistirlo) para que menús y diálogos compartidos usen los tokens correctos, y lo restaura al salir. CL-51: Inicio permite crear y archivar proyectos con los servicios de espacio de trabajo existentes (archivar pide confirmación y es recuperable).
 
 CL-39 (parcial): cambio de sesión (barrido de la mesa y sonido de pestaña) y apertura o cierre de la lente (animación y sonido) conectados a las interacciones reales; respetan Calma y movimiento reducido. Pendiente de validar en nativo.
+
+CL-39 completa: los ocho gestos del Telar (pasada, batán, lanzadera, lente, registro, revelado, nudo y rotura) en `gestures.ts`, disparados por eventos reales (navegación, envío, encargo paralelo, lente, interruptores, apertura de un recuerdo, tarea terminada y error), independientes del sonido y apagados con Calma o movimiento reducido. CL-49 (parcial): grupos de radios con tabulador único y flechas; separadores con teclas y `aria-valuenow`. Pendiente de validar en nativo.

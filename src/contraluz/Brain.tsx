@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { brain, type BrainDraft, type BrainEntry, type BrainGraphData, type BrainKind, type BrainValidity } from '../ipc';
 import { pushOperationalError } from '../trama/notifications';
 import { toast } from './toast';
+import { revelado } from './gestures';
 import { Icon } from './kit';
 import { projectName, type Core } from './core';
 import { Seg } from './Settings';
@@ -67,6 +68,7 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
     return () => { alive = false; };
   }, [sel?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = entry && sel && entry.key === sel.key ? entry.value : null;
+  useEffect(() => { if (shown) revelado(document.querySelector<HTMLElement>('.cl-root .cl-detail-in, .cl-root .detail-in')); }, [shown]);
 
   return (
     <div className="cl-act atlas">

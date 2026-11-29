@@ -18,6 +18,7 @@ import Home from './Home';
 import { Palette, Attention } from './Palette';
 import { toast, useToasts } from './toast';
 import { viewState } from './viewState';
+import { pasada, lente, startRegistro } from './gestures';
 import { resolveLayout } from './layout';
 import { useMonacoTheme } from './monacoTheme';
 import { useNotifications } from '../trama/notifications';
@@ -202,9 +203,10 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
     setSweep(true); const t = window.setTimeout(() => setSweep(false), 700); return () => window.clearTimeout(t);
   }, [selKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const slotPrev = useRef(slot);
-  useEffect(() => { if (slotPrev.current !== slot && (slot === 'lente' || slotPrev.current === 'lente')) cue('herramienta', { close: slot !== 'lente' }); slotPrev.current = slot; }, [slot]);
+  useEffect(() => { if (slotPrev.current !== slot && (slot === 'lente' || slotPrev.current === 'lente')) { cue('herramienta', { close: slot !== 'lente' }); lente(slot === 'lente', document.querySelector<HTMLElement>('.cl-root #lens')); } slotPrev.current = slot; }, [slot]);
+  useEffect(() => startRegistro(), []);
   const firstDest = useRef(true);
-  useEffect(() => { if (firstDest.current) { firstDest.current = false; return; } cue('nav'); }, [dest]);
+  useEffect(() => { if (firstDest.current) { firstDest.current = false; return; } cue('nav'); pasada(); }, [dest]);
 
   // Atajos de destino (⌘1–⌘4, ⌘,) y Concentración (⌘⇧J).
   useEffect(() => {

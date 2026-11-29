@@ -6,6 +6,7 @@ import { pushOperationalError } from '../trama/notifications';
 import { Icon, PLogo, StateShape, type Shape } from './kit';
 import { projectName, type Core } from './core';
 import { Lens, type Tool } from './Tools';
+import { cue } from './sound';
 import Corredera from './Corredera';
 import { resolveLayout, slotMin } from './layout';
 import { ItemSkinProvider } from './ItemSkin';
@@ -257,7 +258,7 @@ function Hilos({ core, close }: { core: Core; close: () => void }) {
     setBusy(true);
     sessionsApi.create(core.project, agent).then((n) => {
       if (n.notice) pushOperationalError(n.notice);
-      return sessionsApi.send(n.id, draft.trim(), null, null, [], n.engine).then(() => { setDraft(''); setCompose(false); core.refreshCatalog(); });
+      return sessionsApi.send(n.id, draft.trim(), null, null, [], n.engine).then(() => { setDraft(''); setCompose(false); core.refreshCatalog(); cue('delegar', { key: `delegar:${n.id}` }); });
     }).catch((e) => pushOperationalError(String(e))).finally(() => setBusy(false));
   };
   const [open, setOpen] = useState<Record<number, boolean>>({});

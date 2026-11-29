@@ -70,10 +70,12 @@ export function cue(name: keyof typeof CUES, opts: Opts = {}) {
   if (c.cat === 'ui' && !m.sndUI) return false;
   if (c.cat === 'hito' && !m.sndHitos) return false;
   const now = performance.now();
-  if (opts.key) { if (SND.keys.has(opts.key)) return false; SND.keys.add(opts.key); if (SND.keys.size > 2000) SND.keys = new Set([...SND.keys].slice(-1000)); }
+  if (opts.key && SND.keys.has(opts.key)) return false;
   if (now - (SND.last[name] || 0) < 90) return false;
   if (c.cat === 'ui' && now - SND.lastAny < 45) return false;
   if (c.cat === 'ui' && now - SND.lastHito < 160) return false;
+  // La clave solo se consume cuando el hito realmente suena.
+  if (opts.key) { SND.keys.add(opts.key); if (SND.keys.size > 2000) SND.keys = new Set([...SND.keys].slice(-1000)); }
   SND.last[name] = now; SND.lastAny = now; if (c.cat === 'hito') SND.lastHito = now;
   c.play(SND.ac!.currentTime + .005, opts); return true;
 }

@@ -136,7 +136,7 @@ html.vt-weave::view-transition-old(root) { animation: none; }
 .cl-root .sess-head::after { content: ""; position: absolute; left: 36px; right: 36px; bottom: 0; height: 5px; background: radial-gradient(var(--hair) .9px, transparent 1.1px) 0 0/6px 5px; opacity: .9; }
 .cl-root .sess-head h1 { font-family: var(--serif); font-weight: 400; font-size: 30px; line-height: 1.12; letter-spacing: -.005em; }
 
-/* ——— Tarjeta de permiso y bloques de herramientas (referencia: .perm, .tools) ——— */
+/* ——— Tarjeta de permiso y bloques de herramientas (referencia: .cl-perm, .tools) ——— */
 .cl-root .cl-convo .co-approval { display: block; border: 0; border-radius: 12px; background: var(--paper); margin: 8px 0 16px; padding: 12px 14px; overflow: hidden;
   box-shadow: inset 0 1px 0 var(--edge), 0 0 0 1px var(--ctrl), var(--contact); animation: none; }
 .cl-root .cl-convo .co-approval-title { display: flex; align-items: flex-start; gap: 10px; font-weight: 600; font-size: 14px; color: var(--t1); }

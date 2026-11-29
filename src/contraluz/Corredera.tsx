@@ -14,7 +14,7 @@ export default function Corredera({ host }: { host: React.RefObject<HTMLElement 
     const root = host.current; if (!root) return;
     const measure = () => {
       raf.current = 0;
-      const el = root.querySelector<HTMLElement>('.co-log:not([hidden])');
+      const el = root.querySelector<HTMLElement>('.cl-convo:not([hidden]) .co-log');
       if (!el || el.scrollHeight < el.clientHeight * 1.8) { setState(null); return; }
       const hr = root.getBoundingClientRect(), tr = el.getBoundingClientRect();
       const H = el.scrollHeight;
@@ -32,10 +32,10 @@ export default function Corredera({ host }: { host: React.RefObject<HTMLElement 
     return () => { mo.disconnect(); root.removeEventListener('scroll', onScroll, true); window.removeEventListener('resize', schedule); cancelAnimationFrame(raf.current); };
   }, [host]);
   if (!state || !state.marks.length) return null;
-  const go = (m: Mark) => { const el = host.current?.querySelector<HTMLElement>('.co-log:not([hidden])'); el?.scrollTo({ top: Math.max(0, m.el.offsetTop - el.offsetTop - 80), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+  const go = (m: Mark) => { const el = host.current?.querySelector<HTMLElement>('.cl-convo:not([hidden]) .co-log'); el?.scrollTo({ top: Math.max(0, m.el.offsetTop - el.offsetTop - 80), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
   return (
-    <div className="corr-ruler" style={{ top: state.top, height: state.h, right: 14 }}>
-      {state.marks.map((m, i) => <button key={i} className={`cr-m ${m.k}`} style={{ top: `${(Math.min(1, m.top) * 100).toFixed(2)}%`, pointerEvents: 'auto' }} tabIndex={-1} aria-hidden="true" title={m.label} onClick={() => go(m)} />)}
+    <div className="corr-ruler" role="navigation" aria-label="Regla de la conversación" style={{ top: state.top, height: state.h, right: 14 }}>
+      {state.marks.map((m, i) => <button key={i} className={`cr-m ${m.k}`} style={{ top: `${(Math.min(1, m.top) * 100).toFixed(2)}%`, pointerEvents: 'auto' }} tabIndex={0} aria-label={m.label} title={m.label} onClick={() => go(m)} />)}
       <span className="cr-win" style={{ top: `${state.win[0] * 100}%`, height: `${state.win[1] * 100}%` }} />
     </div>
   );

@@ -41,10 +41,11 @@ export function BrainExplorer({ core, st, set }: { core: Core; st: BrainState; s
 export default function Brain({ core, st, set }: { core: Core; st: BrainState; set: (s: BrainState) => void }) {
   const [data, setData] = useState<BrainGraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [entry, setEntry] = useState<BrainEntry | null>(null);
+  const [entry, setEntry] = useState<{ key: string; value: BrainEntry } | null>(null);
   const project = st.scope === 'proyecto' ? core.project : null;
   useEffect(() => {
     let alive = true;
+    setData(null);
     const t = window.setTimeout(() => {
       brain.graph({ query: st.q.trim() || null, project, kind: st.kind, from: null, until: null, memoryOnly: true, validity: st.validity === 'todas' ? null : st.validity })
         .then((d) => { if (alive) { setData(d); setError(null); } }, (e) => { if (alive) setError(String(e)); });
@@ -54,9 +55,13 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
   const memories = useMemo(() => (data?.nodes ?? []).filter((n) => !['task', 'pr', 'project'].includes(n.kind)), [data]);
   const sel = memories.find((n) => n.key === st.sel) ?? memories[0] ?? null;
   useEffect(() => {
-    if (!sel) { setEntry(null); return; }
-    brain.entry(sel.project, sel.id).then(setEntry, () => setEntry(null));
+    setEntry(null);
+    if (!sel) return;
+    let alive = true; const key = sel.key;
+    brain.entry(sel.project, sel.id).then((value) => { if (alive) setEntry({ key, value }); }, () => { if (alive) setEntry(null); });
+    return () => { alive = false; };
   }, [sel?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = entry && sel && entry.key === sel.key ? entry.value : null;
 
   return (
     <div className="cl-act atlas">
@@ -82,9 +87,9 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
             <div className="detail-in">
               <div className="d-kicker"><Icon n={KIND[sel.kind]?.[1] ?? 'file'} /> {KIND[sel.kind]?.[0] ?? sel.kind}{sel.validity ? ` · ${sel.validity}` : ''}</div>
               <h2>{sel.title}</h2>
-              {entry ? <div className="doc-md"><Markdown remarkPlugins={[remarkGfm]}>{entry.body}</Markdown></div> : sel.body && <p>{sel.body}</p>}
-              {(entry?.source || sel.source) && <p className="cl-muted">Fuente: {entry?.source ?? sel.source}</p>}
-              {entry && <p className="cl-muted cl-num">Versión {entry.version} · actualizado {new Date(entry.updated * 1000).toLocaleString('es-ES')}</p>}
+              {shown ? <div className="doc-md"><Markdown remarkPlugins={[remarkGfm]}>{shown.body}</Markdown></div> : sel.body && <p>{sel.body}</p>}
+              {(shown?.source || sel.source) && <p className="cl-muted">Fuente: {shown?.source ?? sel.source}</p>}
+              {shown && <p className="cl-muted cl-num">Versión {shown.version} · actualizado {new Date(shown.updated * 1000).toLocaleString('es-ES')}</p>}
             </div>
           )}
         </div>

@@ -89,13 +89,14 @@ test('un terminal aparcado sigue vivo mientras su pestaña exista y se cierra al
 
 import { milestoneKey } from '../src/contraluz/milestoneKey.ts';
 
-test('los hitos sonoros se derivan de eventos reales con una clave única', () => {
-  assert.deepEqual(milestoneKey('session', 3, { type: 'control_request', request_id: 'r9' }), ['permiso', 'perm:r9']);
-  assert.deepEqual(milestoneKey('session', 3, { type: 'permission', requestId: 'r9' }), ['permiso', 'perm:r9']);
+test('los hitos sonoros llevan la sesión y no se confunden entre sesiones ni turnos', () => {
+  assert.deepEqual(milestoneKey('session', 3, { type: 'control_request', request_id: 'r9' }), ['permiso', 'perm:3:r9']);
+  assert.notEqual(milestoneKey('session', 4, { type: 'control_request', request_id: 'r9' })![1], milestoneKey('session', 3, { type: 'control_request', request_id: 'r9' })![1]);
   assert.equal(milestoneKey('session', 3, { type: 'assistant' }), null);
-  assert.equal(milestoneKey('session', 3, { type: 'result', is_error: true, session_id: 'x', duration_ms: 5 })?.[0], 'error');
-  const a = milestoneKey('coordinator', 0, { method: 'item/fileChange/requestApproval', requestId: 4 });
-  const b = milestoneKey('coordinator', 0, { method: 'item/fileChange/requestApproval', requestId: 4 });
-  assert.deepEqual(a, b);
+  const a = milestoneKey('session', 3, { type: 'result', session_id: 'x', duration_ms: 5 })!;
+  const b = milestoneKey('session', 3, { type: 'result', session_id: 'x', duration_ms: 5 })!;
+  assert.notEqual(a[1], b[1], 'dos turnos con la misma duración son hitos distintos');
+  assert.equal(milestoneKey('session', 3, { type: 'result', is_error: true })?.[0], 'error');
+  assert.equal(milestoneKey('session', 3, { type: 'result', uuid: 'u1' })![1], milestoneKey('session', 3, { type: 'result', uuid: 'u1' })![1]);
   assert.equal(milestoneKey('coordinator', 0, { method: 'item/agentMessage/delta' }), null);
 });

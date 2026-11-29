@@ -121,7 +121,8 @@ export default function Terminal({ project, agentSession = null, hidden, initial
 
   useEffect(() => {
     let entry = keepKey ? terminalHost.take(keepKey) : null;
-    if (entry && (entry.project !== project || entry.agentSession !== agentSession)) {
+    // Reiniciar tras salir: una entrada terminada no se recupera; se abre un PTY nuevo.
+    if (entry && (entry.project !== project || entry.agentSession !== agentSession || (session > 0 && entry.exited))) {
       entry.dispose();
       entry = null;
     }

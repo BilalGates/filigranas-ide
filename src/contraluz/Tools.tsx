@@ -9,8 +9,7 @@ import Containers from '../Containers';
 import Studio from '../trama/Studio';
 import DesignCanvas from '../DesignCanvas';
 import { sidebarReference } from '../designCanvasModel';
-import WorkSession from '../WorkSession';
-import { git, type Change } from '../ipc';
+import { git, sessions as sessionsApi, type Change } from '../ipc';
 import { continuity, type TerminalTab } from '../continuity';
 import { pushOperationalError } from '../trama/notifications';
 import { Icon, StateShape } from './kit';
@@ -116,7 +115,7 @@ const TOOLS: Record<Tool, { n: string; i: string; d: string }> = {
   studio: { n: 'Studio', i: 'studio', d: 'Capturas, comparación y anotaciones' },
   navegador: { n: 'Navegador', i: 'globe', d: 'Inspección de la compilación local' },
   entorno: { n: 'Entorno', i: 'box', d: 'Servicios y contenedores del proyecto' },
-  observar: { n: 'Observar', i: 'eye', d: 'Sesión de trabajo del proyecto' },
+  observar: { n: 'Observar', i: 'eye', d: 'Archivos que toca la sesión seleccionada' },
 };
 
 export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; setTool: (t: Tool) => void; close: () => void }) {
@@ -139,7 +138,7 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
         {tool === 'revision' && <Review core={core} />}
         {tool === 'studio' && <StudioTool core={core} />}
         {tool === 'entorno' && core.project && <Containers project={core.project} projectName={projectName(core.project, core.ws)} onOpen={() => setTool('navegador')} />}
-        {tool === 'observar' && core.project && <WorkSession project={core.project} hidden={false} onReview={() => setTool('revision')} />}
+        {tool === 'observar' && <ChangeList core={core} observe />}
         {tool === 'navegador' && <Browser visible covered={false} target={null} project={core.project} projectName={projectName(core.project, core.ws)} />}
       </div>
     </>
@@ -161,33 +160,49 @@ function Files({ core }: { core: Core }) {
   );
 }
 
-function Review({ core }: { core: Core }) {
-  const project = core.project;
+/** Ámbito de revisión: el checkout de la sesión (su worktree) o el del proyecto, nunca otro. */
+function useScope(core: Core) {
+  const s = core.session;
+  return { project: core.project, session: s?.worktree ? s : null };
+}
+
+function ChangeList({ core, observe }: { core: Core; observe?: boolean }) {
+  const { project, session } = useScope(core);
   const [changes, setChanges] = useState<Change[] | null>(null);
+  const [branch, setBranch] = useState<string | null>(null);
   const [sel, setSel] = useState<Change | null>(null);
+  const sid = session?.id ?? null;
   useEffect(() => {
     if (!project) return;
-    let alive = true;
-    git.status(project).then((st) => { if (alive) { setChanges(st.changes); setSel((cur) => st.changes.find((c) => c.path === cur?.path) ?? st.changes[0] ?? null); } }, (e) => pushOperationalError(String(e)));
+    let alive = true; setChanges(null); setSel(null);
+    const read = sid != null ? sessionsApi.changes(sid) : git.status(project);
+    read.then((st) => { if (alive) { setChanges(st.changes); setBranch(st.branch); setSel(st.changes[0] ?? null); } }, (e) => pushOperationalError(String(e)));
     return () => { alive = false; };
-  }, [project, core.catalog]);
+  }, [project, sid, core.catalog]);
   if (!project) return null;
+  if (observe && sid == null) return <div className="cl-empty cl-center"><p>{core.session ? 'Esta sesión trabaja en el proyecto, no en un worktree propio: no hay cambios atribuibles solo a ella.' : 'Elige una sesión para ver los archivos que toca.'}</p></div>;
   if (!changes) return <div className="receipt" style={{ padding: 12 }}><Icon n="clock" /> Leyendo cambios…</div>;
-  if (!changes.length) return <div className="cl-empty cl-center"><p>Sin cambios en el árbol de trabajo.</p></div>;
+  const scope = sid != null ? `Worktree de la sesión${branch ? ` · ${branch}` : ''}` : `Proyecto${branch ? ` · ${branch}` : ''}`;
   return (
-    <div className="cl-review">
-      <div className="cl-review-list" role="listbox" aria-label="Archivos cambiados">
-        {changes.map((c) => (
-          <button key={c.path} role="option" aria-selected={sel?.path === c.path} className={`cl-row ${sel?.path === c.path ? 'cl-sel' : ''}`} onClick={() => setSel(c)}>
-            <span className="cl-mono" style={{ width: 16 }}>{c.status}</span><span className="lbl">{c.path}</span>
-            <span className="cl-meta cl-num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span>
-          </button>
-        ))}
-      </div>
-      <div className="cl-review-diff">{sel && <Diff project={project} change={sel} />}</div>
-    </div>
+    <>
+      <div className="scope-bar"><span>{scope}</span><span>{changes.length} {changes.length === 1 ? 'archivo' : 'archivos'}</span></div>
+      {!changes.length ? <div className="cl-empty cl-center"><p>Sin cambios en este árbol de trabajo.</p></div> : (
+        <div className="cl-review">
+          <div className="cl-review-list" role="listbox" aria-label="Archivos cambiados">
+            {changes.map((c) => (
+              <button key={c.path} role="option" aria-selected={sel?.path === c.path} className={`cl-row ${sel?.path === c.path ? 'cl-sel' : ''}`} onClick={() => setSel(c)}>
+                <span className="cl-mono" style={{ width: 16 }}>{c.status}</span><span className="lbl">{c.path}</span>
+                <span className="cl-meta cl-num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span>
+              </button>
+            ))}
+          </div>
+          <div className="cl-review-diff">{sel && <Diff key={`${sid}:${sel.path}`} project={project} change={sid != null ? { ...sel, session: sid } : sel} />}</div>
+        </div>
+      )}
+    </>
   );
 }
+function Review({ core }: { core: Core }) { return <ChangeList core={core} />; }
 
 function StudioTool({ core }: { core: Core }) {
   const [view, setView] = useState<'captures' | 'canvas'>('captures');

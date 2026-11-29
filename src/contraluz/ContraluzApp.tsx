@@ -5,7 +5,7 @@ import './contraluz.css';
 import './contraluz-fixes.css';
 import { Ambient, frameTexture, type AmbientSource } from './ambient';
 import { Icon, PLogo, StateShape } from './kit';
-import { getPrefs, motionLevel, setMx, sysReduced, usePrefs, type Prefs } from './prefs';
+import { getPrefs, motionLevel, setMx, usePrefs, type Prefs } from './prefs';
 import { useCore, projectName, type Core } from './core';
 import { useProviderQuota, useQuotaEvents } from '../usageStore';
 import { tools as toolsApi, type Tool } from '../ipc';
@@ -17,6 +17,7 @@ import { Tray, resyncTerminals, toggleTray, useTrayOpen, type Tool as LensTool }
 import Home from './Home';
 import { Palette, Attention } from './Palette';
 import { toast, useToasts } from './toast';
+import { useNotifications } from '../trama/notifications';
 import { setPref } from './prefs';
 import { cue, cueTest, soundClose, soundInit, soundSuspend, soundVolume } from './sound';
 import { startMilestones } from './milestones';
@@ -38,6 +39,14 @@ function useDark(pref: Prefs['themePref']) {
     return () => query.removeEventListener('change', on);
   }, [query]);
   return pref === 'sistema' ? sys : pref === 'oscuro';
+}
+
+/** Movimiento reducido del sistema, reactivo: cambia sin recargar. */
+function useSysReduced() {
+  const q = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)'), []);
+  const [v, setV] = useState(q.matches);
+  useEffect(() => { const on = () => setV(q.matches); q.addEventListener('change', on); return () => q.removeEventListener('change', on); }, [q]);
+  return v;
 }
 
 function useWindowFocus() {
@@ -101,7 +110,8 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const explorer = focus ? null : dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
   const focused = useWindowFocus();
   const { w, h } = useViewport();
-  const reduce = motionLevel(prefs) === 0 || sysReduced();
+  const sysRed = useSysReduced();
+  const reduce = motionLevel(prefs) === 0 || sysRed;
 
   // Motor ambiental: un único ejemplar mientras Contraluz está montado.
   const weave = useRef<HTMLCanvasElement>(null);
@@ -111,12 +121,13 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const sources = useMemo<AmbientSource[]>(() => core.catalog
     .filter((s) => s.status === 'trabajando' || s.status === 'esperando')
     .map((s) => ({ id: String(s.id), st: s.status === 'esperando' ? 'perm' : 'run' })), [core.catalog]);
-  const ambientCfg = { dark, atmos: prefs.atmos, calma: prefs.calma, motion: motionLevel(prefs), dyn: prefs.mx.dyn, frame: prefs.mx.frame, grain: prefs.grain, sources };
+  const ambientCfg = { dark, atmos: prefs.atmos, calma: prefs.calma, motion: sysRed ? 0 : motionLevel(prefs), dyn: prefs.mx.dyn, frame: prefs.mx.frame, grain: prefs.grain, sources };
   useEffect(() => {
     ambient.current = new Ambient(weave.current!, shuttle.current!, selvage.current!, ambientCfg);
     return () => { ambient.current?.destroy(); ambient.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { ambient.current?.update(ambientCfg); });
+  const cfgKey = JSON.stringify([ambientCfg.dark, ambientCfg.atmos, ambientCfg.calma, ambientCfg.motion, ambientCfg.dyn, ambientCfg.frame, ambientCfg.grain, sources]);
+  useEffect(() => { ambient.current?.update(ambientCfg); }, [cfgKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Textura del marco: una vez por tamaño y tema.
   const [tex, setTex] = useState<string | null>(null);
@@ -172,6 +183,9 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   // Atajos de destino (⌘1–⌘4, ⌘,) y Concentración (⌘⇧J).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.metaKey && e.key === '`' && dest === 'workbench') { e.preventDefault(); if (core.project) toggleTray(core.project); return; }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h' && dest === 'workbench') { e.preventDefault(); setSlot((v) => v === 'hilos' ? null : 'hilos'); return; }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n' && dest === 'workbench') { e.preventDefault(); document.querySelector<HTMLButtonElement>('button[aria-label^="Nueva sesión"]')?.click(); return; }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((v) => !v); return; }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); setFocus((f) => !f); return; }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j' && dest === 'workbench') { e.preventDefault(); setSlot((v) => v === 'lente' ? null : 'lente'); return; }
@@ -182,7 +196,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dest]);
+  }, [dest, core.project]);
 
   const bodyCls = ['cl-body', prefs.calma ? 'calma' : '', prefs.semantic ? 'sem' : '', prefs.transp ? '' : 'no-transp', prefs.grain ? '' : 'no-grain', reduce ? 'reduce' : '',
     w < 1180 ? 'tb-compact' : '', w < 900 ? 'tb-tight' : '', prefs.atmos === 'apagada' || prefs.calma ? 'atmos-off' : ''].join(' ');
@@ -224,7 +238,8 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
 }
 
 function Titlebar({ dest, core, slot, setSlot, actView, openPalette, toggleAttn, attnOpen }: { dest: Dest; core: Core; slot: Slot; setSlot: (v: Slot) => void; actView: ActView; openPalette: () => void; toggleAttn: () => void; attnOpen: boolean }) {
-  const attnN = core.catalog.filter((x) => x.status === 'esperando' || !!x.paused).length;
+  const notes = useNotifications();
+  const attnN = core.catalog.filter((x) => x.status === 'esperando' || !!x.paused).length + notes.unreadCount;
   const trayOpen = useTrayOpen();
   const name = projectName(core.project, core.ws);
   let crumb: ReactNode;

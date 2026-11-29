@@ -57,3 +57,5 @@ Corregidas en `feat/contraluz-fidelidad`: CL-02 (guard global de archivos sin gu
 Decisiones: CL-53 (`sessions.send` envuelto) se mantiene porque no hay un evento de usuario fiable por proveedor; se restaura al desmontar.
 
 Pendientes (no corregidas): CL-03, 04, 07–09, 11–13, 17, 21, 22, 24–26, 28, 29, 32, 34, 39, 42, 44–49, 51, 52, 54–60. Sin validar en la aplicación nativa.
+
+Actualización: también CL-44, CL-45, CL-59 (Acerca de y estado de sonido) y CL-07 en lo que respecta al puente de estilos (el compositor real usa ahora las clases que el DOM compartido emite). CL-42 y CL-08 quedan abiertas: la primera exige capturas nativas y la segunda un renderer propio de mensajes por tipo de `CItem`.

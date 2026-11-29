@@ -364,6 +364,7 @@ pub fn run() {
             claude::session_send,
             claude::session_interrupt,
             claude::session_respond,
+            claude::session_pending_permissions,
             autoapprove::session_permission_mode,
             autoapprove::session_get_permission_mode,
             autoapprove::session_restore_permission_mode,

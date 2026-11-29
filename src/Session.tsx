@@ -288,6 +288,16 @@ export default function Session({ session, project, hidden, switching, providerS
       replayed.add(String(ask.requestId));
       setPending((p) => p.some((x) => x.requestId === ask.requestId) ? p : [...p, ask]);
     }
+    // Reconciliación autoritativa: lo que el núcleo aún espera, aunque el diario no lo viera.
+    let reconciled = true;
+    if (isClaude) void sessions.pendingPermissions(session.id).then((list) => {
+      if (!reconciled) return;
+      for (const msg of list) {
+        const ask = claudeAsk(msg);
+        replayed.add(String(ask.requestId));
+        setPending((p) => p.some((x) => x.requestId === ask.requestId) ? p : [...p, ask]);
+      }
+    }, () => {});
     const unlisten = listen<SessionEvent>('session', ({ payload: { id, msg } }) => {
       if (id !== session.id) return;
       if ((msg.type === 'control_request' && replayed.has(String(msg.request_id))) || (msg.type === 'permission' && replayed.has(String(msg.requestId)))) return;
@@ -455,6 +465,7 @@ export default function Session({ session, project, hidden, switching, providerS
       }
     });
     return () => {
+      reconciled = false;
       unlisten.then((off) => off());
     };
   }, [session.id, refreshChanges, isClaude, isCodex]);

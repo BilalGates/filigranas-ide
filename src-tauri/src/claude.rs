@@ -74,6 +74,20 @@ struct PermissionRequest {
     process: Arc<AtomicBool>,
 }
 
+/// Peticiones de permiso vivas de una sesión, con el mismo formato que el evento
+/// `control_request` que recibió la interfaz. Una petición cuyo proceso ya no
+/// está vivo no se ofrece: no se podría contestar. Sirve para hidratar una
+/// interfaz que se monta después de que llegaran (cambio de apariencia, recarga).
+fn live_requests(pending: &HashMap<String, PermissionRequest>, session: i64) -> Vec<Value> {
+    let mut out: Vec<(&String, Value)> = pending
+        .iter()
+        .filter(|(_, r)| r.session == session && r.process.load(Ordering::SeqCst))
+        .map(|(id, r)| (id, json!({ "type": "control_request", "request_id": id, "request": r.request })))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(b.0));
+    out.into_iter().map(|(_, v)| v).collect()
+}
+
 impl PermissionRequest {
     fn register(pending: &mut HashMap<String, Self>, session: i64, msg: &mut Value, process: &Arc<AtomicBool>) -> Option<()> {
         let provider_id = msg["request_id"].as_str()?.to_owned();
@@ -279,6 +293,11 @@ impl Claude {
         if let Ok(mut pending) = self.pending.lock() {
             pending.retain(|_, request| request.session != id);
         }
+    }
+
+    /// Permisos sin contestar de una sesión, tal y como los vio la interfaz.
+    pub fn pending_requests(&self, id: i64) -> Vec<Value> {
+        self.pending.lock().map(|p| live_requests(&p, id)).unwrap_or_default()
     }
 
     /// Permisos sin contestar de una sesión.
@@ -1049,6 +1068,13 @@ fn permission(request: &Value, decision: &str) -> Value {
     }
 }
 
+/// Fuente autoritativa de los permisos de Claude sin contestar de una sesión.
+/// Es de solo lectura: contestar sigue pasando por `session_respond`.
+#[tauri::command]
+pub fn session_pending_permissions(state: State<AppState>, id: i64) -> Vec<Value> {
+    state.claude.pending_requests(id)
+}
+
 #[tauri::command]
 pub fn session_respond(app: AppHandle, state: State<AppState>, request_id: String, decision: String) -> CmdResult<()> {
     if !DECISIONS.contains(&decision.as_str()) {
@@ -1168,6 +1194,27 @@ mod tests {
         // La exposición MCP y su manejador están reservados al PM (can_delegate = is_pm).
         assert!(!prompt.contains("`delegar`") && !prompt.contains("esperar_sesion"), "{prompt}");
         assert!(prompt.contains("Project manager"));
+    }
+
+    #[test]
+    fn live_requests_only_offers_answerable_permissions_of_that_session() {
+        let mut pending = HashMap::new();
+        let alive = Arc::new(AtomicBool::new(true));
+        let dead = Arc::new(AtomicBool::new(false));
+        let mut a = json!({ "request_id": "1", "request": { "tool_name": "Bash" } });
+        let mut b = json!({ "request_id": "1", "request": { "tool_name": "Edit" } });
+        let mut c = json!({ "request_id": "2", "request": { "tool_name": "Write" } });
+        PermissionRequest::register(&mut pending, 10, &mut a, &alive).unwrap();
+        PermissionRequest::register(&mut pending, 20, &mut b, &alive).unwrap();
+        PermissionRequest::register(&mut pending, 10, &mut c, &dead).unwrap();
+
+        let list = live_requests(&pending, 10);
+        assert_eq!(list.len(), 1, "solo la petición viva de la sesión 10");
+        assert_eq!(list[0]["type"], "control_request");
+        assert_eq!(list[0]["request"]["tool_name"], "Bash");
+        // El identificador es el del IDE: el mismo que `session_respond` espera.
+        assert_eq!(list[0]["request_id"], a["request_id"]);
+        assert!(live_requests(&pending, 99).is_empty());
     }
 
     #[test]

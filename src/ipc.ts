@@ -328,6 +328,8 @@ export const sessions = {
   send: (id: number, text: string, effort: string | null, task: number | null, attachments: ChatAttachment[], expectedEngine: string) => invoke<void>('session_send', { id, text, effort, task, attachments, expectedEngine }).then(() => { window.dispatchEvent(new CustomEvent('filigranas:session-sent', { detail: { id } })); }),
   interrupt: (id: number) => invoke<void>('session_interrupt', { id }),
   respond: (requestId: string, decision: Decision) => invoke<void>('session_respond', { requestId, decision }),
+  /** Permisos de Claude sin contestar (fuente autoritativa del núcleo), con el formato del evento `control_request`. */
+  pendingPermissions: (id: number) => invoke<any[]>('session_pending_permissions', { id }),
   close: (id: number) => invoke<void>('session_close', { id }),
   changes: (id: number) => invoke<GitStatus>('session_changes', { id }),
   diffTexts: (id: number, path: string, orig: string | null) => invoke<DiffTexts>('session_diff_texts', { id, path, orig }),

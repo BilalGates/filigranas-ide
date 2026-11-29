@@ -1,22 +1,22 @@
-import { sessions } from '../ipc';
 import { toast } from './toast';
 import { cue } from './sound';
 import { batan } from './gestures';
 
 /**
- * Sorpresa: el décimo mensaje enviado a una sesión deja un aviso. Envuelve el
- * envío real mientras Contraluz está montado y lo restaura al salir; cuenta
- * solo los envíos que el núcleo aceptó.
+ * Sorpresa de la «décima pasada» y gesto de envío, a partir del evento que el
+ * núcleo emite cuando acepta un mensaje (`filigranas:session-sent`). No parchea
+ * ninguna función de IPC; el contador es por sesión y se limpia al salir.
  */
 export function watchTenthPass(): () => void {
-  const original = sessions.send;
   const counts = new Map<number, number>();
-  sessions.send = ((id: number, ...rest: Parameters<typeof original> extends [number, ...infer R] ? R : never) =>
-    original(id, ...rest).then((r) => {
-      cue('enviar', { key: `send:${id}:${Date.now()}` }); batan();
-      const n = (counts.get(id) ?? 0) + 1; counts.set(id, n);
-      if (n === 10) window.setTimeout(() => toast('Décima pasada en esta sesión · el tejido ya se sostiene solo'), 700);
-      return r;
-    })) as typeof original;
-  return () => { sessions.send = original; };
+  const timers = new Set<number>();
+  let seq = 0;
+  const on = (e: Event) => {
+    const id = (e as CustomEvent<{ id: number }>).detail?.id; if (id == null) return;
+    cue('enviar', { key: `send:${id}:${++seq}` }); batan();
+    const n = (counts.get(id) ?? 0) + 1; counts.set(id, n);
+    if (n === 10) { const t = window.setTimeout(() => { timers.delete(t); toast('Décima pasada en esta sesión · el tejido ya se sostiene solo'); }, 700); timers.add(t); }
+  };
+  window.addEventListener('filigranas:session-sent', on);
+  return () => { window.removeEventListener('filigranas:session-sent', on); timers.forEach((t) => window.clearTimeout(t)); };
 }

@@ -1057,6 +1057,7 @@ const mockSkillCatalog = [
   { name: 'research', description: 'Investigación y fuentes.', roles: ['researcher'] },
   { name: 'code-review', description: 'Revisión de código.', roles: ['auditor', 'auditor2', 'security'] },
   { name: 'github-flow', description: 'Flujo de trabajo en GitHub.', roles: [] as string[] },
+  { name: 'xcode', description: 'Guías de Apple para Swift, SwiftUI y Xcode.', roles: ['senior', 'junior', 'verifier', 'designer'] },
 ];
 const mockSkillRoles = ['pm', 'researcher', 'architect', 'designer', 'graphic', 'senior', 'junior', 'security', 'auditor', 'auditor2', 'verifier', 'data'];
 // Extensiones del catálogo real en memoria: en el navegador no se descarga nada.

@@ -1,0 +1,50 @@
+# Contraluz IV.2 · Resonancia — candidata experimental
+
+Rama `feat/contraluz-resonancia`. Trama sigue siendo la interfaz predeterminada y no se ha eliminado nada.
+
+## Cómo se elige
+
+Ajustes → Apariencia (Trama: «Movimiento y apariencia»; Contraluz: «General y apariencia») → **Interfaz**, con miniaturas de las dos. La elección se guarda en `localStorage` (`filigranas.apariencia`), es independiente del tema y se aplica sin reiniciar.
+
+## Arquitectura
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Selector de interfaz | `src/Root.tsx`, `src/appearance.ts`, `src/appearanceSwitch.ts` | Monta una sola interfaz. Contraluz se carga de forma diferida y, si falla al dibujarse, se vuelve a Trama solo y se avisa. |
+| Continuidad | `src/continuity.ts`, `src/terminalHost.ts` | Pestañas de terminal compartidas. Un terminal se aparca mientras su pestaña siga abierta y su PTY no se cierra al cambiar de destino ni de interfaz. |
+| Diario de permisos | `src/permissionJournal.ts` | Guarda las peticiones de permiso sin contestar (sesiones directas y Project Manager) para que la conversación que se monta después las recupere. |
+| Contraluz | `src/contraluz/` | Marco, riel, Inicio, Workbench (conversación real, Hilos, herramientas, bandeja de terminales), Actividad, Brain y Ajustes. |
+| Aislamiento de estilos | `contraluz.css` bajo `.cl-root`, animaciones `cl-*`, clases en conflicto con prefijo `cl-` (`collisions.txt`) | Ninguna interfaz pinta sobre la otra. |
+
+Contraluz no duplica el backend, la base de datos, el motor de agentes ni los procesos de terminal. Usa `ipc.ts` y comparte con Trama la conversación (`Session`, `Coordinator`), el terminal, el editor, el diff, el árbol de archivos, el navegador, el onboarding y los almacenes de cuota y contexto.
+
+## Correcciones de la esquina superior izquierda y del riel
+
+- El indicador de selección (`.rail-plate::after`) se dibujaba a `left: -6px`, justo sobre el canto de la ventana: se recortaba y chocaba con el borde. Ahora queda dentro de la placa, centrado en vertical.
+- El velo del riel (`.rail::before`) empezaba debajo de la cabecera y dejaba un escalón bajo el semáforo. Ahora continúa bajo el semáforo con un degradado y sin radio propio.
+- La cabecera mide 48 pt y el semáforo es el nativo de macOS (16 pt de margen y 23 pt entre centros), según la norma del proyecto.
+- El orillo inferior empieza después del riel y no cruza su indicador.
+- Con la ventana inactiva, el indicador y la miga bajan un tono.
+
+## Verificado
+
+- `pnpm build` y `pnpm test`: 142 pruebas en verde, 7 de ellas nuevas (`tests/contraluzCore.test.ts`).
+- En el navegador con el núcleo simulado: 10 alternancias Trama ↔ Contraluz conservan los mismos dos terminales (mismo xterm y mismo PTY) y la memoria se mantiene entre 39 y 46 MB sin crecer. Tras el cambio solo existen los lienzos de la interfaz activa.
+- Arranque confirmado una sola vez por proceso: volver a Trama no repite el onboarding.
+
+## Pendiente o limitado
+
+- **Flujo y Grafo de Actividad**: Trabajo ofrece Lista y Cronología. La vista de Flujo con carriles por agente aún no está trasladada.
+- **Conversación**: se usa el componente real compartido con la materia de Contraluz. Las cabeceras de agente con medallón y la tarjeta de permiso propia de Resonancia aún no están trasladadas.
+- **Herramientas**: Observar, Studio y Entorno no están en la lente de Contraluz (siguen en Trama). Las terminales no se dividen en paneles.
+- **Paleta ⌘K y panel de Atención**: los botones están, pero no abren nada todavía.
+- **Corredera, laboratorio de instrumentos y la mayoría de Easter eggs**: solo está el retejido con doble clic en la cabecera de Inicio y la caja de música entre los sonidos.
+- **Artefactos**: Filigranas no tiene ese concepto, así que no se muestran en Inicio ni en Hilos.
+- **Tema «Sistema»**: es propio de Contraluz. Trama solo distingue claro y oscuro.
+
+## Recuperación
+
+1. Ajustes → Interfaz → Trama. El cambio es inmediato y no detiene agentes ni terminales.
+2. Si Contraluz falla al dibujarse, la aplicación vuelve sola a Trama y lo avisa en notificaciones.
+3. Si no se puede abrir Ajustes, ejecuta en la consola web de la app `localStorage.setItem('filigranas.apariencia','trama'); location.reload()`. Las preferencias de Contraluz (`contraluz.*`) se pueden borrar sin afectar a Trama.
+4. Para descartar la rama: Trama no cambió de diseño. Los cambios compartidos son el terminal persistente, el diario de permisos y la continuidad, y se pueden revertir por commit.

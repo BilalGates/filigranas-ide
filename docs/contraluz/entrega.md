@@ -89,3 +89,5 @@ CL-39 completa: los ocho gestos del Telar (pasada, batán, lanzadera, lente, reg
 CL-53: la «décima pasada» y el gesto de envío escuchan `filigranas:session-sent` (emitido por `sessions.send` al aceptarse el mensaje); ya no se parchea ninguna función de IPC y los temporizadores se cancelan al salir.
 
 Estado final de esta tanda. Sin tratar: CL-04 (identidad de PM de Codex en el catálogo, requiere ampliar el contrato de Rust), CL-13 (detalle de ejecución y relaciones de Hilos), CL-48 (consolidación del CSS), CL-52 (continuidad real de Inicio), CL-54 (matriz de paridad y CI de Windows), CL-56/57 (reconciliación autoritativa y seguridad de alternancia con actualización), CL-58 (virtualización de historiales), CL-50 y resto de CL-59/CL-49. CL-12 (artefactos) no existe en Filigranas: decisión de producto. Todo sigue sin validar en la aplicación nativa.
+
+CL-04: la presencia del PM sale del catálogo (`pmClaude` y `pmCodexProjects`), no de un indicador local, y su estado (trabajando o esperando permiso) viene del almacén de actividad compartido. No hizo falta ampliar el contrato de Rust: el catálogo ya informa de PM Claude y Codex.

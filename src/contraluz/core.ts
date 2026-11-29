@@ -18,6 +18,7 @@ export function useCore() {
   const [catalog, setCatalog] = useState<Session[]>([]);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
   const [pmClaude, setPmClaude] = useState<Record<string, Session>>({});
+  const [pmCodex, setPmCodex] = useState<ReadonlySet<string>>(new Set());
   const [selection, setSelection] = useState<Selection | null>(null);
   const [lastByProject, setLast] = useState<Record<string, Selection>>({});
 
@@ -34,7 +35,7 @@ export function useCore() {
 
   const refreshCatalog = useCallback(() => {
     if (!paths.length) return;
-    sessionsApi.catalog(paths).then((c) => { setCatalog(c.sessions); setPmClaude(c.pmClaude); setCatalogLoaded(true); }, (e) => setError(String(e)));
+    sessionsApi.catalog(paths).then((c) => { setCatalog(c.sessions); setPmClaude(c.pmClaude); setPmCodex(new Set(c.pmCodexProjects)); setCatalogLoaded(true); }, (e) => setError(String(e)));
   }, [pathsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(refreshCatalog, [refreshCatalog]);
   useEffect(() => {
@@ -113,7 +114,7 @@ export function useCore() {
   const session = selection?.kind === 'session' ? catalog.find((s) => s.id === selection.sessionId) ?? null : null;
 
   void outcomeTick;
-  return { changeTick, ws, error, projects, paths, catalog, pmClaude, selection, select, selectProject, project, projectInfo, projectSessions, session, refreshCatalog, refreshWorkspace, setWs };
+  return { pmCodex, changeTick, ws, error, projects, paths, catalog, pmClaude, selection, select, selectProject, project, projectInfo, projectSessions, session, refreshCatalog, refreshWorkspace, setWs };
 }
 export type Core = ReturnType<typeof useCore>;
 

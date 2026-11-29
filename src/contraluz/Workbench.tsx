@@ -6,6 +6,8 @@ import { pushOperationalError } from '../trama/notifications';
 import { Icon, PLogo, StateShape, type Shape } from './kit';
 import { projectName, type Core } from './core';
 import { Lens, type Tool } from './Tools';
+import { useAgentsActivity } from '../trama/kit';
+import { pmActivityKey } from '../trama/workspaceContext';
 import { cue } from './sound';
 import Corredera from './Corredera';
 import { resolveLayout, slotMin } from './layout';
@@ -85,7 +87,8 @@ export default function Workbench({ width, explorerW, goActivity, core, slot, se
       const pmPath = k.slice(3);
       const pmSess = core.pmClaude[pmPath] ?? null;
       if (pmSess) return <div key={k} className="cl-convo" hidden={!shown}><SessionView session={pmSess} project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}} workflow={workflowFor(pmPath)} manager={{ task: null, clearTask: () => {} }} /></div>;
-      if (!pmEnabled(pmPath)) return shown ? <PmWelcome key={k} core={core} /> : null;
+      // La identidad del PM la da el catálogo (Claude o Codex existente), no un indicador local.
+      if (!core.pmCodex.has(pmPath) && !pmEnabled(pmPath)) return shown ? <PmWelcome key={k} core={core} /> : null;
       return <div key={k} className="cl-convo" hidden={!shown}><Coordinator project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} task={null} onClearTask={() => {}} onModel={() => {}} workflow={workflowFor(pmPath)} /></div>;
     }
     const s = byKey.get(k);
@@ -204,6 +207,8 @@ export function SessionTree({ core }: { core: Core }) {
     );
   };
   const pmOn = sel?.kind === 'pm';
+  const activity = useAgentsActivity();
+  const pmAct = core.project ? activity[pmActivityKey(core.project)] : null;
   return (
     <>
       <div className="exp-head">
@@ -212,7 +217,7 @@ export function SessionTree({ core }: { core: Core }) {
       </div>
       <div className="exp-scroll" role="tree" aria-label={`Sesiones de ${projectName(core.project, core.ws)}`}>
         <div className={`cl-row ${pmOn ? 'cl-sel' : ''}`} role="treeitem" tabIndex={0} aria-selected={pmOn} onClick={() => core.project && core.select({ kind: 'pm', project: core.project })}>
-          <Icon n="person" /><span className="lbl">Project Manager</span>
+          <Icon n="person" /><span className="lbl">Project Manager</span>{pmAct && <StateShape st={pmAct === 'permiso' ? 'perm' : 'run'} />}
         </div>
         <div className="exp-sect">Sesiones <span className="cl-num">{list.length}</span></div>
         {roots.length ? roots.flatMap((s) => [row(s, 0), ...list.filter((c) => c.parentSession === s.id).map((c) => row(c, 1))])

@@ -158,3 +158,6 @@ html.vt-weave::view-transition-old(root) { animation: none; }
 .cl-root .cl-convo .co-marker { color: var(--t3); font-family: var(--mono); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
 
 .cl-root .cl-tsettings { --tx: var(--t1); }
+
+/* Escala de texto: el mando «Texto %» escala toda la ventana, como en la referencia. */
+.cl-root .win { zoom: var(--ts, 1); }

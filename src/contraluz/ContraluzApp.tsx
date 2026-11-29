@@ -8,7 +8,7 @@ import { Icon, PLogo, StateShape } from './kit';
 import { getPrefs, motionLevel, setMx, usePrefs, type Prefs } from './prefs';
 import { useCore, projectName, type Core } from './core';
 import { useProviderQuota, useQuotaEvents } from '../usageStore';
-import { tools as toolsApi, type Tool } from '../ipc';
+import { jev, tools as toolsApi, type JevStatusbar, type Tool } from '../ipc';
 import { continuity } from '../continuity';
 import Onboarding from '../Onboarding';
 import Settings from './Settings';
@@ -344,6 +344,13 @@ function SoundKey() {
   );
 }
 
+function JevKey() {
+  const [bar, setBar] = useState<JevStatusbar | null>(null);
+  useEffect(() => { jev.statusbar().then(setBar, () => setBar(null)); }, []);
+  const label = !bar ? 'no configurado' : bar.mode === 'local' ? 'reglas locales' : bar.mode === 'shadow' ? 'en sombra' : 'activo';
+  return <button className="hide-narrow" title="Jev · enrutado de modelos">Jev · {label}</button>;
+}
+
 function Status() {
   return (
     <footer className="cl-status">
@@ -353,6 +360,7 @@ function Status() {
       <Quota engine="claude" label="Claude" />
       <Quota engine="codex" label="Codex" />
       <Quota engine="agy" label="Antigravity" />
+      <JevKey />
     </footer>
   );
 }

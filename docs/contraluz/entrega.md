@@ -77,3 +77,5 @@ CL-55: Entorno abre la URL elegida en el Navegador de la lente y Studio crea una
 CL-09: algoritmo de capacidad puro y probado (`layout.ts`) con separador arrastrable y accesible, plegado del explorador y modo objeto con retorno (pendiente de validar en nativo). CL-26: Flujo por sesión con eje de horas, zoom, dependencias y foco por teclado; no inventa tiempos ni enlaces.
 
 CL-34 (parcial): osciloscopio con la señal real de salida en el laboratorio de sonido; los demos no cuentan como hitos. CL-11: «Nuevo hilo» abre el formulario de encargo paralelo con selección de agente; crea la sesión y envía solo el encargo escrito, sin cambiar el hilo activo (validar en nativo).
+
+CL-34 completa: laboratorio con teclas físicas por sonido, lectura LCD, osciloscopio con la señal real y fader de volumen. Los demos no crean tareas ni cuentan como hitos.

@@ -121,6 +121,7 @@ function Scope() {
 /** Ajustes de Contraluz. Bloque 2: apariencia; el resto llega en el bloque 7. */
 export default function Settings({ running = 0, core }: { running?: number; core?: Core }) {
   const p = usePrefs();
+  const [lab, setLab] = useState<string | null>(null);
   const [tools, setTools] = useState<CliTool[] | null>(null);
   const [checking, setChecking] = useState(false);
   const refresh = () => { setChecking(true); toolsApi.status().then(setTools, () => {}).finally(() => setChecking(false)); };
@@ -150,16 +151,22 @@ export default function Settings({ running = 0, core }: { running?: number; core
       <Row l="Interfaz" h="Navegación entre destinos.">
         <Switch val={p.mx.sndUI} label="Sonidos de interfaz" on={(v) => setMx({ sndUI: v })} />
       </Row>
-      <Row l="Volumen">
-        <input type="range" min={0} max={1} step={0.05} value={p.mx.vol} aria-label="Volumen" disabled={!p.mx.sound}
-          onChange={(e) => { setMx({ vol: Number(e.currentTarget.value) }); soundVolume(); }} />
-      </Row>
+      <label className={`fader ${!p.mx.sound || p.mx.mute ? 'dis' : ''}`}>
+        <span className="fd-name">Volumen</span>
+        <span className="fd-slot"><input type="range" min={0} max={100} step={5} value={Math.round(p.mx.vol * 100)} id="mxvol" aria-label="Volumen" disabled={!p.mx.sound}
+          onChange={(e) => { setMx({ vol: Number(e.currentTarget.value) / 100 }); soundVolume(); }} /><span className="fd-ticks" aria-hidden="true">{Array.from({ length: 11 }, (_, i) => <i key={i} />)}</span></span>
+        <span className="fd-val cl-num">{Math.round(p.mx.vol * 100)}</span>
+      </label>
       <Row l="Osciloscopio" h="Señal real de salida; los demos no crean tareas ni cuentan como hitos."><Scope /></Row>
-      <Row l="Probar" h="Escucha cada material.">
-        <div className="cl-seg" role="group" aria-label="Probar sonidos" style={{ flexWrap: 'wrap' }}>
-          {Object.entries(CUES).filter(([k]) => k !== 'secreto' || p.secret).map(([k, c]) => <button key={k} title={c.d} disabled={!p.mx.sound} onClick={() => { soundInit(); cueTest(k); }}>{c.l}</button>)}
-        </div>
-      </Row>
+      <div className="p4-row"><div className="mx-h"><b>Laboratorio</b><span>Prueba cada sonido antes de decidir</span></div>
+        <div className="p4-lcd lab-read" aria-live="polite"><span className="lcd-k">LAB</span><span className="lcd-v">{lab ?? (p.mx.sound ? 'PULSA UNA TECLA' : 'ACTIVA EL SONIDO PARA OÍRLO')}</span></div></div>
+      <div className="lab-keys" role="group" aria-label="Sonidos">
+        {Object.entries(CUES).filter(([k]) => k !== 'secreto' || p.secret).map(([k, c]) => (
+          <button key={k} className={`lab-key ${c.cat}`} title={c.d} disabled={!p.mx.sound} onClick={() => { soundInit(); cueTest(k); setLab(`${c.l.toUpperCase()} · ${c.cat === 'hito' ? 'HITO' : 'INTERFAZ'}`); }}>
+            <span className="lk-g" aria-hidden="true">{c.cat === 'hito' ? '◆' : '▪'}</span><span className="lk-l">{c.l}</span><span className="lk-s">{c.cat === 'hito' ? 'hito' : 'gesto'}</span>
+          </button>
+        ))}
+      </div>
       <h2>Atajos</h2>
       <Row l="Destinos"><span className="cl-mono">⌘1 – ⌘4 · ⌘,</span></Row>
       <Row l="Herramientas"><span className="cl-mono">⌘J</span></Row>

@@ -338,7 +338,7 @@ function Hilos({ core, close }: { core: Core; close: () => void }) {
       <div className="h-body" id="hilos-body">
         {compose && (
           <form className="hnew" onSubmit={(e) => { e.preventDefault(); launch(); }}>
-            <label className="sr" htmlFor="hilonew">Describe el nuevo encargo</label>
+            <label className="cl-sr" htmlFor="hilonew">Describe el nuevo encargo</label>
             <textarea id="hilonew" rows={2} value={draft} autoFocus onChange={(e) => setDraft(e.currentTarget.value)} placeholder={`Describe el encargo. Empieza en ${projectName(core.project, core.ws)} sin cambiar de conversación.`} />
             <div className="hnew-b">
               <div className="cl-seg cl-sm" role="radiogroup" aria-label="Agente">

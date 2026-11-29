@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { pushOperationalError } from '../trama/notifications';
 import { api, type HomeActivityItem, type RecentSession, type Session } from '../ipc';
 import { Icon, PLogo, StateShape } from './kit';
 import { projectName, type Core } from './core';
@@ -131,8 +132,13 @@ export default function Home({ core, dark, go, reweave }: { core: Core; dark: bo
                 onKeyDown={(e) => { if (e.key === 'Enter') { core.selectProject(p.path); go('workbench'); } }}>
                 <span className="pmark"><Icon n="folder" /></span><span className="cl-tx"><b>{p.name}</b><span className="cl-mono">{p.path}</span></span>
                 <span className="ps">{core.catalog.filter((s) => s.project === p.path).length} sesiones</span>
+                <button className="ib" aria-label={`Archivar ${p.name}`} title="Archivar (se puede recuperar)" onClick={(e) => { e.stopPropagation();
+                  if (window.confirm(`¿Archivar «${p.name}»? No se borra nada y puedes recuperarlo.`)) api.setArchived(p.path, true).then(core.setWs, (err) => pushOperationalError(String(err))); }}><Icon n="archive" /></button>
               </div>
             ))}
+            <div className="home-actions">
+              <button className="key" onClick={() => { const name = window.prompt('Nombre del proyecto nuevo'); if (name?.trim()) api.createProject(name.trim()).then(core.setWs, (err) => pushOperationalError(String(err))); }}><Icon n="plus" /> Nuevo proyecto…</button>
+            </div>
           </section>
         </div>
         <footer className="h4-colophon"><span>Compuesto en grafito sobre papel mineral</span><i /><span>Contraluz · experimental</span></footer>

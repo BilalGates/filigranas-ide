@@ -118,6 +118,12 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const explorer = focus ? null : dest === 'workbench' ? (wbLayout.explorerVisible ? <SessionTree core={core} /> : null) : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
   const focused = useWindowFocus();
   useMonacoTheme(dark);
+  // Tema efectivo para portales y menús de componentes compartidos: se refleja sin tocar la preferencia de Trama.
+  useEffect(() => {
+    const root = document.documentElement; const was = root.classList.contains('is-light');
+    root.classList.toggle('is-light', !dark);
+    return () => { root.classList.toggle('is-light', was); };
+  }, [dark]);
   const sysRed = useSysReduced();
   const reduce = motionLevel(prefs) === 0 || sysRed;
 

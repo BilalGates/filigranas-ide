@@ -79,3 +79,5 @@ CL-09: algoritmo de capacidad puro y probado (`layout.ts`) con separador arrastr
 CL-34 (parcial): osciloscopio con la señal real de salida en el laboratorio de sonido; los demos no cuentan como hitos. CL-11: «Nuevo hilo» abre el formulario de encargo paralelo con selección de agente; crea la sesión y envía solo el encargo escrito, sin cambiar el hilo activo (validar en nativo).
 
 CL-34 completa: laboratorio con teclas físicas por sonido, lectura LCD, osciloscopio con la señal real y fader de volumen. Los demos no crean tareas ni cuentan como hitos.
+
+CL-60: Contraluz refleja su tema efectivo en `html.is-light` (sin persistirlo) para que menús y diálogos compartidos usen los tokens correctos, y lo restaura al salir. CL-51: Inicio permite crear y archivar proyectos con los servicios de espacio de trabajo existentes (archivar pide confirmación y es recuperable).

@@ -330,6 +330,7 @@ pub fn run() {
             pty::pty_write,
             pty::pty_resize,
             pty::pty_close,
+            pty::pty_pid,
             codex::coordinator_open,
             codex::coordinator_send,
             codex::coordinator_interrupt,

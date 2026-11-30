@@ -159,6 +159,12 @@ pub fn pty_close(state: State<AppState>, id: u32) -> CmdResult<()> {
     Ok(())
 }
 
+/// PID del shell de un terminal, para mostrarlo en su cabecera.
+#[tauri::command]
+pub fn pty_pid(state: State<AppState>, id: u32) -> CmdResult<Option<u32>> {
+    Ok(state.ptys.open.lock().map_err(err)?.get(&id).and_then(|pty| pty.child.process_id()))
+}
+
 impl Ptys {
     pub fn has_open(&self) -> CmdResult<bool> {
         Ok(!self.open.lock().map_err(err)?.is_empty())

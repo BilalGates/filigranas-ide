@@ -21,3 +21,7 @@ html[data-native]:not([data-platform="mac"]) .titlebar .lights { display: none; 
 
 /* Mientras llegan los datos reales no se enseñan los de ejemplo del Artifact. */
 html[data-cargando] #app { visibility: hidden; }
+
+/* Terminales: el xterm se dibuja sobre el fondo del panel del Artifact. */
+.cl-xterm .xterm .xterm-viewport { background-color: transparent; }
+.cl-xterm .xterm { height: 100%; }

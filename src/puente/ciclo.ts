@@ -4,9 +4,12 @@
 // necesita actuar justo antes (ajustar el estado al marco nativo, montar la
 // conversación visible) y agrupar los repintados que provoca el streaming.
 const antes: (() => void)[] = [];
+const despues: (() => void)[] = [];
 
 /** Registra una función que se ejecuta antes de cada pintado. */
 export const alPintar = (f: () => void) => { antes.push(f); };
+/** Registra una función que se ejecuta después de cada pintado (DOM ya nuevo). */
+export const trasPintar = (f: () => void) => { despues.push(f); };
 
 let instalado = false;
 export function instalarCiclo() {
@@ -15,7 +18,9 @@ export function instalarCiclo() {
   const pintar: (...a: unknown[]) => unknown = window.render;
   window.render = function render(this: unknown, ...args: unknown[]) {
     for (const f of antes) f();
-    return pintar.apply(this, args);
+    const r = pintar.apply(this, args);
+    for (const f of despues) f();
+    return r;
   };
 }
 

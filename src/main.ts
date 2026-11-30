@@ -14,6 +14,7 @@ import { cargarInicio, montarInicio } from './puente/inicio';
 import { montarProveedores } from './puente/proveedores';
 import { montarProyectos } from './puente/proyectos';
 import { montarHerramientas } from './puente/herramientas';
+import { montarTerminales } from './puente/terminales';
 import { startCoordinatorJournal, startPermissionJournal } from './permissionJournal';
 import { montarEnlaces } from './puente/enlaces';
 
@@ -33,6 +34,7 @@ async function arrancar() {
   montarProveedores();
   montarProyectos();
   montarHerramientas();
+  montarTerminales();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

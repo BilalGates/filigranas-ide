@@ -206,6 +206,7 @@ export const pty = {
   write: (id: number, data: string) => invoke<void>('pty_write', { id, data }),
   resize: (id: number, cols: number, rows: number) => invoke<void>('pty_resize', { id, cols, rows }),
   close: (id: number) => invoke<void>('pty_close', { id }),
+  pid: (id: number) => invoke<number | null>('pty_pid', { id }),
 };
 
 // Coordinador (Codex app-server). Tipos reducidos a lo que se pinta.

@@ -399,6 +399,8 @@ mockIPC(
         return null;
       case 'pty_resize':
         return null;
+      case 'pty_pid':
+        return 52000 + a.id;
       case 'pty_close':
         ptys.delete(a.id);
         return null;

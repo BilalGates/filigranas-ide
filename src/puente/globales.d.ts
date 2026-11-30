@@ -15,6 +15,8 @@ declare global {
   const PROJECTS: any[];
   const PROVIDERS: Record<string, any>;
   const DEST_ORDER: string[];
+  const MODE_RANK: Record<string, number>;
+  const plogo: (p: string, lg?: boolean) => string;
   function render(): void;
   function go(dest: string, opts?: Record<string, unknown>): void;
   function toast(text: string, opts?: Record<string, unknown>): void;

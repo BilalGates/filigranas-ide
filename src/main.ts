@@ -11,6 +11,7 @@ import { montarMarco } from './puente/marco';
 import { arrancarModelo } from './puente/modelo';
 import { montarWorkbench } from './puente/workbench';
 import { cargarInicio, montarInicio } from './puente/inicio';
+import { montarProveedores } from './puente/proveedores';
 import { startCoordinatorJournal, startPermissionJournal } from './permissionJournal';
 import { montarEnlaces } from './puente/enlaces';
 
@@ -27,6 +28,7 @@ async function arrancar() {
   await Promise.all([startPermissionJournal(), startCoordinatorJournal()]).catch(() => {});
   montarWorkbench();
   montarInicio();
+  montarProveedores();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

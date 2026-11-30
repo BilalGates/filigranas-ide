@@ -7,6 +7,7 @@ import type { CItem, Decision } from '../ipc';
 import { sessions as sesionesApi } from '../ipc';
 import { Conversacion, type Pendiente } from '../nucleo/conversacion';
 import { partesDeMarkdown } from '../nucleo/markdown';
+import { aplicarOpcionesIniciales } from './proveedores';
 import { alPintar, pintarPronto } from './ciclo';
 import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, sesionCore } from './modelo';
 
@@ -161,6 +162,7 @@ async function crearReal(sid: string): Promise<string | null> {
   const nuevo = idSesion(creada.id);
   S.drafts[nuevo] = S.drafts[sid]; delete S.sessions[sid];
   S.session = nuevo; S.lastSession[s.project] = nuevo;
+  await aplicarOpcionesIniciales(s, nuevo);
   await asegurar(nuevo);
   return nuevo;
 }

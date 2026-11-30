@@ -121,6 +121,8 @@ function volcar(sid: string, c: Charla) {
   else delete S.streams[sid];
   const ultimaHora = Math.max(0, ...Object.values(c.e.horas));
   if (ultimaHora) s.last = hhmm(ultimaHora);
+  if (c.e.tokens) s.ctx = { used: c.e.tokens.usados, total: c.e.tokens.total, parts: [['Conversación e instrucciones', c.e.tokens.usados]], at: hhmm(Date.now()) };
+  if (c.e.modelo && s.provider !== 'codex' && !PROVIDERS[s.provider]?.models.some((m: any) => m.id === s.model)) s.model = c.e.modelo;
   if (c.e.pendientes.length) s.state = 'perm';
   else if (c.e.enMarcha) s.state = 'run';
   else if (s.state === 'perm' || s.state === 'run') s.state = 'idle';

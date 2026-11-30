@@ -39,6 +39,8 @@ export type EstadoConversacion = {
   modelo: string | null;
   /** Fracción de contexto restante (0–1) si el proveedor la informa. */
   contexto: number | null;
+  /** Tokens de contexto usados y ventana del modelo, si se conocen los dos. */
+  tokens: { usados: number; total: number } | null;
   pausa: string | null;
   error: string | null;
   autoaprobadas: string[];
@@ -162,7 +164,7 @@ function acpAsk(msg: any): Pendiente {
 export class Conversacion {
   readonly id: number;
   readonly e: EstadoConversacion = {
-    items: [], pendientes: [], horas: {}, enMarcha: false, arrancando: false, modelo: null, contexto: null, pausa: null, error: null, autoaprobadas: [], envios: {},
+    items: [], pendientes: [], horas: {}, enMarcha: false, arrancando: false, modelo: null, contexto: null, tokens: null, pausa: null, error: null, autoaprobadas: [], envios: {},
   };
   private sesion: Session;
   private declinadas = new Set<string>();
@@ -242,6 +244,7 @@ export class Conversacion {
           this.ultimoContexto = { model: modelId, used };
           const size = this.ventanas[modelId];
           e.contexto = size ? Math.max(0, 1 - used / size) : e.contexto;
+          if (size) e.tokens = { usados: used, total: size };
         }
         const fresh = assistantItems(msg.message);
         fresh.forEach((it) => this.hora(it.id));
@@ -256,7 +259,7 @@ export class Conversacion {
           if (typeof size === 'number' && size > 0) this.ventanas[id] = size;
         }
         const last = this.ultimoContexto;
-        if (last && this.ventanas[last.model]) e.contexto = Math.max(0, 1 - last.used / this.ventanas[last.model]);
+        if (last && this.ventanas[last.model]) { e.contexto = Math.max(0, 1 - last.used / this.ventanas[last.model]); e.tokens = { usados: last.used, total: this.ventanas[last.model] }; }
         if (msg.is_error && typeof msg.result === 'string' && msg.result.toLowerCase().includes('prompt is too long')) e.contexto = 0;
         e.enMarcha = false;
         this.set(e.items.filter((it) => !it.id.startsWith('live')));

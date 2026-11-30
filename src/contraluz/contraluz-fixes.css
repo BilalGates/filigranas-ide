@@ -211,3 +211,9 @@ html.vt-weave::view-transition-old(root) { animation: none; }
 .cl-root .cl-menu .mi.cl-act { flex-direction: row; flex: none; min-height: 28px; height: auto; }
 /* Colores del grafo de Git: grafito en distintos tonos (sin matiz de marca). */
 .cl-root .cl-gitlog { --git-amber: var(--t1); --git-mint: var(--t2); --git-coral: var(--ctrl); --git-violet: var(--t3); --git-sky: var(--t2); --git-rose: var(--ctrl); --git-surface: var(--content); --git-selected: var(--selected); }
+
+.cl-root .cl-flow-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--hair); font-size: 12px; color: var(--t2); }
+.cl-root .cl-flow-key { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; }
+
+.cl-root .cl-flowsplit > .cl-pane.cl-list { flex: 1 1 0; min-width: 0; padding: 0; display: flex; flex-direction: column; }
+.cl-root .cl-flowsplit > .cl-pane.cl-detail { flex: 0 0 340px; }

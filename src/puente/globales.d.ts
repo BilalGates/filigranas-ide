@@ -16,6 +16,7 @@ declare global {
   const PROVIDERS: Record<string, any>;
   const DEST_ORDER: string[];
   const ARTIFACTS: any[];
+  const FILES: Record<string, any>;
   const TIMELINE: any[];
   const RUN_STEPS: Record<string, string[]>;
   const MODE_RANK: Record<string, number>;

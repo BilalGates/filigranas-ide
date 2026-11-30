@@ -9,6 +9,7 @@ import { Conversacion, type Pendiente } from '../nucleo/conversacion';
 import { Coordinador } from '../nucleo/coordinador';
 import { partesDeMarkdown } from '../nucleo/markdown';
 import { aplicarOpcionesIniciales, ganchos } from './proveedores';
+import { fijarTocados } from './herramientas';
 import { alPintar, pintarPronto } from './ciclo';
 import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, sesionCore } from './modelo';
 
@@ -188,6 +189,28 @@ async function crearReal(sid: string): Promise<string | null> {
 
 const ESFUERZO: Record<string, string> = { Bajo: 'low', Medio: 'medium', Alto: 'high', Máximo: 'max' };
 
+/** Las referencias del compositor (archivos, selecciones, hunks) viajan en el mensaje. */
+function conReferencias(texto: string, chips: any[]): string {
+  if (!chips.length) return texto;
+  const lineas = chips.map((c) => {
+    const ref = c.full ?? c.label;
+    return c.sel ? `- ${ref}:\n\n\`\`\`\n${c.sel}\n\`\`\`` : `- ${ref}`;
+  });
+  return `${texto}\n\nReferencias:\n${lineas.join('\n')}`;
+}
+
+/** Archivos que ha leído o modificado una sesión, según su conversación. */
+function archivosTocados(sid: string) {
+  const c = conv(sid); const editados: string[] = []; const leidos: string[] = [];
+  for (const it of c?.e.items ?? []) {
+    if (it.type === 'fileChange') for (const ch of it.changes ?? []) if (ch.path) editados.push(ch.path);
+    if (it.type === 'mcpToolCall' && ['Read', 'NotebookRead'].includes(it.server ?? '')) {
+      const p = it.arguments?.file_path ?? it.arguments?.notebook_path; if (p) leidos.push(String(p));
+    }
+  }
+  return { editados, leidos };
+}
+
 // ── Hilos ─────────────────────────────────────────────────────────────
 
 const CLAVE_RETIRADOS = 'filigranas.hilos-retirados';
@@ -234,6 +257,12 @@ async function pausarHilo(id: string) {
 }
 
 export function montarWorkbench() {
+  fijarTocados(archivosTocados);
+  ACT.seltochat = () => {
+    const sel = String(getSelection() || '').trim(); const f = FILES[S.lens.active.archivos]; if (!f) return;
+    const nombre = f.path.split('/').pop();
+    window.addChip({ label: sel ? `${nombre} · selección` : nombre, full: f.path, icon: 'file', sel: sel || undefined });
+  };
   ganchos.modeloCodex = async (sid, m) => { const c = conv(sid); if (c instanceof Coordinador) await c.fijarModelo(m || null); };
   Object.assign(S.hilos.archived, leerRetirados());
   window.startHilo = () => { void empezarHilo(); };
@@ -247,7 +276,8 @@ export function montarWorkbench() {
 
   window.send = async function send() {
     let sid: string | null = S.session; const s = sid ? S.sessions[sid] : null; if (!s || !sid) return;
-    const texto = String(S.drafts[sid] ?? '').trim(); if (!texto) return;
+    const escrito = String(S.drafts[sid] ?? '').trim(); if (!escrito) return;
+    const texto = conReferencias(escrito, S.chipsBy[sid] ?? []);
     S.drafts[sid] = ''; S.chipsBy[sid] = []; S.sugg[sid] = null; S.improve[sid] = null; S.sendErr[sid] = false;
     S.scroll['thread-' + sid] = 1e9; (S.tail = S.tail || {})[sid] = true;
     EGG.sends[sid] = (EGG.sends[sid] || 0) + 1;

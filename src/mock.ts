@@ -339,6 +339,17 @@ mockIPC(
           { hash: '3b96e51', parents: ['6c4e902'], refs: 'ide/tests-e27', subject: 'prueba los reintentos', author: 'Bilal', date: '2026-11-19T21:45:00+01:00' },
           { hash: '6c4e902', parents: [], refs: '', subject: 'valida antes de encolar', author: 'Bilal', date: '2026-11-18T17:40:00+01:00' },
         ];
+      case 'git_diff_ref':
+        return { old: 'fn encolar() {\n  enviar();\n}\n', new: 'fn encolar() {\n  validar()?;\n  enviar();\n}\n' };
+      case 'pr_list_repo':
+        return { repository: 'demo/bitacola', authenticated: true, error: null, fetchedAt: Date.now() / 1000,
+          pulls: rel(a.project) === 'bitacola' ? [{ number: 7, title: 'Cola de reintentos', url: 'https://github.com/demo/bitacola/pull/7', state: 'OPEN', isDraft: false, branch: mockBranches.get(a.project) ?? 'main', base: 'main', headOid: '9af2c5a462f7', author: 'Bilal', updatedAt: new Date().toISOString() }] : [] };
+      case 'pr_detail':
+        return { repository: 'demo/bitacola', number: a.number, title: 'Cola de reintentos', body: '', url: 'https://github.com/demo/bitacola/pull/7', state: 'OPEN', isDraft: false,
+          branch: 'main', base: 'main', headOid: '9af2c5a462f7', author: 'Bilal', createdAt: '', updatedAt: '', mergedAt: null, mergeCommitOid: null, mergeable: 'MERGEABLE', mergeState: 'BLOCKED',
+          reviewDecision: 'REVIEW_REQUIRED', requestedReviewers: [], checksPassed: 2, checksFailed: 0, checksPending: 1, checksState: 'pending',
+          checks: [{ name: 'build (macos)', status: 'completed', conclusion: 'success', workflow: 'ci', url: null, jobId: 1, runId: 1 }, { name: 'lint', status: 'completed', conclusion: 'success', workflow: 'ci', url: null, jobId: 2, runId: 1 }, { name: 'build (windows)', status: 'in_progress', conclusion: null, workflow: 'ci', url: null, jobId: 3, runId: 1 }],
+          files: [], commits: [], comments: [], reviewThreads: [], mergeSettings: { allowMerge: true, allowSquash: true, allowRebase: true, deleteBranchOnMerge: true, defaultBranch: 'main', canPush: true }, triggersRelease: false, localAhead: 0, localBehind: 0, localExists: true };
       case 'git_diff_texts': {
         const now = files[`${rel(a.project)}/${a.path}`] ?? '';
         return { old: now.replace('// valida antes de encolar\n', ''), new: now };

@@ -90,8 +90,9 @@ function arbol(): string {
 type Estado = { cargando: boolean; head: string | null; rama: string | null; cambios: Change[]; error?: string };
 const estados = new Map<string, Estado>();
 const diffs = new Map<string, any[] | 'cargando' | string>();
+export const estadoDe = (clave: string) => estados.get(clave);
 
-function cambiosDe(a: Ambito): { path: string; mk: string; add: number; del: number; orig: string | null }[] {
+export function cambiosDe(a: Ambito): { path: string; mk: string; add: number; del: number; orig: string | null }[] {
   const e = estados.get(a.clave);
   if (!e) { void cargarCambios(a); return []; }
   return e.cambios.map((c) => ({ path: c.path, mk: (c.status || 'M').trim().slice(0, 1) || 'M', add: c.adds ?? 0, del: c.dels ?? 0, orig: c.orig }));
@@ -109,7 +110,7 @@ async function cargarCambios(a: Ambito) {
 }
 
 /** Hunks del Artifact ({h, lines:[[signo, a, b, texto]]}) a partir de las dos versiones. */
-function hunks(viejo: string, nuevo: string) {
+export function hunks(viejo: string, nuevo: string) {
   const { rows } = unifiedDiff(viejo, nuevo);
   const cambia = rows.map((r) => !!r.type);
   const out: any[] = []; let i = 0;
@@ -143,9 +144,14 @@ async function cargarDiff(a: Ambito, c: { path: string; orig: string | null }) {
   pintarPronto();
 }
 
-function archivoDiff(a: Ambito, c: { path: string; mk: string; add: number; del: number; orig: string | null }) {
+export function archivoDiff(a: Ambito, c: { path: string; mk: string; add: number; del: number; orig: string | null }) {
   const k = `${a.clave}|${c.path}`; const d = diffs.get(k);
   if (d === undefined) void cargarDiff(a, c);
+  return diffHtml(c, d);
+}
+
+/** Un archivo del diff con el marcado del Artifact; `d` son hunks, «cargando» o un error. */
+export function diffHtml(c: { path: string; mk: string; add: number; del: number }, d: any) {
   const cuerpo = Array.isArray(d)
     ? d.map((h: any) => { const id = `${c.path.split('/').pop()}:${h.lines.find((l: any) => l[2])?.[2] || ''}`; return `<div class="hunk ${S.act.hunk === id ? 'sel' : ''}"><div class="hunk-h" data-act="selhunk" data-h="${esc(id)}" role="button" tabindex="0"><span>${esc(h.h)}</span><span>${S.act.hunk === id ? 'Seleccionado' : 'Seleccionar'}</span></div>
       ${h.lines.map(([sg, x, y, tx]: any) => `<div class="dl ${sg === '+' ? 'add' : sg === '-' ? 'del' : ''}"><span class="ln">${x ?? ''}</span><span class="ln">${y ?? ''}</span><span class="sg" aria-label="${sg === '+' ? 'añadida' : sg === '-' ? 'eliminada' : ''}">${sg === '+' ? '+' : sg === '-' ? '−' : ''}</span><span class="tx">${esc(tx)}</span></div>`).join('')}</div>`; }).join('')

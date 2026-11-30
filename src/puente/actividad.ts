@@ -71,7 +71,7 @@ const lista = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -
 function duracion(d: number) { const m = Math.max(0, Math.round(d / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; }
 
 const corrRuns = (pid: string, n: number): TaskRun[] => (datos.get(pid)?.flujo?.runs[n] ?? []).slice().sort((a, b) => a.startedMs - b.startedMs);
-const crudo = (id: string): Task | undefined => datos.get(S.project)?.flujo?.tasks.find((t) => t.id === num(id));
+export const crudo = (id: string): Task | undefined => datos.get(S.project)?.flujo?.tasks.find((t) => t.id === num(id));
 
 /** Vuelca el flujo del proyecto en `S.tasks` (misma forma que las tareas del Artifact). */
 function volcar(pid: string) {

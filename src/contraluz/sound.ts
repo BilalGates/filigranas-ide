@@ -4,10 +4,11 @@
  * y cada evento real suena una sola vez (clave por evento).
  */
 import { getPrefs } from './prefs';
+import { gestureForCue } from './gestures';
 
 type Opts = { key?: string; off?: boolean; close?: boolean };
-const SND: { ac: AudioContext | null; master: GainNode | null; noise: AudioBuffer | null; last: Record<string, number>; lastAny: number; lastHito: number; keys: Set<string> } =
-  { ac: null, master: null, noise: null, last: {}, lastAny: 0, lastHito: 0, keys: new Set() };
+const SND: { an: AnalyserNode | null; ac: AudioContext | null; master: GainNode | null; noise: AudioBuffer | null; last: Record<string, number>; lastAny: number; lastHito: number; keys: Set<string> } =
+  { an: null, ac: null, master: null, noise: null, last: {}, lastAny: 0, lastHito: 0, keys: new Set() };
 
 const vol = () => Math.pow(getPrefs().mx.vol, 1.6) * .9;
 const ready = () => { const m = getPrefs().mx; return !!(SND.ac && m.sound && !m.mute && m.vol > 0); };
@@ -18,15 +19,17 @@ export function soundInit() {
   const ac = SND.ac = new AC();
   const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = .003; comp.release.value = .12;
   SND.master = ac.createGain(); SND.master.gain.value = vol();
-  SND.master.connect(comp); comp.connect(ac.destination);
+  const an = ac.createAnalyser(); an.fftSize = 1024; SND.an = an;
+  SND.master.connect(comp); comp.connect(an); an.connect(ac.destination);
   const len = ac.sampleRate; const b = ac.createBuffer(1, len, ac.sampleRate); const d = b.getChannelData(0); let seed = 12345;
   for (let i = 0; i < len; i++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; d[i] = seed / 0x3fffffff - 1; }
   SND.noise = b; return ac;
 }
 export function soundVolume() { if (SND.master && SND.ac) SND.master.gain.setTargetAtTime(getPrefs().mx.mute ? 0 : vol(), SND.ac.currentTime, .03); }
+export const soundAnalyser = () => SND.an;
 export function soundSuspend() { void SND.ac?.suspend(); }
 /** Libera el contexto de audio al desmontar Contraluz. */
-export function soundClose() { void SND.ac?.close(); SND.ac = null; SND.master = null; SND.noise = null; }
+export function soundClose() { void SND.ac?.close(); SND.ac = null; SND.an = null; SND.master = null; SND.noise = null; }
 
 function out(pan: number): AudioNode { const ac = SND.ac!; if (!pan) return SND.master!; const p = ac.createStereoPanner(); p.pan.value = pan; p.connect(SND.master!); return p; }
 function envGain(t: number, peak: number, a: number, d: number, dest: AudioNode) { const g = SND.ac!.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); g.connect(dest); return g; }
@@ -46,6 +49,7 @@ const glass = (t: number, f = 1568, g = 1, len = .9, pan = 0) => ([[1, 1], [2.76
 const pluck = (t: number, f = 440, g = 1, len = .7, pan = 0) => { nz(t, { f: f * 6, q: 1, dur: .006, peak: .18 * g, pan }); ([[1, 1], [2, .45], [3, .22], [4, .1]] as const).forEach(([r, a], i) => tn(t, f * r * (1 + i * .0016), { dur: len / (1 + i * .9), peak: .16 * g * a, a: .003, pan })); };
 const paper = (t: number, up = true, g = 1, dur = .14, pan = 0) => nz(t, { f: up ? 900 : 2200, f2: up ? 2600 : 800, q: .8, dur, a: .02, peak: .16 * g, pan });
 
+const gestureKeys = new Set<string>();
 export const CUES: Record<string, { cat: 'ui' | 'hito'; l: string; d: string; play: (t: number, o: Opts) => void }> = {
   tecla: { cat: 'ui', l: 'Tecla', d: 'Pulsación de un botón: lengüeta corta', play: (t) => click(t, 1, .6) },
   registro: { cat: 'ui', l: 'Registro', d: 'Interruptor o selector: clic y tope', play: (t, o) => { click(t, o.off ? .82 : 1.08, .75); click(t + .024, o.off ? .7 : .92, .45); } },
@@ -66,14 +70,18 @@ export const CUES: Record<string, { cat: 'ui' | 'hito'; l: string; d: string; pl
 /** Un único punto de entrada. `key` impide que el mismo evento suene dos veces. */
 export function cue(name: keyof typeof CUES, opts: Opts = {}) {
   const c = CUES[name]; const m = getPrefs().mx;
-  if (!c || !ready()) return false;
+  // El gesto no depende del sonido: se mueve una sola vez por evento aunque el audio esté apagado.
+  if (c && (!opts.key || !gestureKeys.has(opts.key))) { if (opts.key) { gestureKeys.add(opts.key); if (gestureKeys.size > 2000) gestureKeys.clear(); } gestureForCue(name as string); }
+  if (!c || !ready() || getPrefs().calma) return false;
   if (c.cat === 'ui' && !m.sndUI) return false;
   if (c.cat === 'hito' && !m.sndHitos) return false;
   const now = performance.now();
-  if (opts.key) { if (SND.keys.has(opts.key)) return false; SND.keys.add(opts.key); if (SND.keys.size > 2000) SND.keys = new Set([...SND.keys].slice(-1000)); }
+  if (opts.key && SND.keys.has(opts.key)) return false;
   if (now - (SND.last[name] || 0) < 90) return false;
   if (c.cat === 'ui' && now - SND.lastAny < 45) return false;
   if (c.cat === 'ui' && now - SND.lastHito < 160) return false;
+  // La clave solo se consume cuando el hito realmente suena.
+  if (opts.key) { SND.keys.add(opts.key); if (SND.keys.size > 2000) SND.keys = new Set([...SND.keys].slice(-1000)); }
   SND.last[name] = now; SND.lastAny = now; if (c.cat === 'hito') SND.lastHito = now;
   c.play(SND.ac!.currentTime + .005, opts); return true;
 }

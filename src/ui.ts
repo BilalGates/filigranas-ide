@@ -34,7 +34,8 @@ function read(key: string) {
 }
 
 export function beep(kind: keyof typeof TONES) {
-  if (muted) return;
+  // Contraluz tiene su propio servicio sonoro: el de Trama no suena mientras está montada.
+  if (muted || document.documentElement.dataset.ui === 'contraluz') return;
   try {
     ctx ??= new AudioContext();
     const t0 = ctx.currentTime;

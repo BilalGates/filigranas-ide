@@ -89,13 +89,49 @@ test('un terminal aparcado sigue vivo mientras su pestaña exista y se cierra al
 
 import { milestoneKey } from '../src/contraluz/milestoneKey.ts';
 
-test('los hitos sonoros se derivan de eventos reales con una clave única', () => {
-  assert.deepEqual(milestoneKey('session', 3, { type: 'control_request', request_id: 'r9' }), ['permiso', 'perm:r9']);
-  assert.deepEqual(milestoneKey('session', 3, { type: 'permission', requestId: 'r9' }), ['permiso', 'perm:r9']);
+test('los hitos sonoros llevan la sesión y no se confunden entre sesiones ni turnos', () => {
+  assert.deepEqual(milestoneKey('session', 3, { type: 'control_request', request_id: 'r9' }), ['permiso', 'perm:3:r9']);
+  assert.notEqual(milestoneKey('session', 4, { type: 'control_request', request_id: 'r9' })![1], milestoneKey('session', 3, { type: 'control_request', request_id: 'r9' })![1]);
   assert.equal(milestoneKey('session', 3, { type: 'assistant' }), null);
-  assert.equal(milestoneKey('session', 3, { type: 'result', is_error: true, session_id: 'x', duration_ms: 5 })?.[0], 'error');
-  const a = milestoneKey('coordinator', 0, { method: 'item/fileChange/requestApproval', requestId: 4 });
-  const b = milestoneKey('coordinator', 0, { method: 'item/fileChange/requestApproval', requestId: 4 });
-  assert.deepEqual(a, b);
+  const a = milestoneKey('session', 3, { type: 'result', session_id: 'x', duration_ms: 5 })!;
+  const b = milestoneKey('session', 3, { type: 'result', session_id: 'x', duration_ms: 5 })!;
+  assert.notEqual(a[1], b[1], 'dos turnos con la misma duración son hitos distintos');
+  assert.equal(milestoneKey('session', 3, { type: 'result', is_error: true })?.[0], 'error');
+  assert.equal(milestoneKey('session', 3, { type: 'result', uuid: 'u1' })![1], milestoneKey('session', 3, { type: 'result', uuid: 'u1' })![1]);
   assert.equal(milestoneKey('coordinator', 0, { method: 'item/agentMessage/delta' }), null);
+});
+
+import { resolveLayout } from '../src/contraluz/layout.ts';
+
+test('el algoritmo de capacidad pliega el explorador y luego pasa el panel a toda la mesa', () => {
+  const base = { explorerW: 248, hasExplorer: true, slotW: null as number | null };
+  assert.equal(resolveLayout({ ...base, width: 1440, slot: 'hilos' }).mode, 'parallel');
+  assert.equal(resolveLayout({ ...base, width: 1440, slot: 'hilos' }).explorerVisible, true);
+  const mid = resolveLayout({ ...base, width: 1000, slot: 'lente' });
+  assert.equal(mid.explorerVisible, false);
+  assert.equal(mid.mode, 'parallel');
+  assert.equal(resolveLayout({ ...base, width: 780, slot: 'lente' }).mode, 'object');
+  assert.equal(resolveLayout({ ...base, width: 1440, slot: null }).mode, 'thread');
+  const w = resolveLayout({ ...base, width: 1440, slot: 'lente', slotW: 9999 });
+  assert.ok(w.slotW <= 1440 - 48 - 248 - 6 - 440, 'el panel nunca roba el espacio mínimo de la conversación');
+});
+
+import { streamJournal } from '../src/streamJournal.ts';
+
+test('el búfer de streaming retiene solo lo no persistido mientras la conversación está desmontada', () => {
+  streamJournal.clear();
+  streamJournal.record(1, { type: 'stream_event', n: 0 });
+  assert.equal(streamJournal.size(1), 0, 'montada: no retiene');
+  streamJournal.detach(1);
+  streamJournal.record(1, { type: 'stream_event', n: 1 });
+  streamJournal.record(1, { type: 'stream_event', n: 2 });
+  streamJournal.record(1, { type: 'control_request', request_id: 'x' });
+  assert.equal(streamJournal.size(1), 2, 'los permisos van por su diario');
+  // Un mensaje completo ya está en el historial: se descarta lo anterior.
+  streamJournal.record(1, { type: 'assistant' });
+  streamJournal.record(1, { type: 'stream_event', n: 3 });
+  assert.deepEqual(streamJournal.attach(1).map((m) => m.n), [3]);
+  assert.equal(streamJournal.size(1), 0, 'al montarse deja de retener');
+  streamJournal.record(1, { type: 'stream_event', n: 4 });
+  assert.equal(streamJournal.size(1), 0);
 });

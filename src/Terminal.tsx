@@ -121,7 +121,8 @@ export default function Terminal({ project, agentSession = null, hidden, initial
 
   useEffect(() => {
     let entry = keepKey ? terminalHost.take(keepKey) : null;
-    if (entry && (entry.project !== project || entry.agentSession !== agentSession)) {
+    // Reiniciar tras salir: una entrada terminada no se recupera; se abre un PTY nuevo.
+    if (entry && (entry.project !== project || entry.agentSession !== agentSession || (session > 0 && entry.exited))) {
       entry.dispose();
       entry = null;
     }
@@ -142,9 +143,13 @@ export default function Terminal({ project, agentSession = null, hidden, initial
     const observer = new ResizeObserver(() => host.current?.offsetParent && current.fit.fit());
     observer.observe(host.current!);
     if (host.current?.offsetParent) current.term.focus();
+    // El tema de la interfaz puede cambiar sin que cambie el del sistema.
+    const themeObs = new MutationObserver(() => { current.term.options.theme = palette(); });
+    themeObs.observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ['data-theme', 'class'] });
 
     return () => {
       observer.disconnect();
+      themeObs.disconnect();
       current.onExit = null;
       live.current = null;
       // Mientras la pestaña siga abierta (en cualquier interfaz), el terminal se aparca.

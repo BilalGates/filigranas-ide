@@ -9,8 +9,7 @@ import Containers from '../Containers';
 import Studio from '../trama/Studio';
 import DesignCanvas from '../DesignCanvas';
 import { sidebarReference } from '../designCanvasModel';
-import WorkSession from '../WorkSession';
-import { git, type Change } from '../ipc';
+import { git, sessions as sessionsApi, type Change } from '../ipc';
 import { continuity, type TerminalTab } from '../continuity';
 import { pushOperationalError } from '../trama/notifications';
 import { Icon, StateShape } from './kit';
@@ -28,11 +27,11 @@ const useTerms = () => useSyncExternalStore((l) => { listeners.add(l); return ()
 /** Al montar Contraluz, toma lo que dejó Trama. */
 export function resyncTerminals() { snapshot = { tabs: continuity.terminals, selected: continuity.selectedTerminal, open: continuity.terminalOpen }; }
 
-export function openTerminal(project: string) {
+export function openTerminal(project: string, initial?: string) {
   const { tabs, selected } = snapshot;
   const id = continuity.nextTerminalId();
   const number = Math.max(0, ...tabs.filter((t) => t.project === project && t.session == null).map((t) => t.number)) + 1;
-  commit([...tabs, { id, project, number }], { ...selected, [project]: id }, true);
+  commit([...tabs, { id, project, number, initial, label: initial?.split(' ')[0] }], { ...selected, [project]: id }, true);
 }
 export function toggleTray(project: string) {
   const { tabs, selected, open } = snapshot;
@@ -62,7 +61,12 @@ export function Tray({ core }: { core: Core }) {
   const mine = tabs.filter((t) => t.project === project);
   const active = mine.find((t) => t.id === selected[project ?? '']) ?? mine[0];
   const [confirm, setConfirm] = useState<number | null>(null);
+  // Panel dividido: la pestaña activa y la siguiente (o anterior) a la vez, lado a lado.
+  const [split, setSplit] = useState(false);
   if (!project) return null;
+  const activeIdx = active ? mine.indexOf(active) : -1;
+  const partner = split && mine.length > 1 ? mine[activeIdx + 1] ?? mine[activeIdx - 1] : undefined;
+  const visible = new Set([active?.id, partner?.id]);
   const close = (id: number) => {
     const rest = tabs.filter((t) => t.id !== id);
     const left = rest.filter((t) => t.project === project);
@@ -90,17 +94,18 @@ export function Tray({ core }: { core: Core }) {
         </div>
         <button className="ib" aria-label="Nueva terminal" title="Nueva terminal" onClick={() => openTerminal(project)}><Icon n="plus" /></button>
         <span className="cl-grow" />
+        <button className={`ib ${split ? 'cl-on' : ''}`} aria-pressed={split} aria-label="Dividir panel" title="Dividir panel: dos terminales a la vez" disabled={mine.length < 2} onClick={() => setSplit(!split)}><Icon n="splitv" /></button>
         <button className="ib" aria-label="Ocultar terminales" title="Ocultar · ⌃`" onClick={() => toggleTray(project)}><Icon n="hide" /></button>
       </div>
       {confirm != null && (
         <div className="tray-confirm" role="alertdialog" aria-label="Confirmar cierre"><StateShape st="perm" /><span>Cerrar la terminal termina su proceso.</span><span className="cl-grow" />
           <button className="cl-btn cl-sm cl-ghost" onClick={() => setConfirm(null)}>Cancelar</button><button className="cl-btn cl-sm cl-primary" onClick={() => close(confirm)}>Cerrar terminal</button></div>
       )}
-      <div className="tray-body dir-row">
+      <div className={`tray-body dir-row ${partner ? 'cl-split' : ''}`}>
         {/* Todas las pestañas del proceso siguen montadas: ocultas no se cierran. */}
         {tabs.map((t) => (
           <Terminal key={t.id} keepKey={`t${t.id}`} project={t.project} agentSession={t.session ?? null} initial={t.initial}
-            hidden={t.project !== project || t.id !== active?.id} palette={palette} className="cl-term cl-term" />
+            hidden={t.project !== project || !visible.has(t.id)} palette={palette} className={`cl-term ${partner && visible.has(t.id) ? (t.id === active?.id ? 'cl-pane-a' : 'cl-pane-b') : ''}`} />
         ))}
         {!mine.length && <div className="tray-empty"><p>No hay terminales en {projectName(project, core.ws)}.</p><button className="cl-btn cl-sm" onClick={() => openTerminal(project)}><Icon n="plus" /> Nueva terminal</button></div>}
       </div>
@@ -116,11 +121,13 @@ const TOOLS: Record<Tool, { n: string; i: string; d: string }> = {
   studio: { n: 'Studio', i: 'studio', d: 'Capturas, comparación y anotaciones' },
   navegador: { n: 'Navegador', i: 'globe', d: 'Inspección de la compilación local' },
   entorno: { n: 'Entorno', i: 'box', d: 'Servicios y contenedores del proyecto' },
-  observar: { n: 'Observar', i: 'eye', d: 'Sesión de trabajo del proyecto' },
+  observar: { n: 'Observar', i: 'eye', d: 'Archivos que toca la sesión seleccionada' },
 };
 
 export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; setTool: (t: Tool) => void; close: () => void }) {
   const [menu, setMenu] = useState(false);
+  // URL que Entorno pide abrir en el Navegador (solo http/https, como siempre).
+  const [target, setTarget] = useState<{ url: string } | null>(null);
   const T = TOOLS[tool];
   return (
     <>
@@ -128,7 +135,7 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
         <div style={{ position: 'relative' }}>
           <button className="tool-switch" aria-haspopup="menu" aria-expanded={menu} title={T.d} onClick={() => setMenu(!menu)}><Icon n={T.i} /> {T.n} <Icon n="chevd" /></button>
           {menu && <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 32, left: 0, zIndex: 30, minWidth: 240 }} onMouseLeave={() => setMenu(false)}>
-            {(Object.keys(TOOLS) as Tool[]).map((k) => <button key={k} role="menuitem" className={k === tool ? 'cl-on' : ''} onClick={() => { setTool(k); setMenu(false); }}><Icon n={TOOLS[k].i} /> {TOOLS[k].n}<small style={{ marginLeft: 8, color: 'var(--t3)' }}>{TOOLS[k].d}</small></button>)}
+            {(Object.keys(TOOLS) as Tool[]).map((k) => <button key={k} role="menuitem" className={`mi two ${k === tool ? 'cl-act' : ''}`} onClick={() => { setTool(k); setMenu(false); }}><Icon n={TOOLS[k].i} /><span style={{ flex: 1, minWidth: 0 }}>{TOOLS[k].n}<span className="cl-d">{TOOLS[k].d}</span></span></button>)}
           </div>}
         </div>
         <span style={{ flex: 1 }} />
@@ -137,10 +144,10 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
       <div className="lens-body" id="lensbody">
         {tool === 'archivos' && <Files core={core} />}
         {tool === 'revision' && <Review core={core} />}
-        {tool === 'studio' && <StudioTool core={core} />}
-        {tool === 'entorno' && core.project && <Containers project={core.project} projectName={projectName(core.project, core.ws)} onOpen={() => setTool('navegador')} />}
-        {tool === 'observar' && core.project && <WorkSession project={core.project} hidden={false} onReview={() => setTool('revision')} />}
-        {tool === 'navegador' && <Browser visible covered={false} target={null} project={core.project} projectName={projectName(core.project, core.ws)} />}
+        {tool === 'studio' && <StudioTool core={core} openBrowser={() => setTool('navegador')} />}
+        {tool === 'entorno' && core.project && <Containers project={core.project} projectName={projectName(core.project, core.ws)} onOpen={(url) => { setTarget({ url }); setTool('navegador'); }} />}
+        {tool === 'observar' && <ChangeList core={core} observe />}
+        {tool === 'navegador' && <Browser visible covered={false} target={target} project={core.project} projectName={projectName(core.project, core.ws)} />}
       </div>
     </>
   );
@@ -149,53 +156,87 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
 function Files({ core }: { core: Core }) {
   const s = core.session;
   const root = s?.worktree ?? core.project ?? '';
+  // Pestañas de archivos abiertos, con retorno exacto al árbol.
+  const [tabs, setTabs] = useState<string[]>([]);
   const [file, setFile] = useState<string | null>(null);
-  useEffect(() => setFile(null), [root]);
+  useEffect(() => { setTabs([]); setFile(null); }, [root]);
+  const open = (path: string) => { setTabs((t) => t.includes(path) ? t : [...t, path]); setFile(path); };
+  const close = (path: string) => {
+    setTabs((t) => { const next = t.filter((x) => x !== path); if (file === path) setFile(next[next.length - 1] ?? null); return next; });
+  };
   if (!root) return null;
+  const name = (p: string) => p.split('/').pop() ?? p;
   return (
-    <div className="cl-files">
-      <div className="cl-files-tree"><FileTree root={root} selected={file} onOpen={setFile} /></div>
-      <div className="cl-files-ed">{file ? <Editor path={file} root={root} session={s?.worktree ? s.id : null} onError={(m) => pushOperationalError(m)} />
-        : <div className="cl-empty cl-center"><p>Elige un archivo del árbol.</p></div>}</div>
-    </div>
-  );
-}
-
-function Review({ core }: { core: Core }) {
-  const project = core.project;
-  const [changes, setChanges] = useState<Change[] | null>(null);
-  const [sel, setSel] = useState<Change | null>(null);
-  useEffect(() => {
-    if (!project) return;
-    let alive = true;
-    git.status(project).then((st) => { if (alive) { setChanges(st.changes); setSel((cur) => st.changes.find((c) => c.path === cur?.path) ?? st.changes[0] ?? null); } }, (e) => pushOperationalError(String(e)));
-    return () => { alive = false; };
-  }, [project, core.catalog]);
-  if (!project) return null;
-  if (!changes) return <div className="receipt" style={{ padding: 12 }}><Icon n="clock" /> Leyendo cambios…</div>;
-  if (!changes.length) return <div className="cl-empty cl-center"><p>Sin cambios en el árbol de trabajo.</p></div>;
-  return (
-    <div className="cl-review">
-      <div className="cl-review-list" role="listbox" aria-label="Archivos cambiados">
-        {changes.map((c) => (
-          <button key={c.path} role="option" aria-selected={sel?.path === c.path} className={`cl-row ${sel?.path === c.path ? 'cl-sel' : ''}`} onClick={() => setSel(c)}>
-            <span className="cl-mono" style={{ width: 16 }}>{c.status}</span><span className="lbl">{c.path}</span>
-            <span className="cl-meta cl-num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span>
-          </button>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <div className="cl-tabs" role="tablist" aria-label="Archivos abiertos" style={{ display: 'flex', gap: 2, padding: '4px 8px', overflow: 'auto' }}>
+        <button className={`cl-tab ${file == null ? 'cl-on' : ''}`} role="tab" aria-selected={file == null} onClick={() => setFile(null)}><Icon n="folder" /><span className="cl-n">Proyecto</span></button>
+        {tabs.map((t) => (
+          <div key={t} className={`cl-tab ${file === t ? 'cl-on' : ''}`} role="tab" aria-selected={file === t} tabIndex={0} title={t} onClick={() => setFile(t)}>
+            <span className="cl-n">{name(t)}</span>
+            <button className="cl-x" aria-label={`Cerrar ${name(t)}`} onClick={(e) => { e.stopPropagation(); close(t); }}><Icon n="x" /></button>
+          </div>
         ))}
       </div>
-      <div className="cl-review-diff">{sel && <Diff project={project} change={sel} />}</div>
+      <div className="cl-files">
+        <div className="cl-files-tree"><FileTree root={root} selected={file} onOpen={open} /></div>
+        <div className="cl-files-ed">{file ? <Editor key={file} path={file} root={root} session={s?.worktree ? s.id : null} onError={(m) => pushOperationalError(m)} />
+          : <div className="cl-empty cl-center"><p>Elige un archivo del árbol.</p></div>}</div>
+      </div>
     </div>
   );
 }
 
-function StudioTool({ core }: { core: Core }) {
+/** Ámbito de revisión: el checkout de la sesión (su worktree) o el del proyecto, nunca otro. */
+function useScope(core: Core) {
+  const s = core.session;
+  return { project: core.project, session: s?.worktree ? s : null };
+}
+
+function ChangeList({ core, observe }: { core: Core; observe?: boolean }) {
+  const { project, session } = useScope(core);
+  const [changes, setChanges] = useState<Change[] | null>(null);
+  const [branch, setBranch] = useState<string | null>(null);
+  const [sel, setSel] = useState<Change | null>(null);
+  const sid = session?.id ?? null;
+  useEffect(() => {
+    if (!project) return;
+    let alive = true; setChanges(null); setSel(null);
+    const read = sid != null ? sessionsApi.changes(sid) : git.status(project);
+    read.then((st) => { if (alive) { setChanges(st.changes); setBranch(st.branch); setSel(st.changes[0] ?? null); } }, (e) => pushOperationalError(String(e)));
+    return () => { alive = false; };
+  }, [project, sid, core.catalog, core.changeTick]);
+  if (!project) return null;
+  if (observe && sid == null) return <div className="cl-empty cl-center"><p>{core.session ? 'Esta sesión trabaja en el proyecto, no en un worktree propio: no hay cambios atribuibles solo a ella.' : 'Elige una sesión para ver los archivos que toca.'}</p></div>;
+  if (!changes) return <div className="receipt" style={{ padding: 12 }}><Icon n="clock" /> Leyendo cambios…</div>;
+  const scope = sid != null ? `Worktree de la sesión${branch ? ` · ${branch}` : ''}` : `Proyecto${branch ? ` · ${branch}` : ''}`;
+  return (
+    <>
+      <div className="scope-bar"><span>{scope}</span><span>{changes.length} {changes.length === 1 ? 'archivo' : 'archivos'}</span></div>
+      {!changes.length ? <div className="cl-empty cl-center"><p>Sin cambios en este árbol de trabajo.</p></div> : (
+        <div className="cl-review">
+          <div className="cl-review-list" role="listbox" aria-label="Archivos cambiados">
+            {changes.map((c) => (
+              <button key={c.path} role="option" aria-selected={sel?.path === c.path} className={`cl-row ${sel?.path === c.path ? 'cl-sel' : ''}`} onClick={() => setSel(c)}>
+                <span className="cl-mono" style={{ width: 16 }}>{c.status}</span><span className="lbl">{c.path}</span>
+                <span className="cl-meta cl-num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span>
+              </button>
+            ))}
+          </div>
+          <div className="cl-review-diff">{sel && <Diff key={`${sid}:${sel.path}`} project={project} change={sid != null ? { ...sel, session: sid } : sel} />}</div>
+        </div>
+      )}
+    </>
+  );
+}
+function Review({ core }: { core: Core }) { return <ChangeList core={core} />; }
+
+function StudioTool({ core, openBrowser }: { core: Core; openBrowser: () => void }) {
   const [view, setView] = useState<'captures' | 'canvas'>('captures');
   const project = core.project;
   if (!project) return null;
   return (
     <Studio key={project} project={project} projectName={projectName(project, core.ws)} agentSessions={core.projectSessions} view={view} onView={setView}
       canvas={<DesignCanvas key={project} project={project} reference={sidebarReference(core.ws!, project, core.projectSessions, !!core.pmClaude[project], core.selection?.kind === 'session' ? core.selection.sessionId : 'coach')} archived={core.ws?.projects.filter((p) => p.archived).length ?? 0} conversation={null} />}
-      onNewSession={() => {}} onOpenSession={(id) => { const s = core.catalog.find((x) => x.id === id); if (s) core.select({ kind: 'session', sessionId: s.id, project: s.project }); }} onBrowser={() => {}} />
+      onNewSession={() => { if (!core.project) return; sessionsApi.create(core.project, 'claude', null, 'designer').then((n) => { core.refreshCatalog(); core.select({ kind: 'session', sessionId: n.id, project: n.project }); }, (e) => pushOperationalError(String(e))); }} onOpenSession={(id) => { const s = core.catalog.find((x) => x.id === id); if (s) core.select({ kind: 'session', sessionId: s.id, project: s.project }); }} onBrowser={openBrowser} />
   );
 }

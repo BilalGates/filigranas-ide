@@ -5,10 +5,10 @@ import './contraluz.css';
 import './contraluz-fixes.css';
 import { Ambient, frameTexture, type AmbientSource } from './ambient';
 import { Icon, PLogo, StateShape } from './kit';
-import { getPrefs, motionLevel, setMx, sysReduced, usePrefs, type Prefs } from './prefs';
+import { getPrefs, motionLevel, setMx, usePrefs, type Prefs } from './prefs';
 import { useCore, projectName, type Core } from './core';
 import { useProviderQuota, useQuotaEvents } from '../usageStore';
-import { tools as toolsApi, type Tool } from '../ipc';
+import { jev, tools as toolsApi, type JevStatusbar, type Tool } from '../ipc';
 import { continuity } from '../continuity';
 import Onboarding from '../Onboarding';
 import Settings from './Settings';
@@ -17,6 +17,11 @@ import { Tray, resyncTerminals, toggleTray, useTrayOpen, type Tool as LensTool }
 import Home from './Home';
 import { Palette, Attention } from './Palette';
 import { toast, useToasts } from './toast';
+import { viewState } from './viewState';
+import { pasada, lente, startRegistro } from './gestures';
+import { resolveLayout } from './layout';
+import { useMonacoTheme } from './monacoTheme';
+import { useNotifications } from '../trama/notifications';
 import { setPref } from './prefs';
 import { cue, cueTest, soundClose, soundInit, soundSuspend, soundVolume } from './sound';
 import { startMilestones } from './milestones';
@@ -38,6 +43,14 @@ function useDark(pref: Prefs['themePref']) {
     return () => query.removeEventListener('change', on);
   }, [query]);
   return pref === 'sistema' ? sys : pref === 'oscuro';
+}
+
+/** Movimiento reducido del sistema, reactivo: cambia sin recargar. */
+function useSysReduced() {
+  const q = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)'), []);
+  const [v, setV] = useState(q.matches);
+  useEffect(() => { const on = () => setV(q.matches); q.addEventListener('change', on); return () => q.removeEventListener('change', on); }, [q]);
+  return v;
 }
 
 function useWindowFocus() {
@@ -89,19 +102,31 @@ export default function ContraluzApp() {
 }
 
 function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs: Prefs; dark: boolean; rootStyle: CSSProperties; nativeAttr: object }) {
-  const [dest, setDest] = useState<Dest>('inicio');
-  const [slot, setSlot] = useState<Slot>('hilos');
-  const [tool, setTool] = useState<LensTool>('archivos');
+  const [dest, setDest] = useState<Dest>(viewState.dest as Dest);
+  const [slot, setSlot] = useState<Slot>(viewState.slot);
+  const [tool, setTool] = useState<LensTool>(viewState.tool as LensTool);
   useState(() => resyncTerminals());
   const [focus, setFocus] = useState(false);
+  const [wbSeen, setWbSeen] = useState(false);
+  useEffect(() => { if (dest === 'workbench') setWbSeen(true); }, [dest]);
   const [palette, setPalette] = useState(false);
   const [attn, setAttn] = useState(false);
-  const [actView, setActView] = useState<ActView>('trabajo');
-  const [brainSt, setBrainSt] = useState<BrainState>(initialBrain);
-  const explorer = focus ? null : dest === 'workbench' ? <SessionTree core={core} /> : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
-  const focused = useWindowFocus();
+  const [actView, setActView] = useState<ActView>(viewState.actView as ActView);
+  const [brainSt, setBrainSt] = useState<BrainState>((viewState.brain as BrainState | null) ?? initialBrain);
+  useEffect(() => { Object.assign(viewState, { dest, slot, tool, actView, brain: brainSt }); }, [dest, slot, tool, actView, brainSt]);
   const { w, h } = useViewport();
-  const reduce = motionLevel(prefs) === 0 || sysReduced();
+  const wbLayout = resolveLayout({ width: w, explorerW: prefs.explorerW, hasExplorer: true, slot: focus ? null : slot, slotW: null });
+  const explorer = focus ? null : dest === 'workbench' ? (wbLayout.explorerVisible ? <SessionTree core={core} /> : null) : dest === 'brain' ? <BrainExplorer core={core} st={brainSt} set={setBrainSt} /> : null;
+  const focused = useWindowFocus();
+  useMonacoTheme(dark);
+  // Tema efectivo para portales y menús de componentes compartidos: se refleja sin tocar la preferencia de Trama.
+  useEffect(() => {
+    const root = document.documentElement; const was = root.classList.contains('is-light');
+    root.classList.toggle('is-light', !dark);
+    return () => { root.classList.toggle('is-light', was); };
+  }, [dark]);
+  const sysRed = useSysReduced();
+  const reduce = motionLevel(prefs) === 0 || sysRed;
 
   // Motor ambiental: un único ejemplar mientras Contraluz está montado.
   const weave = useRef<HTMLCanvasElement>(null);
@@ -111,12 +136,13 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const sources = useMemo<AmbientSource[]>(() => core.catalog
     .filter((s) => s.status === 'trabajando' || s.status === 'esperando')
     .map((s) => ({ id: String(s.id), st: s.status === 'esperando' ? 'perm' : 'run' })), [core.catalog]);
-  const ambientCfg = { dark, atmos: prefs.atmos, calma: prefs.calma, motion: motionLevel(prefs), dyn: prefs.mx.dyn, frame: prefs.mx.frame, grain: prefs.grain, sources };
+  const ambientCfg = { dark, atmos: prefs.atmos, calma: prefs.calma, motion: sysRed ? 0 : motionLevel(prefs), dyn: prefs.mx.dyn, frame: prefs.mx.frame, grain: prefs.grain, sources };
   useEffect(() => {
     ambient.current = new Ambient(weave.current!, shuttle.current!, selvage.current!, ambientCfg);
     return () => { ambient.current?.destroy(); ambient.current = null; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { ambient.current?.update(ambientCfg); });
+  const cfgKey = JSON.stringify([ambientCfg.dark, ambientCfg.atmos, ambientCfg.calma, ambientCfg.motion, ambientCfg.dyn, ambientCfg.frame, ambientCfg.grain, sources]);
+  useEffect(() => { ambient.current?.update(ambientCfg); }, [cfgKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Textura del marco: una vez por tamaño y tema.
   const [tex, setTex] = useState<string | null>(null);
@@ -166,12 +192,28 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
   const toasts = useToasts();
   const focusPrev = useRef(focus);
   useEffect(() => { if (focusPrev.current === focus) return; focusPrev.current = focus; toast(focus ? 'Concentración · ⌘⇧J para restaurar' : 'Distribución restaurada'); }, [focus]);
+  // Gestos con estado real: el cambio de sesión barre la mesa y abrir o cerrar la lente suena y se anima.
+  const [sweep, setSweep] = useState(false);
+  const selKey = core.selection ? (core.selection.kind === 'pm' ? `pm:${core.selection.project}` : `s:${core.selection.sessionId}`) : '';
+  const selPrev = useRef(selKey);
+  useEffect(() => {
+    if (selPrev.current === selKey) return; selPrev.current = selKey;
+    cue('pestana');
+    if (reduce || prefs.calma) return;
+    setSweep(true); const t = window.setTimeout(() => setSweep(false), 700); return () => window.clearTimeout(t);
+  }, [selKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const slotPrev = useRef(slot);
+  useEffect(() => { if (slotPrev.current !== slot && (slot === 'lente' || slotPrev.current === 'lente')) { cue('herramienta', { close: slot !== 'lente' }); lente(slot === 'lente', document.querySelector<HTMLElement>('.cl-root #lens')); } slotPrev.current = slot; }, [slot]);
+  useEffect(() => startRegistro(), []);
   const firstDest = useRef(true);
-  useEffect(() => { if (firstDest.current) { firstDest.current = false; return; } cue('nav'); }, [dest]);
+  useEffect(() => { if (firstDest.current) { firstDest.current = false; return; } cue('nav'); pasada(); }, [dest]);
 
   // Atajos de destino (⌘1–⌘4, ⌘,) y Concentración (⌘⇧J).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.metaKey && e.key === '`' && dest === 'workbench') { e.preventDefault(); if (core.project) toggleTray(core.project); return; }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h' && dest === 'workbench') { e.preventDefault(); setSlot((v) => v === 'hilos' ? null : 'hilos'); return; }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n' && dest === 'workbench') { e.preventDefault(); document.querySelector<HTMLButtonElement>('button[aria-label^="Nueva sesión"]')?.click(); return; }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((v) => !v); return; }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') { e.preventDefault(); setFocus((f) => !f); return; }
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j' && dest === 'workbench') { e.preventDefault(); setSlot((v) => v === 'lente' ? null : 'lente'); return; }
@@ -182,7 +224,7 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dest]);
+  }, [dest, core.project]);
 
   const bodyCls = ['cl-body', prefs.calma ? 'calma' : '', prefs.semantic ? 'sem' : '', prefs.transp ? '' : 'no-transp', prefs.grain ? '' : 'no-grain', reduce ? 'reduce' : '',
     w < 1180 ? 'tb-compact' : '', w < 900 ? 'tb-tight' : '', prefs.atmos === 'apagada' || prefs.calma ? 'atmos-off' : ''].join(' ');
@@ -200,12 +242,12 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
             <Rail dest={dest} setDest={setDest} reduce={reduce} />
             {explorer && <nav className="explorer" style={{ width: prefs.explorerW }} aria-label="Explorador">{explorer}</nav>}
             <main className={`cl-main ${explorer ? '' : 'nox'}`} style={{ gridColumn: explorer ? '3/4' : '2/4' }} id="main">
-              <div className={`mesa m-${dest}`}>
-                {dest === 'workbench' ? <Workbench core={core} slot={focus ? null : slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={focus ? null : <Tray core={core} />} />
-                  : dest === 'inicio' ? <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />
-                  : dest === 'actividad' ? <Activity core={core} view={actView} setView={setActView} />
-                  : dest === 'brain' ? <Brain core={core} st={brainSt} set={setBrainSt} />
-                  : <Main dest={dest} core={core} />}
+              <div className={`mesa m-${dest} ${sweep ? 'cl-sweep' : ''}`}>
+                {(wbSeen || dest === 'workbench') && <div style={{ display: dest === 'workbench' ? 'contents' : 'none' }} hidden={dest !== 'workbench'}><Workbench width={w} explorerW={prefs.explorerW} goActivity={() => setDest('actividad')} core={core} slot={focus ? null : slot} setSlot={setSlot} tool={tool} setTool={setTool} tray={focus ? null : <Tray core={core} />} /></div>}
+                {dest === 'inicio' && <Home core={core} dark={dark} go={setDest} reweave={() => ambient.current?.reweave()} />}
+                {dest === 'actividad' && <Activity core={core} view={actView} setView={setActView} />}
+                {dest === 'brain' && <Brain core={core} st={brainSt} set={setBrainSt} />}
+                {dest === 'ajustes' && <Main dest={dest} core={core} />}
               </div>
             </main>
             <Status />
@@ -224,7 +266,8 @@ function Shell({ core, prefs, dark, rootStyle, nativeAttr }: { core: Core; prefs
 }
 
 function Titlebar({ dest, core, slot, setSlot, actView, openPalette, toggleAttn, attnOpen }: { dest: Dest; core: Core; slot: Slot; setSlot: (v: Slot) => void; actView: ActView; openPalette: () => void; toggleAttn: () => void; attnOpen: boolean }) {
-  const attnN = core.catalog.filter((x) => x.status === 'esperando' || !!x.paused).length;
+  const notes = useNotifications();
+  const attnN = core.catalog.filter((x) => x.status === 'esperando' || !!x.paused).length + notes.unreadCount;
   const trayOpen = useTrayOpen();
   const name = projectName(core.project, core.ws);
   let crumb: ReactNode;
@@ -237,7 +280,7 @@ function Titlebar({ dest, core, slot, setSlot, actView, openPalette, toggleAttn,
   return (
     <header className="cl-titlebar" data-tauri-drag-region onDoubleClick={(e) => { if (e.target === e.currentTarget) zoom(); }}>
       {/* En la app nativa, el semáforo es el de macOS (16 pt de margen, 23 pt entre centros). */}
-      {native && mac ? <div className="lights native" data-tauri-drag-region aria-hidden="true" /> : (
+      {native ? <div className={`lights ${mac ? 'native' : 'os-owned'}`} data-tauri-drag-region aria-hidden="true" /> : (
         <div className="lights">
           <button className="l-close" aria-label="Cerrar ventana"><svg viewBox="0 0 8 8"><path d="m2 2 4 4M6 2 2 6" /></svg></button>
           <button className="l-min" aria-label="Minimizar"><svg viewBox="0 0 8 8"><path d="M1.5 4h5" /></svg></button>
@@ -320,9 +363,16 @@ function SoundKey() {
       onPointerDown={() => { hold.current = window.setTimeout(() => { if (on) { cueTest('secreto'); toast('Afinado · la, mi, si'); skip.current = true; } }, 1200); }}
       onPointerUp={() => window.clearTimeout(hold.current)} onPointerLeave={() => window.clearTimeout(hold.current)}
       onClick={() => { if (skip.current) { skip.current = false; return; } const next = !p.mx.sound; setMx({ sound: next }); if (next) { soundInit(); soundVolume(); cue('registro'); } else soundSuspend(); }}>
-      <Icon n={on ? 'wave' : 'wave'} /><span>Sonido</span>
+      <Icon n={on ? 'wave' : 'offline'} /><span>Sonido</span>
     </button>
   );
+}
+
+function JevKey() {
+  const [bar, setBar] = useState<JevStatusbar | null>(null);
+  useEffect(() => { jev.statusbar().then(setBar, () => setBar(null)); }, []);
+  const label = !bar ? 'no configurado' : bar.mode === 'local' ? 'reglas locales' : bar.mode === 'shadow' ? 'en sombra' : 'activo';
+  return <button className="hide-narrow" title="Jev · enrutado de modelos">Jev · {label}</button>;
 }
 
 function Status() {
@@ -334,12 +384,13 @@ function Status() {
       <Quota engine="claude" label="Claude" />
       <Quota engine="codex" label="Codex" />
       <Quota engine="agy" label="Antigravity" />
+      <JevKey />
     </footer>
   );
 }
 
 function Main({ dest, core }: { dest: Dest; core: Core }) {
-  if (dest === 'ajustes') return <Settings running={core.catalog.filter((x) => x.status === 'trabajando').length} />;
+  if (dest === 'ajustes') return <Settings core={core} running={core.catalog.filter((x) => x.status === 'trabajando').length} />;
   return (
     <div className="cl-pending" role="status">
       <h1>{DESTS.find((d) => d[0] === dest)?.[2]}</h1>

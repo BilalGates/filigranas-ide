@@ -1,4 +1,5 @@
 // Monaco se carga solo al abrir el primer archivo o diff (import dinámico
+import { monacoThemeName } from './monacoThemeState';
 // desde monacoLoader.ts), para que el arranque de la app no pague su peso.
 import * as monaco from 'monaco-editor';
 // El worker de diffs debe arrancar también desde el protocolo de assets de Tauri en WKWebView.
@@ -119,6 +120,44 @@ monaco.editor.defineTheme('filigranas-light', {
   },
 });
 
+// Temas de Contraluz: grafito y papel mineral, derivados de sus tokens. Solo se
+// aplican mientras Contraluz está montada (ver contraluz/monacoTheme.ts).
+monaco.editor.defineTheme('contraluz-dark', {
+  base: 'vs-dark', inherit: true,
+  rules: [
+    { token: '', foreground: 'f1efeb' }, { token: 'keyword', foreground: 'c4c1bd', fontStyle: 'bold' },
+    { token: 'string', foreground: 'd6d3ce' }, { token: 'number', foreground: 'f0cb87' },
+    { token: 'comment', foreground: 'a4a19c', fontStyle: 'italic' }, { token: 'type', foreground: 'e5e2dd' },
+    { token: 'delimiter', foreground: 'b0ada8' },
+  ],
+  colors: {
+    'editor.background': '#00000000', 'editor.foreground': '#f1efeb', 'editor.lineHighlightBackground': '#ffffff0d', 'editor.lineHighlightBorder': '#00000000',
+    'editor.selectionBackground': '#3a3b3f', 'editorCursor.foreground': '#f1efeb', 'editorLineNumber.foreground': '#96938e', 'editorLineNumber.activeForeground': '#f1efeb',
+    'editorWidget.background': '#292a2d', 'editorGutter.background': '#00000000', 'diffEditor.insertedLineBackground': '#ffffff10', 'diffEditor.removedLineBackground': '#ffffff06',
+    'diffEditor.insertedTextBackground': '#ffffff1a', 'diffEditor.removedTextBackground': '#ffffff0d', focusBorder: '#00000000',
+  },
+});
+monaco.editor.defineTheme('contraluz-light', {
+  base: 'vs', inherit: true,
+  rules: [
+    { token: '', foreground: '232322' }, { token: 'keyword', foreground: '232322', fontStyle: 'bold' },
+    { token: 'string', foreground: '3f3b35' }, { token: 'number', foreground: '8a5a12' },
+    { token: 'comment', foreground: '6a665f', fontStyle: 'italic' }, { token: 'type', foreground: '3f3b35' },
+    { token: 'delimiter', foreground: '6a665f' },
+  ],
+  colors: {
+    'editor.background': '#00000000', 'editor.foreground': '#232322', 'editor.lineHighlightBackground': '#2323220a', 'editor.lineHighlightBorder': '#00000000',
+    'editor.selectionBackground': '#d9d4cb', 'editorCursor.foreground': '#232322', 'editorLineNumber.foreground': '#8a867f', 'editorLineNumber.activeForeground': '#232322',
+    'editorWidget.background': '#f6f3ee', 'editorGutter.background': '#00000000', 'diffEditor.insertedLineBackground': '#23232210', 'diffEditor.removedLineBackground': '#23232206',
+    'diffEditor.insertedTextBackground': '#2323221a', 'diffEditor.removedTextBackground': '#2323220d', focusBorder: '#00000000',
+  },
+});
+
+/** Cambia el tema de todos los editores abiertos (sin perder modelo, deshacer ni worker). */
+export function applyMonacoTheme() {
+  monaco.editor.setTheme(monacoThemeName());
+}
+
 /** Lenguaje de Monaco a partir del nombre del archivo. */
 export function languageFor(path: string): string {
   const name = path.split(/[\\/]/).pop()?.toLowerCase() ?? '';
@@ -132,7 +171,7 @@ export function languageFor(path: string): string {
 /** Opciones comunes del editor y del diff, con el tema del sistema. */
 export function baseOptions() {
   return {
-    theme: THEME,
+    theme: monacoThemeName(),
     fontFamily: "Iosevka, Menlo, Consolas, monospace",
     fontSize: 12.5,
     lineHeight: 22,

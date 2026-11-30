@@ -2,15 +2,15 @@
    y de los acentos de quien lo contiene. */
 .ap-picker { display: grid; gap: 8px; }
 .ap-options { display: grid; grid-template-columns: repeat(2, minmax(0, 200px)); gap: 12px; }
-.ap-option {
+.ap-picker .ap-option {
   display: grid; gap: 4px; padding: 8px; text-align: left; cursor: pointer;
   background: transparent; color: inherit; font: inherit;
   border: 1px solid color-mix(in srgb, currentColor 16%, transparent); border-radius: 10px;
   transition: border-color .15s ease, background-color .15s ease;
 }
-.ap-option:hover { background: color-mix(in srgb, currentColor 5%, transparent); }
-.ap-option[aria-checked="true"] { border-color: var(--ap-accent, var(--acc, currentColor)); box-shadow: 0 0 0 1px var(--ap-accent, var(--acc, currentColor)) inset; }
-.ap-option:focus-visible { outline: 2px solid var(--ap-accent, var(--acc, currentColor)); outline-offset: 2px; }
+.ap-picker .ap-option:hover { background: color-mix(in srgb, currentColor 5%, transparent); }
+.ap-picker .ap-option[aria-checked="true"] { border-color: var(--ap-accent, var(--acc, currentColor)); box-shadow: 0 0 0 1px var(--ap-accent, var(--acc, currentColor)) inset; }
+.ap-picker .ap-option:focus-visible { outline: 2px solid var(--ap-accent, var(--acc, currentColor)); outline-offset: 2px; }
 .ap-thumb { display: block; border-radius: 7px; overflow: hidden; }
 .ap-thumb svg { display: block; width: 100%; height: auto; }
 .ap-name { font-weight: 600; font-size: 13px; }
@@ -36,3 +36,6 @@
 /* Fila del selector de interfaz en Ajustes de Trama: las miniaturas bajan bajo el texto. */
 .srow.ap-row { flex-wrap: wrap; gap: 10px; }
 .srow.ap-row > div:first-child { flex: 1 1 260px; }
+
+/* Dentro de Contraluz el reset de botones tiene más especificidad: se restituye el relleno de la tarjeta. */
+.cl-root .ap-picker .ap-option { padding: 8px; }

@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { PERMISSION_KEYS } from './permissionKeys';
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { chats, composer as composerApi, type Change, type ChatAttachment, type CItem, type Decision } from './ipc';
 import { acceptResult, assistMessages, canSuggest, ghostKey, isCurrent } from './composerAssist';
 import { useComposerSettings } from './composerStore';
@@ -158,7 +158,11 @@ type LogProps = {
 /** Lista de mensajes que sigue el final salvo que el usuario haya subido. */
 const ACTION = new Set<string | undefined>(['commandExecution', 'dynamicToolCall', 'mcpToolCall']);
 
-export function ConversationLog({ items, asks, agent, project, onDiff, workflow, children, streaming = false }: LogProps) {
+export function ConversationLog({ items: allItems, asks, agent, project, onDiff, workflow, children, streaming = false }: LogProps) {
+  const windowSize = useContext(LogWindowContext);
+  const [extra, setExtra] = useState(0);
+  const hidden = windowSize != null ? Math.max(0, allItems.length - windowSize - extra) : 0;
+  const items = hidden ? allItems.slice(hidden) : allItems;
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
@@ -226,6 +230,7 @@ export function ConversationLog({ items, asks, agent, project, onDiff, workflow,
       }}
     >
       <div className="co-log-inner">
+        {hidden > 0 && <button className="co-btn co-secondary" onClick={() => setExtra((n) => n + 200)}>Mostrar {Math.min(200, hidden)} anteriores ({hidden} sin cargar)</button>}
         {items.map((it, index) => {
           // Las acciones seguidas se agrupan bajo «N acciones», como en el HTML.
           if (ACTION.has(it.type)) {
@@ -278,10 +283,22 @@ export function ConversationObservation({ target, items, agent, project, onDiff 
   );
 }
 
+/**
+ * Piel opcional de mensajes: una interfaz (Contraluz) puede pintar usuario y
+ * agente con su propia gramática. Devolver null deja el renderer común.
+ */
+export type ItemSkinProps = { it: CItem; agent: string; streaming?: boolean; Prose: (p: { text: string; onOpenFlow?: () => void; streaming?: boolean }) => ReactNode };
+/** Ventana de mensajes: con un límite, se pintan solo los últimos y se ofrece cargar los anteriores. Sin valor, todos (Trama). */
+export const LogWindowContext = createContext<number | null>(null);
+export const ItemSkinContext = createContext<((p: ItemSkinProps) => ReactNode | null) | null>(null);
+
 function ItemView({ it, agent, rel, onDiff, onOpenFlow, plan, attached, streaming }: {
   it: CItem; agent: string; rel: (p: string) => string; onDiff: (c: Change) => void;
   onOpenFlow?: () => void; plan?: ReactNode; attached?: boolean; streaming?: boolean;
 }) {
+  const skin = useContext(ItemSkinContext);
+  const custom = skin ? skin({ it, agent, streaming, Prose }) : null;
+  if (custom) return <>{custom}</>;
   switch (it.type) {
     case 'userMessage': {
       const { text, attachments } = userMessageParts(it.content);

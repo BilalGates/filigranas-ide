@@ -4,6 +4,7 @@ import { localMessageId, mergeLateHistory, withoutMessage } from './localMessage
 import { userMessageParts } from './chatAttachments';
 import { useSharedPermissions } from './trama/pendingPermissions';
 import { permissionJournal } from './permissionJournal';
+import { streamJournal } from './streamJournal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { sessions, type AcpOption, type Change, type CItem, type ChatAttachment, type Decision, type DiffTarget, type Session as SessionInfo, type SessionEvent } from './ipc';
@@ -288,7 +289,17 @@ export default function Session({ session, project, hidden, switching, providerS
       replayed.add(String(ask.requestId));
       setPending((p) => p.some((x) => x.requestId === ask.requestId) ? p : [...p, ask]);
     }
-    const unlisten = listen<SessionEvent>('session', ({ payload: { id, msg } }) => {
+    // Reconciliación autoritativa: lo que el núcleo aún espera, aunque el diario no lo viera.
+    let reconciled = true;
+    if (!isCodex) void sessions.pendingPermissions(session.id).then((list) => {
+      if (!reconciled || !Array.isArray(list)) return;
+      for (const msg of list) {
+        const ask = msg.type === 'permission' ? acpAsk(msg) : claudeAsk(msg);
+        replayed.add(String(ask.requestId));
+        setPending((p) => p.some((x) => x.requestId === ask.requestId) ? p : [...p, ask]);
+      }
+    }, () => {});
+    const handleEvent = ({ payload: { id, msg } }: { payload: SessionEvent }) => {
       if (id !== session.id) return;
       if ((msg.type === 'control_request' && replayed.has(String(msg.request_id))) || (msg.type === 'permission' && replayed.has(String(msg.requestId)))) return;
       switch (msg.type) {
@@ -453,8 +464,13 @@ export default function Session({ session, project, hidden, switching, providerS
           setPending([]);
           break;
       }
-    });
+    };
+    // Texto en curso que llegó mientras la conversación no estaba montada (cambio de interfaz).
+    streamJournal.attach(session.id).forEach((msg) => handleEvent({ payload: { id: session.id, msg } }));
+    const unlisten = listen<SessionEvent>('session', handleEvent);
     return () => {
+      streamJournal.detach(session.id);
+      reconciled = false;
       unlisten.then((off) => off());
     };
   }, [session.id, refreshChanges, isClaude, isCodex]);

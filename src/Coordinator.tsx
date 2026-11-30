@@ -75,6 +75,11 @@ export default function Coordinator({ project, hidden, switching, providerSwitch
         setRunning(o.activeTurn);
         // Aprobaciones que llegaron antes de montarse (cambio de interfaz).
         setApprovals(o.threadId ? coordinatorJournal.pending(o.threadId) : []);
+        if (o.threadId) void coordinator.pendingApprovals(o.threadId).then((list) => {
+          if (thread.current !== o.threadId) return;
+          if (!Array.isArray(list)) return;
+          setApprovals((cur) => [...cur, ...list.filter((a) => !cur.some((x) => JSON.stringify(x.requestId) === JSON.stringify(a.requestId)))]);
+        }, () => {});
         setEffort(o.efforts.includes('medium') ? 'medium' : (o.efforts[0] ?? 'medium'));
         setOpening(false);
       },

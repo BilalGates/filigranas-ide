@@ -6,11 +6,18 @@ import { pushOperationalError } from '../trama/notifications';
 import { Icon, PLogo, StateShape, type Shape } from './kit';
 import { projectName, type Core } from './core';
 import { Lens, type Tool } from './Tools';
+import { useAgentsActivity } from '../trama/kit';
+import { pmActivityKey } from '../trama/workspaceContext';
+import { cue } from './sound';
 import Corredera from './Corredera';
+import { resolveLayout, slotMin } from './layout';
+import { ItemSkinProvider } from './ItemSkin';
 
 /** Estado legible de una sesión real (forma de la referencia). */
+import { outcomes } from './outcomes';
 export function sessionShape(s: Session): Shape {
   if (s.paused) return 'pause';
+  if (s.status === 'terminada' || s.status == null) { const o = outcomes.get(s.id); if (o === 'fail') return 'fail'; if (o === 'ok' && s.status === 'terminada') return 'ok'; }
   switch (s.status) {
     case 'trabajando': return 'run';
     case 'esperando': return 'perm';
@@ -21,7 +28,7 @@ export function sessionShape(s: Session): Shape {
 }
 type Group = 'decide' | 'run' | 'pause' | 'fin';
 const PRIO: Record<Group, number> = { decide: 0, run: 1, pause: 2, fin: 3 };
-const groupOf = (st: Shape): Group => st === 'perm' ? 'decide' : st === 'run' ? 'run' : (st === 'pause' || st === 'block') ? 'pause' : 'fin';
+const groupOf = (st: Shape): Group => (st === 'perm' || st === 'fail') ? 'decide' : st === 'run' ? 'run' : (st === 'pause' || st === 'block') ? 'pause' : 'fin';
 const PROVIDER: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', devin: 'Devin' };
 export const providerName = (engine: string) => PROVIDER[engine] ?? engine;
 export const sessionTitle = (s: Session) => s.title || s.name;
@@ -32,6 +39,8 @@ function verb(s: Session): string {
   if (st === 'run') return 'En ejecución';
   if (st === 'pause') return s.paused || 'En pausa';
   if (st === 'done') return 'Terminada';
+  if (st === 'ok') return 'Terminada y verificada';
+  if (st === 'fail') return 'Falló la última ejecución · requiere tu atención';
   return s.task ? s.task : 'Inactiva';
 }
 
@@ -39,10 +48,10 @@ const PM_KEY = 'filigranas.pm';
 const pmEnabled = (project: string) => { try { return (JSON.parse(localStorage.getItem(PM_KEY) ?? '[]') as string[]).includes(project); } catch { return false; } };
 
 export type Slot = 'hilos' | 'lente' | null;
-type Props = { core: Core; slot: Slot; setSlot: (v: Slot) => void; tool: Tool; setTool: (t: Tool) => void; tray: ReactNode };
+type Props = { width: number; explorerW: number; goActivity: () => void; core: Core; slot: Slot; setSlot: (v: Slot) => void; tool: Tool; setTool: (t: Tool) => void; tray: ReactNode };
 
 /** Workbench: conversación real, Hilos de trabajo y bandeja de terminales. */
-export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: Props) {
+export default function Workbench({ width, explorerW, goActivity, core, slot, setSlot, tool, setTool, tray }: Props) {
   const { project, selection } = core;
   // Conversaciones visitadas: siguen montadas (ocultas) para no perder el flujo en curso.
   const [visited, setVisited] = useState<string[]>([]);
@@ -53,21 +62,40 @@ export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: 
   useEffect(() => { setVisited((v) => v.filter((k) => k.startsWith('pm:') ? core.paths.includes(k.slice(3)) : byKey.has(k))); }, [byKey, core.paths]);
 
   const surface = useRef<HTMLDivElement>(null);
+  const [slotW, setSlotW] = useState<number | null>(null);
+  const L = resolveLayout({ width, explorerW, hasExplorer: true, slot, slotW });
+  const dragDivider = (e: React.PointerEvent) => {
+    e.preventDefault(); const startX = e.clientX; const start = L.slotW;
+    const move = (ev: PointerEvent) => setSlotW(Math.max(slotMin(slot ?? 'hilos'), start - (ev.clientX - startX)));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  };
+  const keyDivider = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); setSlotW(L.slotW + 24); } else if (e.key === 'ArrowRight') { e.preventDefault(); setSlotW(Math.max(slotMin(slot ?? 'hilos'), L.slotW - 24)); } else if (e.key === 'Home') { e.preventDefault(); setSlotW(null); }
+  };
+  // Plan, equipo y solicitudes delegadas del PM: los mismos del núcleo, con acciones de Contraluz.
+  const workflowFor = (target: string) => ({
+    sessions: core.catalog.filter((x) => x.project === target),
+    onOpenFlow: () => goActivity(),
+    onSession: (id: number) => core.select({ kind: 'session', sessionId: id, project: target }),
+    onObserve: (id: number) => { core.select({ kind: 'session', sessionId: id, project: target }); setTool('observar'); setSlot('lente'); },
+  });
   const head = <ThreadHead core={core} />;
   const conversations = visited.map((k) => {
     const shown = k === key;
     if (k.startsWith('pm:')) {
       const pmPath = k.slice(3);
       const pmSess = core.pmClaude[pmPath] ?? null;
-      if (pmSess) return <div key={k} className="cl-convo" hidden={!shown}><SessionView session={pmSess} project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}} manager={{ task: null, clearTask: () => {} }} /></div>;
-      if (!pmEnabled(pmPath)) return shown ? <PmWelcome key={k} core={core} /> : null;
-      return <div key={k} className="cl-convo" hidden={!shown}><Coordinator project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} task={null} onClearTask={() => {}} onModel={() => {}} /></div>;
+      if (pmSess) return <div key={k} className="cl-convo" hidden={!shown}><SessionView session={pmSess} project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}} workflow={workflowFor(pmPath)} manager={{ task: null, clearTask: () => {} }} /></div>;
+      // La identidad del PM la da el catálogo (Claude o Codex existente), no un indicador local.
+      if (!core.pmCodex.has(pmPath) && !pmEnabled(pmPath)) return shown ? <PmWelcome key={k} core={core} /> : null;
+      return <div key={k} className="cl-convo" hidden={!shown}><Coordinator project={pmPath} hidden={!shown} switching={false} onDiff={() => {}} task={null} onClearTask={() => {}} onModel={() => {}} workflow={workflowFor(pmPath)} /></div>;
     }
     const s = byKey.get(k);
     if (!s) return null;
     return (
       <div key={k} className="cl-convo" hidden={!shown}>
-        <SessionView session={s} project={s.project} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}}
+        <SessionView session={s} project={s.project} hidden={!shown} switching={false} onDiff={() => {}} onModel={() => {}} workflow={workflowFor(s.project)}
           parentPermissionScope={s.parentSession != null ? (s.parentSession === core.pmClaude[s.project]?.id ? `pm:${s.project}` : String(s.parentSession)) : undefined} />
       </div>
     );
@@ -76,12 +104,17 @@ export default function Workbench({ core, slot, setSlot, tool, setTool, tray }: 
   return (
     <div className="wb">
         <div className="wb-top">
-          <div className="surface" id="surface" ref={surface} style={{ position: 'relative' }}>
-            {project ? <>{head}{conversations}<Corredera host={surface} /></> : <div className="cl-empty cl-center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
-          </div>
+          {L.mode !== 'object' && <div className="surface" id="surface" ref={surface} style={{ position: 'relative' }}>
+            {project ? <ItemSkinProvider>{head}{conversations}<Corredera host={surface} /></ItemSkinProvider> : <div className="cl-empty cl-center" style={{ flex: 1 }}><h3>Aún no hay proyectos.</h3></div>}
+          </div>}
+          {L.mode === 'object' && <div className="surface" id="surface" ref={surface} hidden style={{ position: 'relative' }}>
+            {project && <ItemSkinProvider>{head}{conversations}</ItemSkinProvider>}
+          </div>}
           {slot && <>
-            <div className="divider" role="separator" aria-orientation="vertical" aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} />
-            <div className={`lens slot s-${slot}`} style={{ width: slot === 'hilos' ? 312 : 'min(46%, 620px)', flex: 'none' }} id="lens">
+            {L.mode === 'parallel' && <div className="divider" role="separator" tabIndex={0} aria-orientation="vertical" aria-valuenow={L.slotW} aria-valuemin={slotMin(slot)}
+              aria-label={`Dividir conversación y ${slot === 'hilos' ? 'Hilos' : 'herramienta'}`} onPointerDown={dragDivider} onKeyDown={keyDivider} onDoubleClick={() => setSlotW(null)} />}
+            <div className={`lens slot s-${slot} ${L.mode === 'object' ? 'object' : ''} ${slot === 'lente' ? 'anim-in' : ''}`} style={L.mode === 'object' ? { flex: 1 } : { width: L.slotW, flex: 'none' }} id="lens">
+              {L.mode === 'object' && <div className="return-bar"><button className="cl-btn cl-sm cl-ghost" onClick={() => setSlot(null)}><Icon n="chevl" /> Volver a la conversación</button></div>}
               {slot === 'hilos' ? <Hilos core={core} close={() => setSlot(null)} /> : <Lens core={core} tool={tool} setTool={setTool} close={() => setSlot(null)} />}
             </div>
           </>}
@@ -174,6 +207,8 @@ export function SessionTree({ core }: { core: Core }) {
     );
   };
   const pmOn = sel?.kind === 'pm';
+  const activity = useAgentsActivity();
+  const pmAct = core.project ? activity[pmActivityKey(core.project)] : null;
   return (
     <>
       <div className="exp-head">
@@ -182,7 +217,7 @@ export function SessionTree({ core }: { core: Core }) {
       </div>
       <div className="exp-scroll" role="tree" aria-label={`Sesiones de ${projectName(core.project, core.ws)}`}>
         <div className={`cl-row ${pmOn ? 'cl-sel' : ''}`} role="treeitem" tabIndex={0} aria-selected={pmOn} onClick={() => core.project && core.select({ kind: 'pm', project: core.project })}>
-          <Icon n="person" /><span className="lbl">Project Manager</span>
+          <Icon n="person" /><span className="lbl">Project Manager</span>{pmAct && <StateShape st={pmAct === 'permiso' ? 'perm' : 'run'} />}
         </div>
         <div className="exp-sect">Sesiones <span className="cl-num">{list.length}</span></div>
         {roots.length ? roots.flatMap((s) => [row(s, 0), ...list.filter((c) => c.parentSession === s.id).map((c) => row(c, 1))])
@@ -200,9 +235,9 @@ export function ProjectSwitch({ core }: { core: Core }) {
         <Iso /><span>{projectName(core.project, core.ws)}</span><Icon n="chevd" />
       </button>
       {open && (
-        <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 34, left: 0, zIndex: 20, minWidth: 220 }} onMouseLeave={() => setOpen(false)}>
+        <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 34, left: 0, zIndex: 20, minWidth: 220 }} onMouseLeave={() => setOpen(false)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}>
           {core.projects.map((p) => (
-            <button key={p.path} role="menuitem" className={p.path === core.project ? 'cl-on' : ''} onClick={() => { core.selectProject(p.path); setOpen(false); }}>{p.name}</button>
+            <button key={p.path} role="menuitem" className={`mi ${p.path === core.project ? 'cl-act' : ''}`} onClick={() => { core.selectProject(p.path); setOpen(false); }}>{p.name}</button>
           ))}
         </div>
       )}
@@ -218,6 +253,19 @@ export const Iso = () => (
 
 /** Hilos: trabajo paralelo del proyecto, agrupado por lo que pide de ti. */
 function Hilos({ core, close }: { core: Core; close: () => void }) {
+  const [compose, setCompose] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [agent, setAgent] = useState<'claude' | 'codex' | 'agy'>('claude');
+  const [busy, setBusy] = useState(false);
+  // Encargo paralelo: crea la sesión y envía el encargo escrito; el hilo activo no cambia.
+  const launch = () => {
+    if (!core.project || !draft.trim() || busy) return;
+    setBusy(true);
+    sessionsApi.create(core.project, agent).then((n) => {
+      if (n.notice) pushOperationalError(n.notice);
+      return sessionsApi.send(n.id, draft.trim(), null, null, [], n.engine).then(() => { setDraft(''); setCompose(false); core.refreshCatalog(); cue('delegar', { key: `delegar:${n.id}` }); });
+    }).catch((e) => pushOperationalError(String(e))).finally(() => setBusy(false));
+  };
   const [open, setOpen] = useState<Record<number, boolean>>({});
   const [finOpen, setFinOpen] = useState(false);
   const [pending, setPending] = useState<Record<number, boolean>>({});
@@ -255,6 +303,17 @@ function Hilos({ core, close }: { core: Core; close: () => void }) {
           {isOpen && (
             <div className="hr-exp">
               {r.task && <p>{r.task}</p>}
+              {family(r).flatMap((x) => core.links.get(x.id) ?? []).length > 0 && (
+                <div className="hr-res">
+                  {family(r).flatMap((x) => core.links.get(x.id) ?? []).map((l) => (
+                    <span key={l.task} style={{ display: 'contents' }}>
+                      <span className="obj-chip" title={l.title}><Icon n="list" /> T-{l.task} · {l.title.slice(0, 32)}</span>
+                      {l.pulls.map((p) => <a key={p.number} className="pr-chip" href={p.url} target="_blank" rel="noreferrer noopener"><Icon n="pr" /> PR #{p.number} · {p.state.toLowerCase()}</a>)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {r.branch && <div className="hr-res"><span className="pr-chip dim"><Icon n="branch" /> {r.branch}{family(r).some((x) => (core.links.get(x.id) ?? []).some((l) => l.pulls.length)) ? '' : ' · sin PR'}</span></div>}
               {kids.length > 0 && <div className="hkids">{kids.map((c) => (
                 <div key={c.id} className="hk"><svg className="hk-line" viewBox="0 0 14 24" aria-hidden="true"><path d="M2 0v8c0 4 3 6 8 6" /></svg><StateShape st={sessionShape(c)} />
                   <button className="hk-t" onClick={() => enter(c)}>{sessionTitle(c)}</button><span className="hk-v">{verb(c)}</span>
@@ -290,10 +349,24 @@ function Hilos({ core, close }: { core: Core; close: () => void }) {
     <div className="hilos" id="hilos">
       <div className="h-head">
         <div className="h-title"><h2>Hilos</h2><span className="h-sum">{groups.decide.length ? <><b>{count.decide}</b> · </> : null}{count.run}</span></div>
-        <NewSessionButton core={core} />
+        <button className="ib" aria-label="Nuevo hilo" title="Nuevo hilo" onClick={() => setCompose(!compose)}><Icon n="plus" /></button>
         <button className="ib" aria-label="Cerrar Hilos" title="Cerrar · ⌘⇧H" onClick={close}><Icon n="x" /></button>
       </div>
       <div className="h-body" id="hilos-body">
+        {compose && (
+          <form className="hnew" onSubmit={(e) => { e.preventDefault(); launch(); }}>
+            <label className="cl-sr" htmlFor="hilonew">Describe el nuevo encargo</label>
+            <textarea id="hilonew" rows={2} value={draft} autoFocus onChange={(e) => setDraft(e.currentTarget.value)} placeholder={`Describe el encargo. Empieza en ${projectName(core.project, core.ws)} sin cambiar de conversación.`} />
+            <div className="hnew-b">
+              <div className="cl-seg cl-sm" role="radiogroup" aria-label="Agente">
+                {([['claude', 'Claude'], ['codex', 'Codex'], ['agy', 'Antigravity']] as const).map(([k, l]) => <button type="button" key={k} role="radio" aria-checked={agent === k} className={agent === k ? 'cl-on' : ''} onClick={() => setAgent(k)}>{l}</button>)}
+              </div>
+              <span className="cl-grow" />
+              <button type="button" className="cl-btn cl-sm cl-ghost" onClick={() => setCompose(false)}>Cancelar</button>
+              <button className="cl-btn cl-sm cl-primary" disabled={!draft.trim() || busy}>Empezar</button>
+            </div>
+          </form>
+        )}
         {!roots.length && (
           <div className="h-empty"><h3>Ningún hilo en {projectName(core.project, core.ws)}</h3>
             <p>Un hilo es un encargo con su propia conversación. Los demás siguen trabajando mientras empiezas otro.</p>

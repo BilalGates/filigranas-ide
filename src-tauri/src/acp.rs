@@ -120,6 +120,14 @@ type Slot = Arc<Mutex<Option<Proc>>>;
 /// Clave «sesión:id» → (sesión, id JSON de la petición, opciones).
 type Pending = Arc<Mutex<HashMap<String, (i64, Value, Value)>>>;
 
+/// Eventos de permiso pendientes de una sesión, ordenados por clave. El tercer
+/// elemento guarda `{ options, event }`.
+fn live_events(pending: &HashMap<String, (i64, Value, Value)>, session: i64) -> Vec<Value> {
+    let mut out: Vec<(&String, Value)> = pending.iter().filter(|(_, (sid, _, _))| *sid == session).map(|(k, (_, _, v))| (k, v["event"].clone())).filter(|(_, e)| !e.is_null()).collect();
+    out.sort_by(|a, b| a.0.cmp(b.0));
+    out.into_iter().map(|(_, e)| e).collect()
+}
+
 #[derive(Default)]
 pub struct Acp {
     procs: Mutex<HashMap<i64, Slot>>,
@@ -183,6 +191,11 @@ impl Acp {
         drop(procs);
         drop(idle);
         if busy >= limit { Err("Antigravity alcanzó su límite de procesos activos; espera a que termine una ejecución".into()) } else { Ok(()) }
+    }
+
+    /// Eventos `permission` sin contestar de una sesión, como los vio la interfaz.
+    pub fn pending_events(&self, id: i64) -> Vec<Value> {
+        self.pending.lock().map(|p| live_events(&p, id)).unwrap_or_default()
     }
 
     /// Permisos sin contestar de una sesión.
@@ -304,15 +317,17 @@ impl Acp {
                         }
                     }
                     let key = format!("{id}:{rid}");
-                    if let Ok(mut p) = pending.lock() {
-                        p.insert(key.clone(), (id, rid, params["options"].clone()));
-                    }
                     crate::runs::on_active(&tracker_handle, id, |conn, run| crate::runs::phase(conn, run, "waiting_approval"));
                     let (origin, reason) = match decision {
                         crate::autoapprove::PolicyDecision::Ask { origin, reason } => (origin, reason),
                         _ => ("CLI / proveedor", Some("El proveedor no ofrece aprobación puntual compatible con la política.".into())),
                     };
-                    on_emit(json!({ "type": "permission", "requestId": key, "toolCall": params["toolCall"], "options": params["options"], "origin": origin, "reason": reason }));
+                    let event = json!({ "type": "permission", "requestId": key, "toolCall": params["toolCall"], "options": params["options"], "origin": origin, "reason": reason });
+                    // Se guarda también el evento tal y como lo vio la interfaz, para rehidratarla (ver `pending_events`).
+                    if let Ok(mut p) = pending.lock() {
+                        p.insert(key.clone(), (id, rid, json!({ "options": params["options"], "event": event })));
+                    }
+                    on_emit(event);
                 }
                 Incoming::Closed => {
                     if let Ok(mut p) = pending.lock() {
@@ -574,7 +589,7 @@ impl Acp {
         let slot = self.slot(id)?;
         let guard = slot.lock().map_err(err)?;
         let p = guard.as_ref().ok_or("la sesión ya no está en marcha")?;
-        let outcome = match pick_option(&options, decision) {
+        let outcome = match pick_option(&options["options"], decision) {
             Some(option) => json!({ "outcome": "selected", "optionId": option }),
             None => json!({ "outcome": "cancelled" }),
         };
@@ -690,6 +705,20 @@ pub fn last_result(conn: &rusqlite::Connection, id: i64) -> CmdResult<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn live_events_returns_the_permission_event_each_ui_saw_for_that_session() {
+        let mut pending: HashMap<String, (i64, Value, Value)> = HashMap::new();
+        let ev = |k: &str| json!({ "type": "permission", "requestId": k, "toolCall": { "kind": "execute" } });
+        pending.insert("7:1".into(), (7, json!(1), json!({ "options": [], "event": ev("7:1") })));
+        pending.insert("7:2".into(), (7, json!(2), json!({ "options": [], "event": ev("7:2") })));
+        pending.insert("8:1".into(), (8, json!(1), json!({ "options": [], "event": ev("8:1") })));
+        // Una entrada sin evento (formato antiguo) no se ofrece.
+        pending.insert("7:3".into(), (7, json!(3), json!([])));
+        let list = live_events(&pending, 7);
+        assert_eq!(list.iter().map(|e| e["requestId"].as_str().unwrap()).collect::<Vec<_>>(), vec!["7:1", "7:2"]);
+        assert!(live_events(&pending, 99).is_empty());
+    }
+
     use super::*;
 
     #[test]

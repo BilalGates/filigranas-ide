@@ -12,6 +12,7 @@ import { arrancarModelo } from './puente/modelo';
 import { montarWorkbench } from './puente/workbench';
 import { cargarInicio, montarInicio } from './puente/inicio';
 import { montarProveedores } from './puente/proveedores';
+import { montarProyectos } from './puente/proyectos';
 import { startCoordinatorJournal, startPermissionJournal } from './permissionJournal';
 import { montarEnlaces } from './puente/enlaces';
 
@@ -29,6 +30,7 @@ async function arrancar() {
   montarWorkbench();
   montarInicio();
   montarProveedores();
+  montarProyectos();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

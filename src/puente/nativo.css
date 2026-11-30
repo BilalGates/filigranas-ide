@@ -1,0 +1,20 @@
+/*
+ * Adaptaciones del marco nativo. Solo se aplican dentro de la app
+ * (html[data-native]); en el navegador y en la prueba de fidelidad la página
+ * es exactamente el Artifact. No redefine nada del diseño: solo cambia lo que
+ * en el Artifact es un dibujo de la ventana y en la app es la ventana real.
+ */
+
+/* El escritorio de papel queda tapado por la ventana ampliada; no se dibuja. */
+html[data-native] #desk { display: none; }
+
+/*
+ * macOS: el semáforo es el nativo. Se conserva el hueco del dibujado y se
+ * ensancha hasta cubrir el grupo nativo según la norma del semáforo
+ * (x 16, 14 pt de diámetro, 23 pt entre centros: termina en 76 pt; la barra
+ * empieza a 18 pt).
+ */
+html[data-native][data-platform="mac"] .titlebar .lights { visibility: hidden; width: 58px; }
+
+/* Windows y Linux: sin semáforo; los botones de ventana van a la derecha (fase 7). */
+html[data-native]:not([data-platform="mac"]) .titlebar .lights { display: none; }

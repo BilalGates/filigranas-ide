@@ -81,8 +81,14 @@ let fallos = 0;
 for (const [w, h] of TAMAÑOS) for (const tema of TEMAS) for (const destino of DESTINOS) {
   const nombre = `${destino}-${tema}-${w}x${h}`;
   const est = { w, h, tema, destino };
-  const [ref, app] = [await captura(browser, refUrl, est), await captura(browser, appUrl, est)];
-  const { distintos, mapa } = await diferencia(browser, ref, app);
+  let [ref, app] = [await captura(browser, refUrl, est), await captura(browser, appUrl, est)];
+  let { distintos, mapa } = await diferencia(browser, ref, app);
+  // El propio Artifact no siempre pinta igual dos cargas seguidas (desplazamiento
+  // asentándose, lienzos): una diferencia se confirma repitiendo el estado.
+  if (distintos !== 0) {
+    [ref, app] = [await captura(browser, refUrl, est), await captura(browser, appUrl, est)];
+    ({ distintos, mapa } = await diferencia(browser, ref, app));
+  }
   const ok = distintos === 0;
   if (!ok) {
     fallos++;

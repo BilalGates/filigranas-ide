@@ -1,0 +1,30 @@
+// Ámbito global del Artifact (public/contraluz/especimen.js).
+//
+// El guion del Artifact es un script clásico: sus `const` viven en el entorno
+// léxico global y sus `function` son propiedades de `window`. El puente los lee
+// por nombre y sustituye funciones y acciones sin editar el guion, así el
+// marcado y el CSS siguen siendo los del Artifact.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export {};
+
+declare global {
+  /** Estado de la interfaz del Artifact. */
+  const S: any;
+  /** Acciones por `data-act`. Se pueden sustituir entradas. */
+  const ACT: Record<string, (el: HTMLElement, e?: Event) => void>;
+  const PROJECTS: any[];
+  const PROVIDERS: Record<string, any>;
+  const DEST_ORDER: string[];
+  function render(): void;
+  function go(dest: string, opts?: Record<string, unknown>): void;
+  function toast(text: string, opts?: Record<string, unknown>): void;
+  function esc(s: unknown): string;
+  function applyTheme(): void;
+  function effTheme(): 'light' | 'dark';
+  function drawDesk(): void;
+
+  interface Window {
+    /** Funciones del Artifact que el puente sustituye. */
+    [nombre: string]: any;
+  }
+}

@@ -19,6 +19,8 @@ declare global {
   function go(dest: string, opts?: Record<string, unknown>): void;
   function toast(text: string, opts?: Record<string, unknown>): void;
   function esc(s: unknown): string;
+  function icon(nombre: string, clase?: string): string;
+  const EGG: { sends: Record<string, number>; [k: string]: any };
   function applyTheme(): void;
   function effTheme(): 'light' | 'dark';
   function drawDesk(): void;

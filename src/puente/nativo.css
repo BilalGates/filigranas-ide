@@ -18,3 +18,6 @@ html[data-native][data-platform="mac"] .titlebar .lights { visibility: hidden; w
 
 /* Windows y Linux: sin semáforo; los botones de ventana van a la derecha (fase 7). */
 html[data-native]:not([data-platform="mac"]) .titlebar .lights { display: none; }
+
+/* Mientras llegan los datos reales no se enseñan los de ejemplo del Artifact. */
+html[data-cargando] #app { visibility: hidden; }

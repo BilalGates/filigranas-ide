@@ -5,6 +5,7 @@
 // «ampliada» del propio Artifact), el semáforo es el de macOS y los botones
 // de ventana actúan sobre la ventana real.
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { alPintar } from './ciclo';
 
 export function montarMarco(plataforma: string) {
   const win = getCurrentWindow();
@@ -17,12 +18,10 @@ export function montarMarco(plataforma: string) {
   // Cerrar pasa por el flujo del Artifact (cambios sin guardar); cuando el
   // Artifact da la ventana por cerrada, se cierra la real. El núcleo decide
   // después si hay trabajo en curso que proteger.
-  const pintar = window.render;
-  window.render = function render() {
+  alPintar(() => {
     if (S.closed) { S.closed = false; void win.close(); }
     S.zoomed = true;
-    return pintar();
-  };
+  });
 
   // Arrastrar la ventana desde la barra de título y ampliarla con doble clic,
   // salvo sobre controles.

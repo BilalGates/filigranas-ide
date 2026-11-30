@@ -1,0 +1,272 @@
+// Workbench con el núcleo: la conversación de la sesión elegida, sus
+// permisos y el envío de mensajes. El documento de trabajo, el compositor y
+// las tarjetas de permiso son los del Artifact; aquí solo se les dan datos
+// reales (S.threads, S.streams, S.perms) y se sustituyen las acciones
+// simuladas (send, stopStream, permallow…) por órdenes al núcleo.
+import type { CItem, Decision } from '../ipc';
+import { sessions as sesionesApi } from '../ipc';
+import { Conversacion, type Pendiente } from '../nucleo/conversacion';
+import { partesDeMarkdown } from '../nucleo/markdown';
+import { alPintar, pintarPronto } from './ciclo';
+import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, sesionCore } from './modelo';
+
+const convs = new Map<string, Conversacion>();
+/** Permisos ya contestados, para que sigan en el documento donde llegaron. */
+const resueltos = new Map<string, { sid: string; llegada: number; p: any }>();
+
+// ── CItem → bloques del documento ──────────────────────────────────────
+
+type Fila = [string, string, string, string];
+const VERBO_N: Record<string, [string, string]> = {
+  Leyó: ['archivo', 'archivos'], Buscó: ['patrón', 'patrones'], Ejecutó: ['comando', 'comandos'],
+  Modificó: ['archivo', 'archivos'], Eliminó: ['archivo', 'archivos'], Consultó: ['página', 'páginas'], Usó: ['herramienta', 'herramientas'],
+};
+
+function filaHerramienta(it: CItem): Fila[] {
+  if (it.type === 'commandExecution') return [['term', 'Ejecutó', it.command ?? '', '']];
+  if (it.type === 'fileChange') return (it.changes ?? []).map((c) => [c.kind?.type === 'delete' ? 'edit' : 'edit', c.kind?.type === 'delete' ? 'Eliminó' : 'Modificó', c.path, '']);
+  if (it.type === 'reasoning') return [['file', 'Pensó', (it.summary?.[0] ?? '').replace(/\s+/g, ' ').slice(0, 140), '']];
+  const server = it.server ?? '';
+  const tool = it.tool ?? '';
+  const objeto = tool.startsWith(server + ' ') ? tool.slice(server.length + 1) : tool;
+  if (['Read', 'NotebookRead', 'LS'].includes(server)) return [['file', 'Leyó', objeto, '']];
+  if (['Grep', 'Glob', 'ToolSearch'].includes(server)) return [['search', 'Buscó', objeto, '']];
+  if (['WebFetch', 'WebSearch'].includes(server)) return [['search', 'Consultó', objeto, '']];
+  return [['file', 'Usó', tool, '']];
+}
+
+function resumen(filas: Fila[]): string {
+  const orden: string[] = []; const n: Record<string, number> = {};
+  for (const [, v] of filas) { if (!(v in n)) { orden.push(v); n[v] = 0; } n[v]++; }
+  const s = orden.map((v, i) => {
+    const pal = VERBO_N[v]; const verbo = i ? v.toLowerCase() : v;
+    return pal ? `${verbo} ${n[v]} ${n[v] === 1 ? pal[0] : pal[1]}` : verbo;
+  }).join(' · ');
+  return s;
+}
+
+function bloques(sid: string, c: Conversacion): any[] {
+  const s = S.sessions[sid]; const e = c.e;
+  const cwd = s?.wt ?? (PROJECTS.find((p) => p.id === s?.project)?.name ?? '');
+  const out: { t: number; b: any }[] = [];
+  let turno: any = null; let herramientas: any = null; let tTurno = 0;
+  const cerrar = () => { turno = null; herramientas = null; };
+  e.items.forEach((it, idx) => {
+    const t = e.horas[it.id] ?? 0;
+    if (it.type === 'userMessage') {
+      cerrar();
+      const texto = (it.content ?? []).map((x) => x.text ?? '').join('\n');
+      const envio = e.envios[it.id];
+      out.push({ t, b: { t: 'user', time: t ? hhmm(t) : '', text: texto, att: [], status: envio, received: !envio && !it.id.startsWith('h'), localId: it.id } });
+      return;
+    }
+    if (!turno) {
+      tTurno = t || tTurno;
+      turno = { t: 'agent', time: tTurno ? hhmm(tTurno) : '', who: sid, parts: [] };
+      out.push({ t: tTurno, b: turno });
+    }
+    if (it.type === 'agentMessage') { herramientas = null; turno.parts.push(...partesDeMarkdown(it.text ?? '')); return; }
+    if (it.type === 'plan') {
+      herramientas = null;
+      const lineas = (it.text ?? '').split('\n').filter(Boolean).map((l) => `<li>${esc(l)}</li>`).join('');
+      turno.parts.push({ p: `<ul>${lineas}</ul>` });
+      return;
+    }
+    if (!herramientas) { herramientas = { tools: { sum: '', items: [], blocks: [], running: false } }; turno.parts.push(herramientas); }
+    const tl = herramientas.tools;
+    tl.items.push(...filaHerramienta(it));
+    if (it.status === 'inProgress') tl.running = true;
+    if (it.type === 'commandExecution') tl.blocks.push({ cmd: it.command ?? '', cwd, exit: it.exitCode ?? null, dur: '', out: it.aggregatedOutput ?? '' });
+    tl.sum = resumen(tl.items);
+    void idx;
+  });
+  // Permisos: pendientes al final; contestados en su sitio por hora de llegada.
+  for (const [pid, r] of resueltos) if (r.sid === sid) out.push({ t: r.llegada, b: { t: 'perm', id: pid } });
+  out.sort((a, b) => (a.t && b.t ? a.t - b.t : 0));
+  for (const p of e.pendientes) out.push({ t: p.llegada, b: { t: 'perm', id: permId(p) } });
+  const lista = out.map((x) => x.b);
+  const ultimo = [...lista].reverse().find((b) => b.t === 'agent');
+  if (ultimo && e.enMarcha) ultimo.streaming = true;
+  if (e.error) lista.push({ t: 'event', time: '', text: e.error });
+  if (e.pausa) lista.push({ t: 'event', time: '', text: `En pausa: ${e.pausa}` });
+  return lista;
+}
+
+const permId = (p: Pendiente) => `q${p.requestId.replace(/[^\w-]/g, '')}`;
+
+function permisoDelArtifact(sid: string, c: Conversacion, p: Pendiente) {
+  const s = S.sessions[sid]; const pr = PROJECTS.find((x) => x.id === s.project);
+  const proveedor = PROVIDERS[s.provider]?.name ?? s.provider;
+  const modelo = (PROVIDERS[s.provider]?.models ?? []).find((m: any) => m.id === s.model)?.n;
+  const previo = S.perms[permId(p)];
+  return {
+    ...(previo ?? {}), id: permId(p), session: sid, requestId: p.requestId, conv: c.id,
+    verb: p.titulo, agent: modelo ? `${proveedor} · ${modelo}` : proveedor, proveedor, titulo: s.title, project: pr?.name ?? '',
+    branch: s.branch ?? pr?.branch ?? '—', wt: s.wt ?? 'carpeta del proyecto',
+    files: p.archivos?.length ? p.archivos : p.comando ? [p.comando] : p.detalle ? [p.detalle] : [], esComando: !!p.comando,
+    scope: 'Solo esta ejecución', consequence: p.motivo ?? (p.comando ? 'Ejecuta el comando en la carpeta de la sesión.' : p.archivos?.length ? `Escribe en ${s.wt ?? 'la carpeta del proyecto'}. No hace commit ni push.` : 'Usa la herramienta con el permiso de la sesión.'),
+    diff: [], modo: s.mode, state: p.estado, scopeSel: previo?.scopeSel ?? 'once', llegada: p.llegada,
+  };
+}
+
+function volcar(sid: string, c: Conversacion) {
+  const s = S.sessions[sid]; if (!s) return;
+  for (const p of c.e.pendientes) S.perms[permId(p)] = permisoDelArtifact(sid, c, p);
+  S.threads[sid] = bloques(sid, c);
+  if (c.e.enMarcha) S.streams[sid] = { turn: [...S.threads[sid]].reverse().find((b: any) => b.t === 'agent') ?? {} };
+  else delete S.streams[sid];
+  const ultimaHora = Math.max(0, ...Object.values(c.e.horas));
+  if (ultimaHora) s.last = hhmm(ultimaHora);
+  if (c.e.pendientes.length) s.state = 'perm';
+  else if (c.e.enMarcha) s.state = 'run';
+  else if (s.state === 'perm' || s.state === 'run') s.state = 'idle';
+  if (S.session !== sid && S.dest === 'workbench') S.unread[sid] = true;
+}
+
+// ── Montaje de la conversación de la sesión visible ─────────────────────
+
+let montando: string | null = null;
+async function asegurar(sid: string | null) {
+  if (!sid || convs.has(sid) || montando === sid || sid.startsWith('n')) return;
+  montando = sid;
+  try {
+    let core = sesionCore(sid);
+    if (!core && esPm(sid)) core = await pmDe(sid.slice(3));
+    if (!core) {
+      if (esPm(sid) && S.sessions[sid]?.provider === 'codex') S.threads[sid] = [{ t: 'event', time: '', text: 'El Project Manager de Codex aún no está conectado a esta interfaz.' }];
+      return;
+    }
+    const c = new Conversacion(core, (x) => { volcar(sid, x); pintarPronto(); }, () => void recargarCatalogo().catch(() => {}));
+    convs.set(sid, c);
+    S.sessions[sid].historyError = 'loading';
+    pintarPronto();
+    await c.montar();
+    S.sessions[sid].historyError = c.e.error && !c.e.items.length ? true : undefined;
+    volcar(sid, c);
+    pintarPronto();
+  } finally { montando = null; }
+}
+
+const conv = (sid: string | null | undefined) => (sid ? convs.get(sid) ?? null : null);
+
+// ── Acciones del Artifact sustituidas ──────────────────────────────────
+
+/** Una sesión nueva del Artifact ('n…') se crea en el núcleo al enviar. */
+async function crearReal(sid: string): Promise<string | null> {
+  const s = S.sessions[sid]; const ruta = M.ruta.get(s.project); if (!ruta) return null;
+  const engine = s.provider === 'antigravity' ? 'agy' : s.provider;
+  const creada = await sesionesApi.create(ruta, engine);
+  if (creada.notice) toast(creada.notice);
+  await recargarCatalogo();
+  const nuevo = idSesion(creada.id);
+  S.drafts[nuevo] = S.drafts[sid]; delete S.sessions[sid];
+  S.session = nuevo; S.lastSession[s.project] = nuevo;
+  await asegurar(nuevo);
+  return nuevo;
+}
+
+const ESFUERZO: Record<string, string> = { Bajo: 'low', Medio: 'medium', Alto: 'high', Máximo: 'max' };
+
+export function montarWorkbench() {
+  alPintar(() => { if (S.dest === 'workbench') void asegurar(S.session); });
+
+  window.send = async function send() {
+    let sid: string | null = S.session; const s = sid ? S.sessions[sid] : null; if (!s || !sid) return;
+    const texto = String(S.drafts[sid] ?? '').trim(); if (!texto) return;
+    S.drafts[sid] = ''; S.chipsBy[sid] = []; S.sugg[sid] = null; S.improve[sid] = null; S.sendErr[sid] = false;
+    S.scroll['thread-' + sid] = 1e9; (S.tail = S.tail || {})[sid] = true;
+    EGG.sends[sid] = (EGG.sends[sid] || 0) + 1;
+    if (EGG.sends[sid] === 10) setTimeout(() => toast('Décima pasada en esta sesión · el tejido ya se sostiene solo'), 700);
+    if (sid.startsWith('n')) {
+      const borrador = sid;
+      try { sid = await crearReal(borrador); } catch (err) { S.drafts[borrador] = texto; S.sendErr[borrador] = true; toast(`No se pudo crear la sesión: ${err}`); render(); return; }
+      if (!sid) return;
+    }
+    let c = conv(sid);
+    if (!c) { await asegurar(sid); c = conv(sid); }
+    if (!c) { S.drafts[sid] = texto; S.sendErr[sid] = true; render(); return; }
+    await c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null);
+    if (c.e.error) S.sendErr[sid] = true;
+  };
+
+  window.stopStream = function stopStream(sid: string) { void conv(sid)?.interrumpir(); };
+
+  window.sessState = function sessState(s: any) {
+    if (S.streams[s.id]) return 'run';
+    const c = conv(s.id);
+    if (c?.e.pendientes.length) return 'perm';
+    return s.state;
+  };
+
+  const responder = (el: HTMLElement, decision: (sel: string) => Decision) => {
+    const sec = el.closest('section.perm') as HTMLElement | null;
+    const id = sec?.dataset.perm ?? Object.keys(S.perms).find((k) => S.perms[k].state === 'pending');
+    const p = id ? S.perms[id] : null; if (!p?.requestId) return;
+    const sel = (sec?.querySelector('#permscope') as HTMLSelectElement | null)?.value ?? p.scopeSel ?? 'once';
+    p.scopeSel = sel;
+    const c = [...convs.values()].find((x) => x.id === p.conv);
+    const d = decision(sel);
+    void c?.responder(p.requestId, d).then(() => {
+      if (c.e.pendientes.some((x) => x.requestId === p.requestId)) return;
+      const actual = S.perms[id!] ?? p;
+      actual.state = d === 'decline' ? 'denied' : 'allowed'; actual.at = hhmm(Date.now());
+      resueltos.set(id!, { sid: actual.session, llegada: actual.llegada ?? Date.now(), p: actual });
+      volcar(actual.session, c); pintarPronto();
+    });
+  };
+  ACT.permallow = (el) => responder(el, (sel) => (sel === 'session' ? 'acceptForSession' : 'accept'));
+  ACT.permdeny = (el) => responder(el, () => 'decline');
+  ACT.permrefresh = () => { void recargarCatalogo(); };
+
+  // Tarjeta de permiso: mismo marcado que el Artifact, con los datos de la petición.
+  window.renderPerm = function renderPerm(p: any) {
+    if (!p) return '';
+    const stale = p.state === 'stale';
+    const head = `<div class="perm-h">${icon('lock')}<div style="flex:1"><div class="t">${esc(p.proveedor)} solicita ${esc(p.verb)} en ${esc(p.project)}</div><div class="s">${esc(p.agent)} · ${esc(p.titulo)}</div></div></div>`;
+    const grid = `<dl class="perm-grid"><dt>Proyecto</dt><dd>${esc(p.project)} · <span class="mono">${esc(p.branch)}</span> · ${esc(p.wt)}</dd><dt>${p.esComando ? 'Comando' : 'Archivos'}</dt><dd>${p.files.map((f: string) => `<span class="mono">${esc(f)}</span>`).join('<br>')}</dd><dt>Alcance</dt><dd>${esc(p.scope)}</dd><dt>Consecuencia</dt><dd>${esc(p.consequence)}</dd><dt>Permiso efectivo</dt><dd>${esc(p.modo)}</dd></dl>`;
+    const diff = p.diff.length ? `<div class="perm-diff">${p.diff.map((l: string) => `<div style="${l[0] === '+' ? 'background:var(--add-bg)' : ''}">${esc(l)}</div>`).join('')}</div>` : '';
+    let acts;
+    if (p.state === 'pending' || p.state === 'requesting' || stale) {
+      const pend = p.state === 'requesting';
+      acts = `<div class="perm-acts" role="group" aria-label="Decisión de permiso">
+      <label class="perm-scope"><select id="permscope" data-fid="permscope" style="height:26px;border:1px solid var(--ctrl);border-radius:6px;background:var(--raised);font-size:12px;padding:0 6px">
+        <option value="once" ${p.scopeSel !== 'session' ? 'selected' : ''}>Solo esta ejecución</option><option value="session" ${p.scopeSel === 'session' ? 'selected' : ''}>Esta sesión · regla revocable</option></select></label>
+      <span class="grow"></span>
+      <button class="btn sm" data-act="permdeny" ${pend ? 'disabled' : ''}>Rechazar</button>
+      <button class="btn sm primary ${pend ? 'pending' : ''}" data-act="permallow" ${pend ? 'disabled' : ''}>${pend ? '<span class="spin"></span> Solicitando…' : p.scopeSel === 'session' ? 'Permitir en esta sesión' : 'Permitir una vez'}</button>
+    </div>`;
+    } else if (p.state === 'allowed') acts = `<div class="perm-acts">${icon('check')}<span>Permitido ${p.scopeSel === 'session' ? 'en esta sesión · regla revocable en Ajustes' : 'una vez'} · <span class="num">${esc(p.at)}</span></span></div>`;
+    else acts = `<div class="perm-acts">${icon('x')}<span>Rechazado por ti · <span class="num">${esc(p.at)}</span> · la ejecución se detuvo en este paso</span></div>`;
+    const hecho = ['allowed', 'denied'].includes(p.state);
+    return `<section class="perm ${hecho ? 'done' : ''}" data-perm="${esc(p.id)}" aria-label="Solicitud de permiso">${head}${hecho ? '' : grid + diff}${acts}</section>`;
+  };
+
+  // Renombrar y archivar van al núcleo.
+  const renombrar = window.commitRename;
+  window.commitRename = function commitRename(v: string) {
+    const id = S.renaming; const n = numSesion(id);
+    renombrar(v);
+    if (n != null && v.trim()) void sesionesApi.rename(n, v.trim()).catch((err) => toast(`No se pudo renombrar: ${err}`));
+  };
+  window.archiveSession = function archiveSession(id: string) {
+    const s = S.sessions[id]; const n = numSesion(id);
+    if (n == null) { delete S.sessions[id]; if (S.session === id) S.session = null; render(); return; }
+    void sesionesApi.close(n).then(() => {
+      convs.get(id)?.desmontar(); convs.delete(id);
+      if (S.session === id) { const next = Object.values(S.sessions).find((x: any) => x.project === s.project && x.kind !== 'pm' && x.id !== id) as any; S.session = next?.id ?? null; }
+      toast(`«${s.title}» cerrada · el historial se conserva en el proveedor`);
+      return recargarCatalogo();
+    }, (err) => toast(`No se pudo cerrar: ${err}`));
+  };
+
+  // Una sesión que desaparece del catálogo deja de escucharse.
+  window.addEventListener('filigranas:catalogo', () => {
+    for (const [sid, c] of convs) {
+      const vivo = S.sessions[sid];
+      if (!vivo) { c.desmontar(); convs.delete(sid); continue; }
+      const core = sesionCore(sid); if (core) c.actualizarSesion(core);
+      volcar(sid, c);
+    }
+  });
+  void M;
+}

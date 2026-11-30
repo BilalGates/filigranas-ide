@@ -333,6 +333,7 @@ export const sessions = {
   /** Permisos de Claude sin contestar (fuente autoritativa del núcleo), con el formato del evento `control_request`. */
   pendingPermissions: (id: number) => invoke<any[]>('session_pending_permissions', { id }),
   close: (id: number) => invoke<void>('session_close', { id }),
+  rename: (id: number, title: string) => invoke<void>('session_rename', { id, title }),
   changes: (id: number) => invoke<GitStatus>('session_changes', { id }),
   diffTexts: (id: number, path: string, orig: string | null) => invoke<DiffTexts>('session_diff_texts', { id, path, orig }),
   integrate: (id: number) => invoke<string[]>('session_integrate', { id }),

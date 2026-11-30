@@ -1164,6 +1164,24 @@ pub async fn session_set_option(app: AppHandle, id: i64, key: String, value: Str
     .map_err(err)?
 }
 
+/// Renombra una sesión (título visible en el explorador y la conversación).
+#[tauri::command]
+pub async fn session_rename(app: AppHandle, id: i64, title: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let title = title.trim();
+        let title = (!title.is_empty()).then_some(title);
+        let conn = state.db.lock().map_err(err)?;
+        if db::set_session_title(&conn, id, title).map_err(err)? == 0 {
+            return Err("la sesión no existe".into());
+        }
+        let project: String = conn.query_row("SELECT project FROM sessions WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
+        drop(conn);
+        let _ = app.emit("sessions-changed", json!({ "project": project, "focus": null }));
+        Ok(())
+    }).await.map_err(err)?
+}
+
 /// Cierra la sesión: termina el proceso y la quita de las pestañas. El
 /// transcript sigue en Claude Code.
 #[tauri::command]

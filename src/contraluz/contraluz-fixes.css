@@ -194,3 +194,20 @@ html.vt-weave::view-transition-old(root) { animation: none; }
 .cl-root .cl-swatches { display: flex; gap: 14px; padding: 6px 0 14px; }
 .cl-root .cl-swatch { display: grid; gap: 4px; justify-items: center; font-size: 11px; color: var(--t2); }
 .cl-root .cl-swatch i { width: 52px; height: 34px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--hair), 0 1px 0 var(--edge); display: block; }
+
+/* Cambios: filas propias (la rejilla de .task es la del Flow). */
+.cl-root .cl-chrow { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: center; width: 100%; padding: 6px 10px; border-radius: 6px; text-align: left; }
+.cl-root .cl-chrow:hover, .cl-root .cl-chsel { background: var(--selected); }
+.cl-root .cl-chmain { display: grid; min-width: 0; }
+.cl-root .cl-chmain b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-root .cl-chmain small { color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Historial: el nombre de la rama no empuja el asunto. */
+.cl-root .cl-gitlog { padding-top: 6px; }
+/* Terminal: el fondo lo pone el tema de Contraluz, no el negro de xterm. */
+.cl-root .tray-body { background: var(--term-bg, var(--recess)); }
+.cl-root .cl-term .xterm, .cl-root .cl-term .xterm-viewport, .cl-root .cl-term .xterm-screen { background: transparent !important; }
+.cl-root .tray-bar { background: var(--term-tab, var(--recess)); }
+/* `.act` de la referencia nombra a la vez la vista de Actividad y el elemento activo de un menú: el menú no hereda su columna. */
+.cl-root .cl-menu .mi.cl-act { flex-direction: row; flex: none; min-height: 28px; height: auto; }
+/* Colores del grafo de Git: grafito en distintos tonos (sin matiz de marca). */
+.cl-root .cl-gitlog { --git-amber: var(--t1); --git-mint: var(--t2); --git-coral: var(--ctrl); --git-violet: var(--t3); --git-sky: var(--t2); --git-rose: var(--ctrl); --git-surface: var(--content); --git-selected: var(--selected); }

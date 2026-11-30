@@ -131,19 +131,16 @@ export default function Brain({ core, st, set }: { core: Core; st: BrainState; s
 function Atlas({ data, sel, pick }: { data: BrainGraphData; sel: string | null; pick: (k: string) => void }) {
   const W = 640, H = 460, cx = W / 2, cy = H / 2;
   const pos = useMemo(() => {
-    const kinds = [...new Set(data.nodes.map((n) => n.kind))];
+    // Disco de girasol: reparte cualquier cantidad de nodos sin amontonarlos en un anillo.
     const out = new Map<string, [number, number]>();
-    kinds.forEach((k, ki) => {
-      const ns = data.nodes.filter((n) => n.kind === k);
-      const r = Math.min(70 + ki * 58, 150);
-      ns.forEach((n, i) => { const a = (i / Math.max(1, ns.length)) * Math.PI * 2 + ki * .7; out.set(n.key, [Math.max(24, Math.min(W - 24, cx + Math.cos(a) * r * 1.9)), Math.max(24, Math.min(H - 24, cy + Math.sin(a) * r * 1.35))]); });
-    });
+    const n = data.nodes.length; const R = Math.min(W, H) / 2 - 30; const golden = 2.399963;
+    data.nodes.forEach((node, i) => { const r = Math.sqrt((i + .5) / n) * R; const a = i * golden; out.set(node.key, [cx + Math.cos(a) * r * (W / H) * .78, cy + Math.sin(a) * r]); });
     return out;
   }, [data]);
   const near = new Set<string>(sel ? [sel, ...data.edges.flatMap((e) => e.from === sel ? [e.to] : e.to === sel ? [e.from] : [])] : []);
   return (
     <svg className="atlas-map" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Mapa de recuerdos y relaciones" style={{ width: '100%', height: 'auto' }}>
-      {data.edges.map((e, i) => { const a = pos.get(e.from), b = pos.get(e.to); if (!a || !b) return null; const on = sel && (e.from === sel || e.to === sel);
+      {data.edges.map((e, i) => { const a = pos.get(e.from), b = pos.get(e.to); if (!a || !b) return null; const on = sel && (e.from === sel || e.to === sel); if (!on && (e.kind === 'project_member' || e.kind === 'scope' || data.edges.length > 120)) return null;
         return <path key={i} d={`M${a[0]} ${a[1]} Q ${(a[0] + b[0]) / 2} ${(a[1] + b[1]) / 2 - 24} ${b[0]} ${b[1]}`} fill="none" stroke="var(--t1)" strokeOpacity={on ? .8 : .18} strokeWidth={on ? 1.4 : .8} />; })}
       {data.nodes.map((n) => { const p = pos.get(n.key)!; const on = n.key === sel; const dim = sel && !near.has(n.key);
         const memory = !['task', 'pr', 'project'].includes(n.kind);

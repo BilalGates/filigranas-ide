@@ -135,7 +135,7 @@ export function Lens({ core, tool, setTool, close }: { core: Core; tool: Tool; s
         <div style={{ position: 'relative' }}>
           <button className="tool-switch" aria-haspopup="menu" aria-expanded={menu} title={T.d} onClick={() => setMenu(!menu)}><Icon n={T.i} /> {T.n} <Icon n="chevd" /></button>
           {menu && <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 32, left: 0, zIndex: 30, minWidth: 240 }} onMouseLeave={() => setMenu(false)}>
-            {(Object.keys(TOOLS) as Tool[]).map((k) => <button key={k} role="menuitem" className={k === tool ? 'cl-on' : ''} onClick={() => { setTool(k); setMenu(false); }}><Icon n={TOOLS[k].i} /> {TOOLS[k].n}<small style={{ marginLeft: 8, color: 'var(--t3)' }}>{TOOLS[k].d}</small></button>)}
+            {(Object.keys(TOOLS) as Tool[]).map((k) => <button key={k} role="menuitem" className={`mi two ${k === tool ? 'cl-act' : ''}`} onClick={() => { setTool(k); setMenu(false); }}><Icon n={TOOLS[k].i} /><span style={{ flex: 1, minWidth: 0 }}>{TOOLS[k].n}<span className="cl-d">{TOOLS[k].d}</span></span></button>)}
           </div>}
         </div>
         <span style={{ flex: 1 }} />

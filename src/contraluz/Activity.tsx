@@ -142,8 +142,8 @@ function Changes({ core, cview }: { core: Core; cview: 'archivos' | 'historial' 
       <div className="cl-split">
         <div className="cl-pane cl-list">
           {cview === 'archivos'
-            ? (changes ?? []).map((c) => <button key={c.path} className={`task ${selected?.path === c.path ? 'cl-sel' : ''}`} onClick={() => setSel(c.path)}>
-              <span className="id cl-mono">{c.status}</span><span className="tt">{c.path.split('/').pop()}<small>{c.path}</small></span><span className="cl-stt cl-num">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span></button>)
+            ? (changes ?? []).map((c) => <button key={c.path} className={`cl-chrow ${selected?.path === c.path ? 'cl-chsel' : ''}`} onClick={() => setSel(c.path)}>
+              <span className="cl-mono cl-chst">{c.status}</span><span className="cl-chmain"><b>{c.path.split('/').pop()}</b><small>{c.path}</small></span><span className="cl-num cl-chn">{c.adds != null ? `+${c.adds} −${c.dels ?? 0}` : ''}</span></button>)
             : <HistoryGraph rows={log ?? []} />}
           {cview === 'archivos' && changes?.length === 0 && <div className="cl-empty" style={{ padding: 24 }}><p>Sin cambios en el árbol de trabajo.</p></div>}
         </div>

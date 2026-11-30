@@ -237,7 +237,7 @@ export function ProjectSwitch({ core }: { core: Core }) {
       {open && (
         <div className="cl-menu" role="menu" style={{ position: 'absolute', top: 34, left: 0, zIndex: 20, minWidth: 220 }} onMouseLeave={() => setOpen(false)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } }}>
           {core.projects.map((p) => (
-            <button key={p.path} role="menuitem" className={p.path === core.project ? 'cl-on' : ''} onClick={() => { core.selectProject(p.path); setOpen(false); }}>{p.name}</button>
+            <button key={p.path} role="menuitem" className={`mi ${p.path === core.project ? 'cl-act' : ''}`} onClick={() => { core.selectProject(p.path); setOpen(false); }}>{p.name}</button>
           ))}
         </div>
       )}

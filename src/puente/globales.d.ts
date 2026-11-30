@@ -20,6 +20,10 @@ declare global {
   const TIMELINE: any[];
   const RUN_STEPS: Record<string, string[]>;
   const MODE_RANK: Record<string, number>;
+  const AGENT_LETTER: Record<string, string>;
+  const ISO_SMALL: string;
+  const reduceMotion: () => boolean;
+  const task: (id: string) => any;
   const plogo: (p: string, lg?: boolean) => string;
   function render(): void;
   function go(dest: string, opts?: Record<string, unknown>): void;

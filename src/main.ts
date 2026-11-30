@@ -10,6 +10,7 @@ import { instalarCiclo } from './puente/ciclo';
 import { montarMarco } from './puente/marco';
 import { arrancarModelo } from './puente/modelo';
 import { montarWorkbench } from './puente/workbench';
+import { cargarInicio, montarInicio } from './puente/inicio';
 import { startCoordinatorJournal, startPermissionJournal } from './permissionJournal';
 import { montarEnlaces } from './puente/enlaces';
 
@@ -25,10 +26,12 @@ async function arrancar() {
   // Permisos que llegan mientras su conversación no está montada.
   await Promise.all([startPermissionJournal(), startCoordinatorJournal()]).catch(() => {});
   montarWorkbench();
+  montarInicio();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {
     await arrancarModelo();
+    await cargarInicio();
     const primero = PROJECTS[0];
     S.project = primero?.id ?? null;
     S.session = primero ? `pm-${primero.id}` : null;

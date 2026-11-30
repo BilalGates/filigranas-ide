@@ -22,6 +22,9 @@ declare global {
   const MODE_RANK: Record<string, number>;
   const AGENT_LETTER: Record<string, string>;
   const ISO_SMALL: string;
+  const BRAIN_OTHER: any[];
+  const ATLAS_EDGES: [string, string][];
+  const ATLAS_SECT: { k: string; n: string; a: number }[];
   const reduceMotion: () => boolean;
   const task: (id: string) => any;
   const plogo: (p: string, lg?: boolean) => string;

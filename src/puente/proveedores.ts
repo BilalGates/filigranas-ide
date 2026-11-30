@@ -123,6 +123,9 @@ export async function aplicarOpcionesIniciales(desde: any, nuevo: string) {
   s.effort = desde.effort ?? s.effort;
 }
 
+/** Operaciones que pertenecen al Workbench (dueño de las conversaciones). */
+export const ganchos = { modeloCodex: null as null | ((sid: string, modelo: string) => Promise<void>) };
+
 const ENGINE: Record<string, string> = { claude: 'claude', codex: 'codex', antigravity: 'agy' };
 
 export function montarProveedores() {
@@ -178,9 +181,13 @@ export function montarProveedores() {
     if (!PROVIDERS[k].efforts) s.effort = null; else if (!s.effort) s.effort = 'Medio';
     if (!PROVIDERS[k].modes.includes(s.mode)) { const max = PROVIDERS[k].modes[PROVIDERS[k].modes.length - 1]; s.mode = max; toast(`${PROVIDERS[k].name} no admite Control total · permiso efectivo: ${max}`); }
     const n = esPm(s.id) ? sesionCore(s.id)?.id : numSesion(s.id);
-    if (!borrador && n != null && k !== 'codex') {
-      try { await sesionesApi.setOption(n, 'model', m); toast(`${PROVIDERS[k].name} · ${(PROVIDERS[k].models.find((x: any) => x.id === m) || {}).n ?? m} · confirmado`); }
-      catch (err) { toast(`No se pudo fijar el modelo: ${err}`); }
+    if (!borrador) {
+      try {
+        if (k === 'codex') await ganchos.modeloCodex?.(s.id, m);
+        else if (n != null) await sesionesApi.setOption(n, 'model', m);
+        else return render();
+        toast(`${PROVIDERS[k].name} · ${(PROVIDERS[k].models.find((x: any) => x.id === m) || {}).n ?? m} · confirmado`);
+      } catch (err) { toast(`No se pudo fijar el modelo: ${err}`); }
     }
     render();
   };

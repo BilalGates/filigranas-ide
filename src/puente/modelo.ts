@@ -3,7 +3,7 @@
 //
 // El Artifact identifica proyectos y sesiones con cadenas cortas ('filigranas',
 // 's24'); aquí se asignan identificadores estables y seguros para atributos
-// ('p1', 's42', 'pm-p1') y se guarda la correspondencia con el núcleo.
+// ('p1', 'c42', 'pm-p1') y se guarda la correspondencia con el núcleo.
 import { listen } from '@tauri-apps/api/event';
 import { api, chats, sessions as sesionesApi, type Session, type Workspace } from '../ipc';
 
@@ -26,8 +26,10 @@ export function idProyecto(ruta: string): string {
   if (!id) { id = `p${++siguiente}`; M.pid.set(ruta, id); M.ruta.set(id, ruta); }
   return id;
 }
-export const idSesion = (n: number) => `s${n}`;
-export const numSesion = (id: string | null | undefined): number | null => (id && /^s\d+$/.test(id) ? Number(id.slice(1)) : null);
+// Prefijo «c» (conversación): el guion del Artifact compara con ids de ejemplo
+// («s24», «s16»…) y un id real no debe coincidir nunca con ellos.
+export const idSesion = (n: number) => `c${n}`;
+export const numSesion = (id: string | null | undefined): number | null => (id && /^c\d+$/.test(id) ? Number(id.slice(1)) : null);
 export const idPm = (pid: string) => `pm-${pid}`;
 export const esPm = (id: string | null | undefined) => !!id && id.startsWith('pm-');
 export const rutaDe = (pid: string) => M.ruta.get(pid) ?? null;
@@ -109,7 +111,7 @@ function construirSesiones() {
       ...previa, id, core: s.id, project: pid, title: s.title || s.name || `Sesión ${s.id}`, num: s.id, kind: 'direct', provider: proveedor, engine: s.engine,
       model: modeloEnProveedor(proveedor, previa.model ?? null), effort: s.effort ?? previa.effort ?? null, mode: previa.mode ?? 'Con autorización',
       state: estadoSesion(s), last: previa.last ?? '', branch: s.branch, wt: s.worktree ? base(s.worktree) : null,
-      parent: s.parentSession != null ? idSesion(s.parentSession) : undefined, paused: s.paused,
+      parent: s.parentSession != null ? idSesion(s.parentSession) : undefined, paused: s.paused, brief: s.task ?? undefined,
     };
   }
   // S.sessions es el mismo objeto que usa el Artifact: se reemplaza su contenido.
@@ -155,7 +157,20 @@ export async function pmDe(pid: string): Promise<Session | null> {
   return s;
 }
 
+/**
+ * Retira los datos de ejemplo que el guion consulta por su cuenta (artefactos,
+ * cronología, pasos simulados, el permiso de muestra). Los objetos se vacían
+ * en sitio porque el guion los tiene en `const`.
+ */
+function limpiarEjemplo() {
+  ARTIFACTS.splice(0); TIMELINE.splice(0);
+  for (const k of Object.keys(RUN_STEPS)) delete RUN_STEPS[k];
+  if (S.perms.p1) S.perms.p1.state = 'ninguno';
+  for (const k of Object.keys(S.perms)) if (k !== 'p1') delete S.perms[k];
+}
+
 export async function arrancarModelo() {
+  limpiarEjemplo();
   await recargarEspacio();
   void listen('workspace-changed', () => void recargarEspacio().catch(() => {}));
   void listen('sessions-changed', () => void recargarCatalogo().catch(() => {}));

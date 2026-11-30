@@ -537,6 +537,11 @@ mockIPC(
         return null;
       case 'session_set_option':
         return [{ id: 'model', name: 'Model', category: 'model', currentValue: a.value, options: [{ value: 'opencode/big-pickle', name: 'Big Pickle (gratis)' }, { value: 'openai/gpt-5', name: 'GPT-5' }] }];
+      case 'session_rename': {
+        const target = mockSessions.find((x) => x.id === a.id);
+        if (target) { target.title = a.title || null; void emit('sessions-changed', { project: target.project }); }
+        return null;
+      }
       case 'session_close': {
         const idx = mockSessions.findIndex((x) => x.id === a.id);
         const closed = idx >= 0 ? mockSessions.splice(idx, 1)[0] : null;

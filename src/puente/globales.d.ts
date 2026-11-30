@@ -15,6 +15,9 @@ declare global {
   const PROJECTS: any[];
   const PROVIDERS: Record<string, any>;
   const DEST_ORDER: string[];
+  const ARTIFACTS: any[];
+  const TIMELINE: any[];
+  const RUN_STEPS: Record<string, string[]>;
   const MODE_RANK: Record<string, number>;
   const plogo: (p: string, lg?: boolean) => string;
   function render(): void;

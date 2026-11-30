@@ -6,12 +6,14 @@
 import type { CItem, Decision } from '../ipc';
 import { sessions as sesionesApi } from '../ipc';
 import { Conversacion, type Pendiente } from '../nucleo/conversacion';
+import { Coordinador } from '../nucleo/coordinador';
 import { partesDeMarkdown } from '../nucleo/markdown';
-import { aplicarOpcionesIniciales } from './proveedores';
+import { aplicarOpcionesIniciales, ganchos } from './proveedores';
 import { alPintar, pintarPronto } from './ciclo';
-import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, sesionCore } from './modelo';
+import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, sesionCore } from './modelo';
 
-const convs = new Map<string, Conversacion>();
+type Charla = Conversacion | Coordinador;
+const convs = new Map<string, Charla>();
 /** Permisos ya contestados, para que sigan en el documento donde llegaron. */
 const resueltos = new Map<string, { sid: string; llegada: number; p: any }>();
 
@@ -46,7 +48,7 @@ function resumen(filas: Fila[]): string {
   return s;
 }
 
-function bloques(sid: string, c: Conversacion): any[] {
+function bloques(sid: string, c: Charla): any[] {
   const s = S.sessions[sid]; const e = c.e;
   const cwd = s?.wt ?? (PROJECTS.find((p) => p.id === s?.project)?.name ?? '');
   const out: { t: number; b: any }[] = [];
@@ -95,7 +97,7 @@ function bloques(sid: string, c: Conversacion): any[] {
 
 const permId = (p: Pendiente) => `q${p.requestId.replace(/[^\w-]/g, '')}`;
 
-function permisoDelArtifact(sid: string, c: Conversacion, p: Pendiente) {
+function permisoDelArtifact(sid: string, c: Charla, p: Pendiente) {
   const s = S.sessions[sid]; const pr = PROJECTS.find((x) => x.id === s.project);
   const proveedor = PROVIDERS[s.provider]?.name ?? s.provider;
   const modelo = (PROVIDERS[s.provider]?.models ?? []).find((m: any) => m.id === s.model)?.n;
@@ -110,7 +112,7 @@ function permisoDelArtifact(sid: string, c: Conversacion, p: Pendiente) {
   };
 }
 
-function volcar(sid: string, c: Conversacion) {
+function volcar(sid: string, c: Charla) {
   const s = S.sessions[sid]; if (!s) return;
   for (const p of c.e.pendientes) S.perms[permId(p)] = permisoDelArtifact(sid, c, p);
   S.threads[sid] = bloques(sid, c);
@@ -126,18 +128,35 @@ function volcar(sid: string, c: Conversacion) {
 
 // ── Montaje de la conversación de la sesión visible ─────────────────────
 
+/** Modelos del hilo de Codex en el menú de modelo del Artifact. */
+function modeloCodex(sid: string, c: Coordinador) {
+  const info = c.info; const s = S.sessions[sid]; if (!s) return;
+  if (info?.models?.length) PROVIDERS.codex.models = info.models.map((m) => ({ id: m.id, n: m.label }));
+  else if (info?.model && !PROVIDERS.codex.models.some((m: any) => m.id === info.model)) PROVIDERS.codex.models = [{ id: info.model, n: info.model }];
+  const actual = info?.pinnedModel ?? info?.model ?? null;
+  if (actual) s.model = actual;
+}
+
 let montando: string | null = null;
 async function asegurar(sid: string | null) {
   if (!sid || convs.has(sid) || montando === sid || sid.startsWith('n')) return;
   montando = sid;
   try {
-    let core = sesionCore(sid);
-    if (!core && esPm(sid)) core = await pmDe(sid.slice(3));
-    if (!core) {
-      if (esPm(sid) && S.sessions[sid]?.provider === 'codex') S.threads[sid] = [{ t: 'event', time: '', text: 'El Project Manager de Codex aún no está conectado a esta interfaz.' }];
-      return;
+    const s = S.sessions[sid]; if (!s) return;
+    let c: Charla;
+    const alCambio = (x: Charla) => { volcar(sid, x); pintarPronto(); };
+    const alFin = () => void recargarCatalogo().catch(() => {});
+    if (s.provider === 'codex') {
+      // Codex (PM y sesiones directas) conversa por el coordinador del núcleo.
+      const ruta = rutaDe(s.project); if (!ruta) return;
+      const co = new Coordinador(ruta, esPm(sid) ? null : numSesion(sid), (x) => { modeloCodex(sid, x); alCambio(x); }, alFin);
+      c = co;
+    } else {
+      let core = sesionCore(sid);
+      if (!core && esPm(sid)) core = await pmDe(sid.slice(3));
+      if (!core) return;
+      c = new Conversacion(core, alCambio, alFin);
     }
-    const c = new Conversacion(core, (x) => { volcar(sid, x); pintarPronto(); }, () => void recargarCatalogo().catch(() => {}));
     convs.set(sid, c);
     S.sessions[sid].historyError = 'loading';
     pintarPronto();
@@ -169,7 +188,61 @@ async function crearReal(sid: string): Promise<string | null> {
 
 const ESFUERZO: Record<string, string> = { Bajo: 'low', Medio: 'medium', Alto: 'high', Máximo: 'max' };
 
+// ── Hilos ─────────────────────────────────────────────────────────────
+
+const CLAVE_RETIRADOS = 'filigranas.hilos-retirados';
+function leerRetirados(): Record<string, true> {
+  try { return JSON.parse(localStorage.getItem(CLAVE_RETIRADOS) ?? '{}') ?? {}; } catch { return {}; }
+}
+function guardarRetirados() {
+  try { localStorage.setItem(CLAVE_RETIRADOS, JSON.stringify(S.hilos.archived)); } catch { /* solo esta ventana */ }
+}
+
+/** Un hilo nuevo: sesión real con el encargo como primer mensaje, sin salir de la conversación actual. */
+async function empezarHilo() {
+  const H = S.hilos; const texto = String(H.draft ?? '').trim(); if (!texto) return;
+  const p = PROJECTS.find((x) => x.id === S.project); const ruta = p ? M.ruta.get(p.id) : null; if (!p || !ruta) return;
+  const k = H.agent as string; const engine = k === 'antigravity' ? 'agy' : k;
+  const titulo = texto.split(/\s+/).slice(0, 6).join(' ').replace(/[.,:;]$/, '');
+  H.draft = ''; H.compose = false; render();
+  try {
+    const creada = await sesionesApi.create(ruta, engine);
+    if (creada.notice) toast(creada.notice);
+    await sesionesApi.rename(creada.id, titulo).catch(() => {});
+    await recargarCatalogo();
+    const id = idSesion(creada.id);
+    await asegurar(id);
+    const c = conv(id); if (!c) throw new Error('la conversación no se pudo abrir');
+    S._flashRow = id; H.exp[id] = true;
+    toast(`Hilo iniciado en ${p.name} · sigues en «${S.sessions[S.session]?.title ?? ''}»`);
+    await c.enviar(texto, ESFUERZO[S.sessions[id]?.effort] ?? null, null);
+  } catch (err) {
+    H.draft = texto; H.compose = true; toast(`No se pudo empezar el hilo: ${err}`); render();
+  }
+}
+
+async function pausarHilo(id: string) {
+  const s = S.sessions[id]; const n = numSesion(id); if (!s || n == null) return;
+  const retomar = window.sessState(s) === 'pause';
+  S.hilos.pending[id] = retomar ? 'resuming' : 'pausing'; render();
+  try {
+    if (retomar) await sesionesApi.resume(n); else await sesionesApi.pause(n);
+    await recargarCatalogo();
+    toast(retomar ? `«${s.title}» retomado` : `«${s.title}» en pausa · acuse recibido`);
+  } catch (err) { toast(`No se pudo ${retomar ? 'retomar' : 'pausar'}: ${err}`); }
+  delete S.hilos.pending[id]; render();
+}
+
 export function montarWorkbench() {
+  ganchos.modeloCodex = async (sid, m) => { const c = conv(sid); if (c instanceof Coordinador) await c.fijarModelo(m || null); };
+  Object.assign(S.hilos.archived, leerRetirados());
+  window.startHilo = () => { void empezarHilo(); };
+  ACT.hpause = (el) => { void pausarHilo(el.dataset.id!); };
+  ACT.harchive = (el) => {
+    const id = el.dataset.id!; const s = S.sessions[id]; S.hilos.archived[id] = true; guardarRetirados();
+    toast(`«${s.title}» retirado de recientes · el historial se conserva`, (() => { delete S.hilos.archived[id]; guardarRetirados(); render(); }) as any);
+    render();
+  };
   alPintar(() => { if (S.dest === 'workbench') void asegurar(S.session); });
 
   window.send = async function send() {
@@ -266,7 +339,8 @@ export function montarWorkbench() {
     for (const [sid, c] of convs) {
       const vivo = S.sessions[sid];
       if (!vivo) { c.desmontar(); convs.delete(sid); continue; }
-      const core = sesionCore(sid); if (core) c.actualizarSesion(core);
+      if ((vivo.provider === 'codex') !== (c instanceof Coordinador)) { c.desmontar(); convs.delete(sid); delete S.streams[sid]; continue; }
+      const core = sesionCore(sid); if (core && c instanceof Conversacion) c.actualizarSesion(core);
       volcar(sid, c);
     }
   });

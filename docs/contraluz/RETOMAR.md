@@ -37,7 +37,7 @@ Las pantallas o funciones que no salen en el Artifact se crean con el mismo esti
 ## Cómo verificar
 
 1. `pnpm exec tsc --noEmit -p .` comprueba los tipos.
-2. `pnpm test` ejecuta las pruebas unitarias (39 en verde).
+2. `pnpm test` ejecuta las pruebas unitarias (39 en verde). `cd src-tauri && cargo test --lib` (276 en verde).
 3. Fidelidad: `pnpm build`, luego `pnpm exec vite preview --port 4173`, luego `node tests/fidelidad/comparar.mjs` (20 estados, todos idénticos).
    - Antes, mata las previsualizaciones viejas: `ps aux | grep "vite.js preview"`. `pkill -f "vite preview"` no las encuentra.
 4. `cd src-tauri && cargo check`.
@@ -66,34 +66,38 @@ Las pantallas o funciones que no salen en el Artifact se crean con el mismo esti
   - Aprobar o descartar propuestas.
   - Brain de otro proyecto en solo lectura (D05).
 
+- **Fase 6 · Ajustes** (`src/puente/ajustes.ts`):
+  - Proveedores con su estado real; «Probar conexión» usa el comando nuevo `provider_probe` (ACP en Antigravity, `--version` en Claude y Codex).
+  - Jev: origen (local, en sombra, API con consentimiento), criterio, credencial en el almacén del sistema y uso.
+  - Roles: permiso real del Project Manager, skills por rol e instrucciones que reciben los agentes.
+  - Extensiones del catálogo real: instalar, autorizar, activar, actualizar, revertir y desinstalar.
+  - Datos: copiar diagnóstico local. Acerca de: versión, canal y actualizaciones (`update_*`).
+  - Preferencias de apariencia guardadas en este equipo. Fuera la «Simulación del espécimen».
+- **Remates de Brain:** referencia `brain://<proyecto real>/…`, menú contextual propio y ámbito con `alPintar` (sin `setInterval`).
+- **Fase 7** (`src/puente/extras.ts`, `src/puente/salud.ts`):
+  - Preparar y publicar PR (`pr_draft` → revisión con código → `pr_publish`) desde la etapa PR.
+  - Conectar GitHub con el flujo de dispositivo (etapa PR y Ajustes · Proveedores).
+  - Clonar con el comando nuevo `project_clone` (dueño/repo, https o git@) en la carpeta de proyectos.
+  - Guarda de cierre: `editor_unsaved` + evento `close-guard`; Guardar, Conservar borrador (se recupera al reabrir) o Descartar; luego `close_confirmed`.
+  - Windows: controles de ventana a la derecha (`.wctl` en `nativo.css`) y atajos con Ctrl. La barra conserva su rejilla sin semáforo.
+  - Salud del código en la etapa Tests: comprobaciones, hallazgos y resolución con motivo.
+  - Inicio con el espacio vacío: bienvenida con elegir carpeta y clonar; ningún destino se rompe sin proyectos.
+- **Fase 8 (parte hecha en la nube):** 276 pruebas de Rust y 39 de TypeScript en verde, `cargo check` limpio y fidelidad idéntica en los 20 estados.
+
 ## Pendiente, en este orden
 
-1. **Fase 5, remates:**
-   - En el menú contextual de Brain del guion (línea ~4307 de `especimen.js`), «Copiar referencia» usa `brain://filigranas-ide/…`. Hay que sustituir ese caso.
-   - La paleta (línea ~1483) busca en `S.brainItems` con `scope='filigranas'`. Debe usar `'propio'`.
-   - Brain conserva un `setInterval` provisional para volver al ámbito propio al cambiar de proyecto. Conviene cambiarlo por un `alPintar`.
-2. **Fase 6 · Ajustes:**
-   - Sustituir `renderSettings` y sus `set*` (apariencia, proveedores y Jev, roles y permisos, extensiones, atajos, datos, acerca de) por datos reales. Hay IPC para cada uno: `jev`, `providers`, `extensions`, `skills`, `capabilities`, `instructions`, `health`, `updates`.
-   - Quitar los restos del «espécimen» (por ejemplo, «Simulación del espécimen»).
-3. **Fase 7 · lo que falta en el Artifact, con su estilo:**
-   - Onboarding con el espacio de trabajo vacío.
-   - Conflictos.
-   - Salud del código (`health`).
-   - Publicar PR (`pr_draft`, `pr_review_publish`, `pr_publish`).
-   - Conectar GitHub (`github_login_*`).
-   - Instrucciones y capacidades.
-   - Guarda de cierre (`close_guard`).
-   - Controles de ventana en Windows (en macOS se sigue la norma de los semáforos).
-   - Clonar repositorio (`ACT.clone` muestra ahora un aviso provisional).
-   - Borrar historial.
-   - Estado «run» de los terminales.
+1. **Validación nativa en el Mac del usuario** (no se puede hacer en la nube):
+   - `pnpm tauri dev` desde un worktree aparte. No tocar `/Users/bilalwriach/repositorios/filigranas-ide` ni sustituir el `.app` instalado sin autorización.
+   - Revisar: semáforo y arrastre, ⌘Q con un archivo sin guardar, Probar conexión de cada proveedor, Conectar GitHub, Preparar PR en una rama de prueba, Clonar, Actualizaciones.
+   - Windows: probar los controles de ventana y el cierre con archivos sin guardar.
+2. **Lo que aún falta del Artifact o del núcleo:**
+   - Conflictos al integrar una sesión (`session_integrate_merging` devuelve `conflicts`): falta la pantalla.
+   - Capacidades por sesión (`capabilities_session`, `capabilities_request`): falta en la ficha de la sesión.
+   - Políticas de extensiones por rol (`extensions_policies`): solo se ve la política por defecto.
+   - Borrar historial y estado «run» de los terminales.
    - Artifacts u Objeto del Workbench: el núcleo aún no tiene ese concepto.
-4. **Fase 8:**
-   - Adaptaciones del back.
-   - Pruebas.
-   - Validación nativa en el Mac del usuario.
-   - No sustituir el `.app` instalado sin autorización.
-   - No tocar `/Users/bilalwriach/repositorios/filigranas-ide`.
+   - Restos de datos de ejemplo del guion en sitios poco visibles (terminal de demostración del guion, líneas ~2464 y ~4376 de `especimen.js`; chip de PR de Hilos ~2260).
+3. **PR y merge:** solo con la autorización del usuario.
 
 ## Restaurar la rama si el contenedor se perdió
 

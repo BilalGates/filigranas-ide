@@ -904,6 +904,34 @@ pub async fn session_history(app: AppHandle, id: i64) -> CmdResult<Vec<Value>> {
     .map_err(err)?
 }
 
+/// «Eliminar historial…»: borra el transcript de Claude de esta sesión y la
+/// deja en blanco (la próxima vez arranca una conversación nueva). Tareas,
+/// evidencias, rama y PR no cambian. Codex y Antigravity guardan el historial
+/// en su propia CLI y no se borra desde aquí.
+#[tauri::command]
+pub async fn session_history_delete(app: AppHandle, id: i64) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let session = open_session(&state, id)?;
+        if session.engine != "claude" {
+            return Err("el historial de esta sesión lo guarda su CLI; bórralo desde ella".into());
+        }
+        if crate::runs::session_active(&*state.db.lock().map_err(err)?, id).map_err(err)? {
+            return Err("espera a que termine el turno antes de borrar el historial".into());
+        }
+        let uuid = session.provider_session.as_str();
+        if !uuid.is_empty() {
+            if !uuid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                return Err("identificador de conversación no válido".into());
+            }
+            state.claude.forget(id);
+            if let Some(file) = transcript(uuid) { std::fs::remove_file(file).map_err(err)?; }
+        }
+        db::set_provider_session(&*state.db.lock().map_err(err)?, id, "").map_err(err)?;
+        Ok(())
+    }).await.map_err(err)?
+}
+
 #[tauri::command]
 pub async fn session_send(app: AppHandle, id: i64, text: String, effort: Option<String>, task: Option<i64>,
     attachments: Option<Vec<crate::attachments::Attachment>>, expected_engine: Option<String>,

@@ -3,7 +3,7 @@
 // Apariencia y Movimiento son preferencias de la interfaz: se guardan en este
 // equipo. Se quita la «Simulación del espécimen».
 import { invoke } from '@tauri-apps/api/core';
-import { extensions as extApi, instructions as instrApi, jev as jevApi, providers as provApi, sessions as sesionesApi, skills as skillsApi, type Extension, type JevStatus, type ProviderHealth, type InstructionSource, type SkillAssignment } from '../ipc';
+import { extensions as extApi, instructions as instrApi, jev as jevApi, providers as provApi, sessions as sesionesApi, skills as skillsApi, type Extension, type JevStatus, type ProviderHealth, type ExtensionPolicyCell, type InstructionSource, type SkillAssignment, type SkillRole, type CapabilityPolicy } from '../ipc';
 import { alPintar, pintarPronto } from './ciclo';
 import { M, rutaDe } from './modelo';
 
@@ -16,6 +16,7 @@ const D = {
   asignaciones: new Map<string, SkillAssignment[]>(),
   pmModo: new Map<string, string>(),
   instr: new Map<string, InstructionSource[]>(),
+  politicas: null as { pid: string; celdas: ExtensionPolicyCell[] } | null,
   act: null as Actualizacion | null,
   actError: null as string | null,
   cargando: new Set<string>(),
@@ -151,11 +152,21 @@ function setExtensions() {
       ${e.error ? `<div class="notice">${icon('warn')}<div class="grow">No se pudo cargar ${esc(e.name)}.<small>${esc(e.error)}</small></div></div>` : ''}
       <div class="set-group"><dl class="prov" style="border:0;margin:0;padding:0"><dt>Versión</dt><dd class="mono">${esc(e.version)}</dd><dt>Origen</dt><dd>${esc(e.source.repo)}${e.source.commit ? ` <span class="mono">@${esc(e.source.commit.slice(0, 7))}</span>` : ''}</dd><dt>Licencia</dt><dd>${esc(e.source.license)}</dd><dt>Estado</dt><dd>${esc(st)}</dd><dt>Política</dt><dd>${esc(POLITICA[e.defaultPolicy] ?? e.defaultPolicy)}</dd><dt>Permisos</dt><dd>${e.permissions.length ? esc(e.permissions.join(' · ')) : 'Lectura del proyecto · sin red'}</dd><dt>Proveedores</dt><dd>${esc(Object.entries(e.providers).filter(([, v]) => v !== 'none').map(([k, v]) => `${k}${v === 'direct' ? '' : ` (${v === 'adapted' ? 'adaptada' : 'parcial'})`}`).join(' · ') || '—')}</dd><dt>Presupuesto</dt><dd class="num">${e.budgetTokens.toLocaleString('es-ES')} tokens</dd></dl>
       ${e.description ? `<p style="font-size:13px;color:var(--t2);margin:10px 0 0;max-width:62ch">${esc(e.description)}</p>` : ''}</div>
-      <div class="set-group"><h3>Operaciones</h3>${ops}</div>`;
+      <div class="set-group"><h3>Operaciones</h3>${ops}</div>
+      <div class="set-group"><h3>Política por rol · ${esc(proyecto()?.name ?? '')}</h3>${politicasHtml(e)}</div>`;
   }
   const activas = lista.filter((e) => e.installed && e.enabled).length;
   return `<h1>Extensiones</h1><div class="scope">${D.ext ? `${lista.length} capacidades · ${activas} ${activas === 1 ? 'activa' : 'activas'} · carga selectiva por tarea` : 'Consultando el catálogo…'}</div>
     <div class="set-group">${lista.map((e) => { const st = estadoExt(e); return `<button class="ext-row" data-act="extopen" data-id="${esc(e.id)}"><span><span class="n">${esc(e.name)}</span><span class="s" style="display:block">${esc(e.source.repo)} · ${esc(e.version)} · ${esc(e.source.license)}</span></span><span class="badge ${st === 'Activa' ? 'strong' : ''}">${e.error ? icon('warn') + ' ' : ''}${esc(st)}</span>${icon('chev')}</button>`; }).join('') || (D.ext ? '<p style="color:var(--t2);font-size:13px">El catálogo está vacío.</p>' : '')}</div>`;
+}
+
+function politicasHtml(e: Extension) {
+  const ruta = rutaDe(S.project);
+  if (!D.politicas || D.politicas.pid !== S.project) { D.politicas = { pid: S.project, celdas: [] }; una('pol:' + S.project, () => extApi.policies(ruta), (v) => { D.politicas = { pid: S.project, celdas: v }; }); }
+  const celdas = D.politicas.celdas.filter((c) => c.ext === e.id);
+  if (!celdas.length) return '<p style="color:var(--t2);font-size:13px">Consultando…</p>';
+  return celdas.map((c) => window.srow(ROL[c.role]?.[0] ?? c.role, c.source === 'manifiesto' ? 'Por defecto de la extensión' : c.source === 'proyecto' ? 'Fijada en este proyecto' : c.source === 'global' ? 'Fijada para todos los proyectos' : `Origen: ${esc(c.source)}`,
+    `<button class="btn sm" data-act="extpol" data-id="${esc(e.id)}" data-r="${c.role}">${esc(POLITICA[c.policy] ?? c.policy)} ${icon('chevd')}</button>`)).join('');
 }
 
 async function operarExt(op: string, id: string) {
@@ -283,6 +294,12 @@ export function montarAjustes() {
   ACT.instropen = (el) => {
     const ruta = rutaDe(S.project); const x = D.instr.get(ruta ?? '')?.find((i) => i.id === el.dataset.id); if (!x) return;
     instrApi.read(ruta, x.id).then((t) => window.openSheet(esc(x.title), `<p class="mono" style="font-size:12px;color:var(--t2);margin:0 0 8px">${esc(x.source)}${x.detail ? ' · ' + esc(x.detail) : ''}</p><div class="prompt-box" style="max-height:52vh;overflow:auto;white-space:pre-wrap">${esc(t)}</div>`, [{ l: 'Cerrar', primary: true, fn: window.closeSheet }]), (e) => toast(`No se pudo leer: ${e}`));
+  };
+  ACT.extpol = (el) => {
+    const id = el.dataset.id!, role = el.dataset.r as SkillRole; const ruta = rutaDe(S.project);
+    const cur = D.politicas?.celdas.find((c) => c.ext === id && c.role === role);
+    const fijar = (p: CapabilityPolicy | null) => extApi.setPolicy(ruta, role, id, p).then(() => { D.politicas = null; toast('Política actualizada'); }, (e) => toast(`No se pudo cambiar: ${e}`)).finally(pintarPronto);
+    window.openMenu(el, [...(Object.keys(POLITICA) as CapabilityPolicy[]).map((p) => ({ l: POLITICA[p], check: cur?.policy === p, fn: () => { void fijar(p); } })), { sep: true }, { l: 'Volver a la de por defecto', fn: () => { void fijar(null); } }], { label: 'Política' });
   };
   ACT.extop = (el) => { void operarExt(el.dataset.op!, el.dataset.id!); };
   ACT.diagcopy = () => { void diagnostico(); };

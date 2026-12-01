@@ -2,9 +2,9 @@
 // commit, PR, CI e integración), los archivos tocados y el historial Git real
 // del proyecto o del worktree de la sesión. Inspeccionar un commit nunca hace
 // checkout. Integrar pasa por la revisión con código del núcleo.
-import { git, gitOps, githubPr, cancelReview, pr as prApi, type CommitDetail, type LogRow, type PullDetail, type PullSummary, type Review } from '../ipc';
+import { git, gitOps, githubPr, cancelReview, pr as prApi, sessions as sesionesApi, type CommitDetail, type LogRow, type PullDetail, type PullSummary, type Review } from '../ipc';
 import { pintarPronto } from './ciclo';
-import { rutaDe } from './modelo';
+import { M, recargarCatalogo, rutaDe } from './modelo';
 import { ambito, archivoDiff, cambiosDe, diffHtml, estadoDe, hunks, invalidarCambios } from './herramientas';
 import { crudo } from './actividad';
 import { saludHtml } from './salud';
@@ -188,7 +188,7 @@ function renderStageDetail() {
   switch (A.stage) {
     case 'cambios': {
       const add = cs.reduce((n, c) => n + c.add, 0), del = cs.reduce((n, c) => n + c.del, 0);
-      return `<div class="detail-in">${stageHead('Cambios', `${a.sesion != null ? 'Esta sesión' : 'Carpeta del proyecto'} · ${cs.length} ${cs.length === 1 ? 'archivo' : 'archivos'} · +${add} −${del}${e?.head ? ` · sobre ${esc(corto(e.head))}` : ''}`)}<p style="font-size:13px;color:var(--t2);margin:0 0 4px;max-width:62ch">${cs.length ? 'Cambios sin confirmar del árbol de trabajo. Elige un archivo a la izquierda para leerlo solo.' : 'No hay cambios sin confirmar.'}</p></div><div class="diff">${cs.map((c) => archivoDiff(a, c)).join('')}</div>`;
+      return `<div class="detail-in">${stageHead('Cambios', `${a.sesion != null ? 'Esta sesión' : 'Carpeta del proyecto'} · ${cs.length} ${cs.length === 1 ? 'archivo' : 'archivos'} · +${add} −${del}${e?.head ? ` · sobre ${esc(corto(e.head))}` : ''}`)}<p style="font-size:13px;color:var(--t2);margin:0 0 4px;max-width:62ch">${cs.length ? 'Cambios sin confirmar del árbol de trabajo. Elige un archivo a la izquierda para leerlo solo.' : 'No hay cambios sin confirmar.'}</p>${integrarSesionHtml(a.sesion)}</div><div class="diff">${cs.map((c) => archivoDiff(a, c)).join('')}</div>`;
     }
     case 'tests': return `<div class="detail-in">${stageHead('Tests', 'Evidencia por tarea · no un porcentaje global')}
       ${crudas.length ? `<div class="evi">${crudas.map((t) => `<span class="lbl ${t.tests ? '' : 'old'}">${t.tests === 'passed' ? 'Verificada' : t.tests === 'failed' ? 'Fallida' : t.tests === 'not_applicable' ? 'No aplica' : 'No ejecutada'}</span><span>T-${t.id} · ${esc(t.verification || t.title)}</span><span class="src">${esc(t.status)}</span>`).join('')}</div>` : '<p style="font-size:13px;color:var(--t2)">Aún no hay tareas con pruebas registradas.</p>'}${saludHtml(a.sesion)}</div>`;
@@ -237,6 +237,42 @@ async function integrar(n: number, metodo: 'merge' | 'squash' | 'rebase') {
   } }]);
 }
 
+// ——— Integrar una sesión aislada en el proyecto (sin PR) ————————————————————————
+function integrarSesionHtml(n: number | null) {
+  const ses = n != null ? M.catalogo.find((x) => x.id === n) : null;
+  if (!ses?.worktree) return '';
+  if (ses.integrated) return `<div class="notice" style="margin-top:10px">${icon('check')}<div class="grow">Integrada en el proyecto.<small>La rama ${esc(ses.branch ?? '')} y su worktree se pueden borrar.</small></div><button class="btn sm ghost" data-act="seslimpiar" data-n="${n}">Borrar rama y worktree…</button></div>`;
+  return `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><button class="btn sm" data-act="sesintegrar" data-n="${n}">${icon('branch')} Integrar en el proyecto…</button><span style="font-size:12px;color:var(--t2);align-self:center">Copia el trabajo de ${esc(ses.branch ?? 'la sesión')} al checkout del proyecto. Sin PR.</span></div>`;
+}
+
+function conflictos(r: { files: string[]; conflicts: string[] }) {
+  if (!r.conflicts.length) { toast(`Integrada · ${r.files.length} ${r.files.length === 1 ? 'archivo' : 'archivos'}`); return; }
+  window.openSheet(`${r.conflicts.length} ${r.conflicts.length === 1 ? 'archivo con conflicto' : 'archivos con conflicto'}`, `<p>La integración aplicó ${r.files.length} ${r.files.length === 1 ? 'archivo' : 'archivos'}. En estos quedan las dos versiones marcadas con <span class="mono">&lt;&lt;&lt;&lt;&lt;&lt;&lt;</span> y <span class="mono">&gt;&gt;&gt;&gt;&gt;&gt;&gt;</span>. Elige qué conservar en cada uno y guarda.</p>
+    <div class="rel-list">${r.conflicts.map((f) => `<div class="row">${window.stateShape('fail')}<span class="lbl mono">${esc(f)}</span></div>`).join('')}</div>
+    <p style="font-size:12px;color:var(--t2);margin:8px 0 0">Puedes pedir al Project Manager que los resuelva, o hacerlo tú en Archivos.</p>`,
+  [{ l: 'Cerrar', fn: window.closeSheet }, { l: 'Pedir al Project Manager', primary: true, fn: () => {
+    window.closeSheet(); S.session = `pm-${S.project}`; go('workbench');
+    S.drafts[S.session] = `Resuelve los conflictos de la integración en: ${r.conflicts.join(', ')}. Conserva la intención de los dos lados y ejecuta las pruebas.`; render();
+  } }]);
+}
+
+async function integrarSesion(n: number) {
+  const ses = M.catalogo.find((x) => x.id === n); if (!ses) return;
+  const tras = () => { olvidarRepo(); void recargarCatalogo().then(() => render()); };
+  try {
+    const files = await sesionesApi.integrate(n);
+    toast(`Integrada · ${files.length} ${files.length === 1 ? 'archivo' : 'archivos'}`); tras(); return;
+  } catch (err) {
+    const msg = String(err);
+    if (!/conflictos/i.test(msg)) { toast(`No se pudo integrar: ${msg}`); return; }
+    window.openSheet('La integración choca con el proyecto', `<p style="white-space:pre-wrap">${esc(msg)}</p><p>Puedes integrar fusionando a tres bandas: lo que no choque se aplica y lo que choque queda marcado en el archivo para que elijas.</p>`,
+      [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Integrar fusionando', primary: true, fn: () => {
+        window.closeSheet(); toast('Integrando…');
+        sesionesApi.integrateMerging(n).then((r) => { tras(); conflictos(r); }, (e) => toast(`No se pudo integrar: ${e}`));
+      } }]);
+  }
+}
+
 /** Vuelve a leer la línea de entrega del proyecto (tras publicar o integrar). */
 export function olvidarRepo() { repos.delete(S.project); invalidarCambios(); pintarPronto(); }
 
@@ -246,6 +282,16 @@ export function montarCambios() {
   const sel = ACT.selcommit;
   ACT.selcommit = (el) => { if (el.dataset.ver) { S.act.view = 'cambios'; S.act.cview = el.dataset.ver; } sel(el); };
   ACT.viewchanges = () => { S.act.view = 'cambios'; S.act.stage = 'tests'; S.act.cview = 'archivos'; go('actividad'); };
+  ACT.sesintegrar = (el) => {
+    const n = Number(el.dataset.n); const ses = M.catalogo.find((x) => x.id === n);
+    window.openSheet('Integrar en el proyecto', `<p>Se copian al checkout del proyecto los cambios de <span class="mono">${esc(ses?.branch ?? '')}</span>. No crea PR ni commit en el proyecto; revísalos en Cambios.</p>`,
+      [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Integrar', primary: true, fn: () => { window.closeSheet(); void integrarSesion(n); } }]);
+  };
+  ACT.seslimpiar = (el) => {
+    const n = Number(el.dataset.n);
+    window.openSheet('Borrar rama y worktree', '<p>Se borran la rama de la sesión y su carpeta de trabajo, y la sesión se cierra. Lo integrado sigue en el proyecto.</p>',
+      [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Borrar', primary: true, fn: () => { window.closeSheet(); sesionesApi.cleanup(n).then(() => { toast('Rama y worktree borrados'); olvidarRepo(); void recargarCatalogo().then(() => render()); }, (e) => toast(`No se pudo borrar: ${e}`)); } }]);
+  };
   ACT.mergeask = (el) => { void integrar(Number(el.dataset.n), (el.dataset.m as any) || 'squash'); };
   ACT.toworkbench = () => { S.lens.diffPath = S.act.file; window.openTool('revision', 'diff'); render(); };
   ACT.openurl = (el) => { const u = el.dataset.url; if (u) prApi.open(u).catch((err) => toast(`No se pudo abrir: ${err}`)); };

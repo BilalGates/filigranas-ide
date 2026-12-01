@@ -67,6 +67,14 @@ async function crearXterm(tid: string, sesion: number | null, ruta: string) {
     v.pty = id;
     term.onData((d: string) => { void pty.write(id, d); });
     term.onResize(({ cols, rows }: { cols: number; rows: number }) => { void pty.resize(id, cols, rows); });
+    // «En ejecución» mientras haya una orden en primer plano (macOS y Linux).
+    const mirar = setInterval(() => {
+      if (!v.abierto) { clearInterval(mirar); return; }
+      pty.busy(id).then((b) => {
+        const T = S.terms[tid]; if (b == null || !T || T.status === 'exited' || T.status === 'fail') return;
+        const st = b ? 'run' : 'idle'; if (T.status !== st) { T.status = st; render(); }
+      }, () => {});
+    }, 1500);
     const pid = await pty.pid(id).catch(() => null);
     const T = S.terms[tid]; if (T) { T.pid = pid ?? '—'; render(); }
   } catch (err) {

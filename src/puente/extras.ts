@@ -7,10 +7,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { cancelReview, githubLogin, pr as prApi, type PrDraft } from '../ipc';
+import { cancelReview, capabilities as capApi, extensions as extApi, githubLogin, pr as prApi, sessions as sesionesApi, TASK_KINDS, type PrDraft } from '../ipc';
 import { alPintar, trasPintar } from './ciclo';
 import { ambitoActual, olvidarRepo } from './cambios';
-import { M, recargarEspacio, rutaDe } from './modelo';
+import { M, numSesion, recargarEspacio, rutaDe } from './modelo';
 
 const campo = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement | null)?.value ?? '';
 
@@ -173,7 +173,64 @@ function bienvenida() {
   </div>`;
 }
 
+// ——— Capacidades por sesión ——————————————————————————————————————————————————
+const TIPO: Record<string, string> = { implementacion: 'Implementación', correccion: 'Corrección', refactorizacion: 'Refactorización', revision: 'Revisión', threat_model: 'Modelo de amenazas', arquitectura: 'Arquitectura', planificacion: 'Planificación', revision_independiente: 'Revisión independiente', diseno: 'Diseño', frontend: 'Frontend', auditoria_visual: 'Auditoría visual', logo: 'Logo', efectos: 'Efectos', investigacion: 'Investigación', config_repo: 'Configuración del repositorio', estadistica: 'Estadística', verificacion: 'Verificación' };
+async function capacidades(id: string) {
+  const n = numSesion(id); const s = S.sessions[id]; if (n == null || !s) return;
+  let c, ext;
+  try { [c, ext] = await Promise.all([capApi.session(n, null), extApi.list().catch(() => [])]); } catch (e) { toast(`No se pudieron leer las capacidades: ${e}`); return; }
+  const kind = c.kind ?? c.preview.kind;
+  const elegidas = new Set(c.preview.choices.map((x) => x.id));
+  const disponibles = ext.filter((e) => e.installed && e.enabled && !elegidas.has(e.id));
+  const reabrir = () => { void capacidades(id); };
+  window.openSheet(`Capacidades de «${esc(s.title)}»`, `
+    <div class="field" style="display:grid;gap:4px"><label for="capkind">Tipo de tarea</label><select id="capkind" data-act="capkind" data-n="${n}"><option value="">Automático${c.preview.kind ? ` · ${esc(TIPO[c.preview.kind] ?? c.preview.kind)}` : ''}</option>${TASK_KINDS.map((k) => `<option value="${k}" ${c.kind === k ? 'selected' : ''}>${esc(TIPO[k] ?? k)}</option>`).join('')}</select></div>
+    <p style="font-size:12px;color:var(--t2);margin:6px 0 10px">Rol ${esc(ROLES_ES[c.preview.role] ?? c.preview.role)} · ${esc(kind ? TIPO[kind] ?? kind : 'sin tipo')} · ${esc(c.preview.kindOrigin)}</p>
+    ${c.preview.warnings.map((w) => `<div class="notice">${icon('warn')}<div class="grow">${esc(w)}</div></div>`).join('')}
+    <div class="rel-list">${c.preview.choices.map((x) => `<div class="row">${window.stateShape(x.state === 'selected' ? 'ok' : 'wait')}<span class="lbl">${esc(x.name)} <span class="mono" style="color:var(--t2)">${esc(x.version)}</span></span><span class="meta">${esc(x.reason)} · ${x.tokens.toLocaleString('es-ES')} tokens</span>${x.policy === 'mandatory' ? '<span class="badge">Obligatoria</span>' : `<button class="btn sm ghost" data-act="capreq" data-n="${n}" data-ext="${esc(x.id)}" data-on="0">Quitar</button>`}</div>`).join('') || '<p style="font-size:13px;color:var(--t2)">Ninguna capacidad para esta sesión.</p>'}</div>
+    ${disponibles.length ? `<div class="field" style="display:grid;gap:4px;margin-top:10px"><label for="capadd">Añadir para esta sesión</label><select id="capadd" data-act="capadd" data-n="${n}"><option value="">Elige una extensión…</option>${disponibles.map((e) => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></div>` : ''}
+    <p style="font-size:12px;color:var(--t2);margin:8px 0 0">Se aplican desde el próximo turno. Las obligatorias las fija la política del proyecto.</p>`,
+  [{ l: 'Cerrar', primary: true, fn: window.closeSheet }]);
+  capReabrir = reabrir;
+}
+let capReabrir: () => void = () => {};
+const ROLES_ES: Record<string, string> = { pm: 'Project Manager', architect: 'Arquitecto', senior: 'Implementador', junior: 'Implementador júnior', verifier: 'Verificador', auditor: 'Auditor', auditor2: 'Segundo auditor', security: 'Seguridad', designer: 'Diseñador', graphic: 'Gráfico', researcher: 'Investigador', data: 'Datos' };
+
+// ——— Eliminar historial ———————————————————————————————————————————————————
+function borrarHistorial(id: string) {
+  const s = S.sessions[id]; const n = numSesion(id); if (!s) return;
+  if (s.kind === 'pm' || n == null) { toast('El historial del Project Manager no se borra; archiva sus conversaciones'); return; }
+  if (s.engine && s.engine !== 'claude') { toast(`El historial de ${PROVIDERS[s.provider]?.name ?? 'esta sesión'} lo guarda su CLI; bórralo desde ella`); return; }
+  window.openSheet(`Eliminar el historial de «${esc(s.title)}»`, '<p>Se borra la conversación de esta sesión de este equipo y la próxima vez empieza una nueva. Las tareas, las evidencias, la rama y la PR no cambian. No se puede deshacer.</p>',
+    [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Eliminar historial', primary: true, fn: () => {
+      window.closeSheet();
+      sesionesApi.deleteHistory(n).then(() => { S.threads[id] = []; toast('Historial eliminado · la sesión sigue disponible'); render(); }, (e) => toast(`No se pudo eliminar: ${e}`));
+    } }]);
+}
+
 export function montarExtras(plataforma: string, nativo: boolean) {
+  window.askDeleteHistory = borrarHistorial;
+  ACT.capreq = (el) => { capApi.request(Number(el.dataset.n), el.dataset.ext!, el.dataset.on === '1').then(() => capReabrir(), (e) => toast(`No se pudo cambiar: ${e}`)); };
+  document.addEventListener('change', (e) => {
+    const el = e.target as HTMLSelectElement | null; if (!el || !el.dataset.n) return;
+    if (el.id === 'capkind') capApi.setKind(Number(el.dataset.n), el.value || null).then(() => capReabrir(), (err) => toast(`No se pudo cambiar: ${err}`));
+    else if (el.id === 'capadd' && el.value) capApi.request(Number(el.dataset.n), el.value, true).then(() => capReabrir(), (err) => toast(`No se pudo añadir: ${err}`));
+  });
+  window.sessionMenu = function sessionMenu(id: string, el: HTMLElement | null, at?: { x: number; y: number }) {
+    const s = S.sessions[id]; if (!s) return;
+    const items: any[] = [
+      { l: 'Abrir', i: 'bench', k: '↩', fn: () => window.selectSession(id) },
+      { l: 'Renombrar', i: 'edit', fn: () => { S.renaming = id; S._focus = '#rename-in'; render(); (document.getElementById('rename-in') as HTMLInputElement | null)?.select(); } },
+      { l: 'Abrir Observar', i: 'eye', fn: () => { window.selectSession(id); window.openTool('observar'); } },
+      { l: 'Capacidades…', i: 'shield', disabled: numSesion(id) == null, why: numSesion(id) == null ? 'El Project Manager no carga extensiones' : '', fn: () => { void capacidades(id); } },
+      { l: 'Copiar referencia', i: 'copy', fn: () => window.copyText(`session://${PROJECTS.find((p: any) => p.id === s.project)?.name ?? ''}/${id}`) },
+      { sep: true },
+      { l: 'Archivar', i: 'archive', d: 'Oculta de la lista. El historial se conserva.', fn: () => window.archiveSession(id) },
+      { l: 'Eliminar historial…', i: 'trash', danger: true, fn: () => borrarHistorial(id) },
+    ];
+    if (s.kind === 'pm') items.splice(1, 1);
+    if (at) window.openMenu(null, items, { x: at.x, y: at.y, label: 'Acciones de sesión' }); else window.openMenu(el, items, { label: 'Acciones de sesión' });
+  };
   const inicio = window.renderHome;
   window.renderHome = function renderHome() { return PROJECTS.length ? inicio() : bienvenida(); };
   alPintar(() => { if (!PROJECTS.length && S.dest !== 'inicio' && S.dest !== 'ajustes') S.dest = 'inicio'; });

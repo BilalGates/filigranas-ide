@@ -596,6 +596,10 @@ mockIPC(
         return { branch: 'main', commits: [{ message: 'fix(lib): describe el cambio', files: ['src/lib/autonomy.ts'] }], notes: 'Grupos del script de Filigranas: completa los mensajes.', fallback: true };
       case 'larry_commit':
         return { created: ['9af2c5b fix(lib): valida la política antes de encolar'], stopped: null };
+      case 'pty_busy':
+        return null;
+      case 'session_history_delete':
+        return null;
       case 'project_clone':
         return fail('Clonar necesita la app de escritorio de Filigranas');
       case 'editor_unsaved':

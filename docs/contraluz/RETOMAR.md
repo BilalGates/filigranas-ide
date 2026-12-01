@@ -82,6 +82,12 @@ Las pantallas o funciones que no salen en el Artifact se crean con el mismo esti
   - Windows: controles de ventana a la derecha (`.wctl` en `nativo.css`) y atajos con Ctrl. La barra conserva su rejilla sin semáforo.
   - Salud del código en la etapa Tests: comprobaciones, hallazgos y resolución con motivo.
   - Inicio con el espacio vacío: bienvenida con elegir carpeta y clonar; ningún destino se rompe sin proyectos.
+- **Flecos (2026-12-01):**
+  - Integrar una sesión aislada en el proyecto desde Cambios (`session_integrate`); si choca, integrar fusionando y hoja de conflictos con «Pedir al Project Manager»; luego borrar rama y worktree (`session_cleanup`).
+  - «Capacidades…» en el menú de sesión: tipo de tarea, extensiones elegidas, quitar y añadir (`capabilities_*`).
+  - Política de cada extensión por rol en su ficha de Ajustes (`extensions_policies`, `extensions_set_policy`).
+  - «Eliminar historial…» real con el comando nuevo `session_history_delete` (Claude).
+  - Terminales «en ejecución» con el comando nuevo `pty_busy` (orden en primer plano).
 - **Fase 8 (parte hecha en la nube):** 276 pruebas de Rust y 39 de TypeScript en verde, `cargo check` limpio y fidelidad idéntica en los 20 estados.
 
 ## Pendiente, en este orden
@@ -90,13 +96,10 @@ Las pantallas o funciones que no salen en el Artifact se crean con el mismo esti
    - `pnpm tauri dev` desde un worktree aparte. No tocar `/Users/bilalwriach/repositorios/filigranas-ide` ni sustituir el `.app` instalado sin autorización.
    - Revisar: semáforo y arrastre, ⌘Q con un archivo sin guardar, Probar conexión de cada proveedor, Conectar GitHub, Preparar PR en una rama de prueba, Clonar, Actualizaciones.
    - Windows: probar los controles de ventana y el cierre con archivos sin guardar.
-2. **Lo que aún falta del Artifact o del núcleo:**
-   - Conflictos al integrar una sesión (`session_integrate_merging` devuelve `conflicts`): falta la pantalla.
-   - Capacidades por sesión (`capabilities_session`, `capabilities_request`): falta en la ficha de la sesión.
-   - Políticas de extensiones por rol (`extensions_policies`): solo se ve la política por defecto.
-   - Borrar historial y estado «run» de los terminales.
+2. **Lo que aún falta:**
    - Artifacts u Objeto del Workbench: el núcleo aún no tiene ese concepto.
-   - Restos de datos de ejemplo del guion en sitios poco visibles (terminal de demostración del guion, líneas ~2464 y ~4376 de `especimen.js`; chip de PR de Hilos ~2260).
+   - Windows no sabe si un terminal tiene una orden en marcha (`pty_busy` devuelve `None`); en macOS y Linux sí.
+   - Borrar historial solo funciona en sesiones de Claude; Codex y Antigravity lo guardan en su CLI.
 3. **PR y merge:** solo con la autorización del usuario.
 
 ## Restaurar la rama si el contenedor se perdió

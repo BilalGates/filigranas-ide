@@ -165,6 +165,22 @@ pub fn pty_pid(state: State<AppState>, id: u32) -> CmdResult<Option<u32>> {
     Ok(state.ptys.open.lock().map_err(err)?.get(&id).and_then(|pty| pty.child.process_id()))
 }
 
+/// Si el terminal tiene una orden en primer plano (el grupo de procesos del
+/// terminal ya no es el del shell). En Windows no hay forma fiable de saberlo:
+/// devuelve `None` y la interfaz no marca el terminal como «en ejecución».
+#[tauri::command]
+pub fn pty_busy(state: State<AppState>, id: u32) -> CmdResult<Option<bool>> {
+    let open = state.ptys.open.lock().map_err(err)?;
+    let Some(pty) = open.get(&id) else { return Ok(None) };
+    #[cfg(unix)]
+    {
+        let shell = pty.child.process_id();
+        Ok(match (pty.master.process_group_leader(), shell) { (Some(fg), Some(sh)) => Some(fg as u32 != sh), _ => None })
+    }
+    #[cfg(not(unix))]
+    { let _ = pty; Ok(None) }
+}
+
 impl Ptys {
     pub fn has_open(&self) -> CmdResult<bool> {
         Ok(!self.open.lock().map_err(err)?.is_empty())

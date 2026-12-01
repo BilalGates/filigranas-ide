@@ -207,6 +207,7 @@ export const pty = {
   resize: (id: number, cols: number, rows: number) => invoke<void>('pty_resize', { id, cols, rows }),
   close: (id: number) => invoke<void>('pty_close', { id }),
   pid: (id: number) => invoke<number | null>('pty_pid', { id }),
+  busy: (id: number) => invoke<boolean | null>('pty_busy', { id }),
 };
 
 // Coordinador (Codex app-server). Tipos reducidos a lo que se pinta.
@@ -328,6 +329,7 @@ export const sessions = {
   createSubsession: (parentId: number, engine: string, title: string | null = null, skillRole: SkillRole | null = null) =>
     invoke<Session>('session_create_subsession', { parentId, engine, title, skillRole }),
   history: (id: number) => invoke<any[]>('session_history', { id }),
+  deleteHistory: (id: number) => invoke<void>('session_history_delete', { id }),
   result: (id: number) => invoke<string>('session_result', { id }),
   send: (id: number, text: string, effort: string | null, task: number | null, attachments: ChatAttachment[], expectedEngine: string) => invoke<void>('session_send', { id, text, effort, task, attachments, expectedEngine }).then(() => { window.dispatchEvent(new CustomEvent('filigranas:session-sent', { detail: { id } })); }),
   interrupt: (id: number) => invoke<void>('session_interrupt', { id }),

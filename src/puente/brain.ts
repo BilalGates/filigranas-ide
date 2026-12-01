@@ -333,6 +333,23 @@ export function montarBrain() {
   ACT.bfrom = (el) => { const b = item(el.dataset.id!); const t = b?.raw?.sourceTask; if (t != null) window.openTask(`T-${t}`); else toast('El origen no está en este equipo'); };
   ACT.asel = (el) => { const id = el.dataset.id!; S.brain.asel = id; S.brain.card = true; if (S.brainItems.find((b: any) => b.id === id)) S.brain.sel = id; render(); };
 
+  // El Artifact guarda `go` dentro de su módulo. Observar el cambio de destino
+  // cubre por igual botones, atajos, paleta y enlaces internos.
+  let destino = S.dest;
+  Object.defineProperty(S, 'dest', {
+    configurable: true, enumerable: true,
+    get: () => destino,
+    set: (nuevo: string) => {
+      const entrar = nuevo === 'brain' && destino !== 'brain';
+      destino = nuevo;
+      if (!entrar) return;
+      S.brain.scope = 'propio'; S.brain.sel = null;
+      const pid = S.project;
+      if (pid && datos.get(pid)) volcar();
+      else if (pid) void cargar(pid);
+    },
+  });
+
   window.addEventListener('filigranas:catalogo', () => { datos.delete(S.project); });
   // La miga del Artifact nombra un proyecto fijo para el ámbito ajeno.
   trasPintar(() => {

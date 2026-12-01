@@ -28,6 +28,23 @@ test('versionado de CI sincroniza manifiestos sin modificar main y distingue can
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('versionado de CI cambia Cargo con saltos CRLF (checkout de Windows) y falla si no puede', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'filigranas-release-crlf-'));
+  try {
+    mkdirSync(join(dir, 'src-tauri'));
+    writeFileSync(join(dir, 'package.json'), '{"version":"0.1.0"}');
+    writeFileSync(join(dir, 'src-tauri/tauri.conf.json'), '{"version":"0.1.0","bundle":{}}');
+    for (const file of ['Cargo.toml', 'Cargo.lock']) writeFileSync(join(dir, 'src-tauri', file), '[package]\r\nname = "filigranas"\r\nversion = "0.1.0"\r\n');
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: dir });
+    const run = () => execFileSync(process.execPath, [join(scripts, 'prepare.mjs')], { cwd: dir, stdio: 'pipe', env: { ...process.env, CHANNEL: 'development', GITHUB_RUN_NUMBER: '23', GITHUB_OUTPUT: '' } });
+    run();
+    for (const file of ['Cargo.toml', 'Cargo.lock']) assert.ok(readFileSync(join(dir, 'src-tauri', file), 'utf8').includes('version = "0.2.23-dev.0"\r\n'));
+    writeFileSync(join(dir, 'src-tauri/Cargo.toml'), '[package]\nname = "otro"\nversion = "0.1.0"\n');
+    assert.throws(run);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('manifiesto rechaza una matriz incompleta y enlaza cada arquitectura a su paquete firmado', () => {
   const dir = mkdtempSync(join(tmpdir(), 'filigranas-manifest-'));
   try {

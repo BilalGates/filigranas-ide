@@ -200,8 +200,8 @@ const ROLES_ES: Record<string, string> = { pm: 'Project Manager', architect: 'Ar
 function borrarHistorial(id: string) {
   const s = S.sessions[id]; const n = numSesion(id); if (!s) return;
   if (s.kind === 'pm' || n == null) { toast('El historial del Project Manager no se borra; archiva sus conversaciones'); return; }
-  if (s.engine && s.engine !== 'claude') { toast(`El historial de ${PROVIDERS[s.provider]?.name ?? 'esta sesión'} lo guarda su CLI; bórralo desde ella`); return; }
-  window.openSheet(`Eliminar el historial de «${esc(s.title)}»`, '<p>Se borra la conversación de esta sesión de este equipo y la próxima vez empieza una nueva. Las tareas, las evidencias, la rama y la PR no cambian. No se puede deshacer.</p>',
+  const acp = s.engine && !['claude', 'codex'].includes(s.engine);
+  window.openSheet(`Eliminar el historial de «${esc(s.title)}»`, `<p>Se borra la conversación de esta sesión de este equipo y la próxima vez empieza una nueva. Las tareas, las evidencias, la rama y la PR no cambian. No se puede deshacer.</p>${acp ? `<p style="font-size:12px;color:var(--t2)">${esc(PROVIDERS[s.provider]?.name ?? 'Su CLI')} puede conservar su propia copia; Filigranas ya no la reanuda.</p>` : ''}`,
     [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Eliminar historial', primary: true, fn: () => {
       window.closeSheet();
       sesionesApi.deleteHistory(n).then(() => { S.threads[id] = []; toast('Historial eliminado · la sesión sigue disponible'); render(); }, (e) => toast(`No se pudo eliminar: ${e}`));

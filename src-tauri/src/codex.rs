@@ -647,6 +647,17 @@ impl Codex {
         result
     }
 
+    /// Ruta del archivo de un hilo, si el app-server la conoce.
+    pub(crate) fn thread_path(&self, app: &AppHandle, thread: &str) -> CmdResult<Option<String>> {
+        let rpc = self.rpc(app)?;
+        let metadata = rpc.request("thread/read", json!({ "threadId": thread, "includeTurns": false }), SHORT);
+        match metadata {
+            Ok(m) => Ok(m.pointer("/thread/path").and_then(Value::as_str).map(str::to_owned)),
+            Err(e) if e.contains("no rollout") || e.contains("thread not found") => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Carga (o crea) el hilo del proyecto. Devuelve el proceso, el id y la
     /// respuesta de `thread/resume` o `thread/start` si hubo que pedirla.
     fn thread(&self, app: &AppHandle, state: &AppState, path: &str, session: Option<&db::Session>, force: bool) -> CmdResult<(Arc<Rpc>, String, Option<Value>)> {

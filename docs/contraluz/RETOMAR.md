@@ -88,6 +88,10 @@ Las pantallas o funciones que no salen en el Artifact se crean con el mismo esti
   - Política de cada extensión por rol en su ficha de Ajustes (`extensions_policies`, `extensions_set_policy`).
   - «Eliminar historial…» real con el comando nuevo `session_history_delete` (Claude).
   - Terminales «en ejecución» con el comando nuevo `pty_busy` (orden en primer plano).
+- **Últimos límites (2026-12-01):**
+  - Artefactos (`src/puente/artefactos.ts`): planes de trabajo (`task_flow`) y capturas de Studio (`design_*`) en Objeto, Hilos e Inicio, con versión, estado y aprobación reales.
+  - Terminales «en ejecución» también en Windows (procesos hijos del shell).
+  - «Eliminar historial…» para Claude (transcript), Codex (archivo `rollout-…jsonl` del hilo) y ACP (transcript de Filigranas).
 - **Fase 8 (parte hecha en la nube):** 276 pruebas de Rust y 39 de TypeScript en verde, `cargo check` limpio y fidelidad idéntica en los 20 estados.
 
 ## Pendiente, en este orden
@@ -96,10 +100,7 @@ Las pantallas o funciones que no salen en el Artifact se crean con el mismo esti
    - `pnpm tauri dev` desde un worktree aparte. No tocar `/Users/bilalwriach/repositorios/filigranas-ide` ni sustituir el `.app` instalado sin autorización.
    - Revisar: semáforo y arrastre, ⌘Q con un archivo sin guardar, Probar conexión de cada proveedor, Conectar GitHub, Preparar PR en una rama de prueba, Clonar, Actualizaciones.
    - Windows: probar los controles de ventana y el cierre con archivos sin guardar.
-2. **Lo que aún falta:**
-   - Artifacts u Objeto del Workbench: el núcleo aún no tiene ese concepto.
-   - Windows no sabe si un terminal tiene una orden en marcha (`pty_busy` devuelve `None`); en macOS y Linux sí.
-   - Borrar historial solo funciona en sesiones de Claude; Codex y Antigravity lo guardan en su CLI.
+2. **Por validar en Windows:** `pty_busy` usa una instantánea de procesos (hijos del shell); se comprobó que compila contra `windows-sys` para `x86_64-pc-windows-msvc`, no en una máquina real.
 3. **PR y merge:** solo con la autorización del usuario.
 
 ## Restaurar la rama si el contenedor se perdió

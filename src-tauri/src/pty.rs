@@ -166,8 +166,7 @@ pub fn pty_pid(state: State<AppState>, id: u32) -> CmdResult<Option<u32>> {
 }
 
 /// Si el terminal tiene una orden en primer plano (el grupo de procesos del
-/// terminal ya no es el del shell). En Windows no hay forma fiable de saberlo:
-/// devuelve `None` y la interfaz no marca el terminal como «en ejecución».
+/// terminal ya no es el del shell). En Windows, si el shell tiene procesos hijos.
 #[tauri::command]
 pub fn pty_busy(state: State<AppState>, id: u32) -> CmdResult<Option<bool>> {
     let open = state.ptys.open.lock().map_err(err)?;
@@ -177,8 +176,38 @@ pub fn pty_busy(state: State<AppState>, id: u32) -> CmdResult<Option<bool>> {
         let shell = pty.child.process_id();
         Ok(match (pty.master.process_group_leader(), shell) { (Some(fg), Some(sh)) => Some(fg as u32 != sh), _ => None })
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    { Ok(pty.child.process_id().and_then(has_children)) }
+    #[cfg(not(any(unix, windows)))]
     { let _ = pty; Ok(None) }
+}
+
+/// Windows: hay una orden en marcha si el shell tiene algún proceso hijo
+/// (salvo el anfitrión de consola).
+#[cfg(windows)]
+fn has_children(pid: u32) -> Option<bool> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    // SAFETY: instantánea de procesos de solo lectura; la estructura se
+    // inicializa con su tamaño y el identificador se cierra siempre.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE { return None; }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = false;
+        let mut ok = Process32FirstW(snap, &mut e) != 0;
+        while ok {
+            if e.th32ParentProcessID == pid {
+                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                let name = String::from_utf16_lossy(&e.szExeFile[..len]).to_ascii_lowercase();
+                if name != "conhost.exe" && name != "openconsole.exe" { found = true; break; }
+            }
+            ok = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+        Some(found)
+    }
 }
 
 impl Ptys {

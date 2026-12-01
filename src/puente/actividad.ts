@@ -28,7 +28,7 @@ const RESULTADO: Record<string, string> = {
 const ORIGEN: Record<string, string> = { local: 'Reglas locales', shadow: 'Jev en sombra', jev: 'Jev', manual: 'Manual', api_error: 'Jev no respondió', unconfigured: 'Sin Jev configurado' };
 
 /** Estado del Artifact a partir de la fase del runtime y el estado guardado. */
-function estado(t: Task): string {
+export function estado(t: Task): string {
   if (t.status === 'done') return 'Aceptada';
   if (['review', 'ready_to_merge', 'verifying'].includes(t.status) || t.phase === 'verifying') return 'Pendiente de revisión';
   switch (t.phase) {

@@ -258,7 +258,7 @@ function renderHome() {
           ${PROJECTS.concat(S.extraProjects).map((p: any) => `<div class="prow" data-act="openproj" data-id="${p.id}" data-ctx="project" role="button" tabindex="0" aria-label="Abrir ${esc(p.name)}"><span class="pmark">${p.stale ? stateShape('fail') : p.branch ? icon('branch') : icon('folder')}</span><span class="tx"><b>${esc(p.name)}</b><span class="mono">${esc(p.path)}</span></span><span class="ps">${esc(p.state)}<i>${esc(p.last)}</i></span></div>`).join('')}
           <div class="home-actions"><button class="key" data-act="openfolder">${icon('folder')} Abrir carpeta…</button><button class="key" data-act="clone">${icon('branch')} Clonar…</button></div>
         </section>
-        <section aria-label="Artefactos"><h3>Artefactos</h3><div class="h4-arts"></div><p class="muted">Los artefactos que publiquen tus sesiones aparecerán aquí.</p></section>
+        <section aria-label="Artefactos"><h3>Artefactos</h3><div class="h4-arts">${ARTIFACTS.slice(0, 3).map((x: any) => window.artCard(x)).join('')}</div>${ARTIFACTS.length ? '' : '<p class="muted">Los planes de trabajo y las capturas de Studio aparecerán aquí.</p>'}</section>
       </div>
       <footer class="h4-colophon"><span>Compuesto en grafito sobre papel mineral</span><i></i><span>${plural(PROJECTS.length, 'proyecto', 'proyectos')} · ${plural(M.catalogo.length, 'sesión', 'sesiones')}</span></footer>
     </div>

@@ -1,3 +1,4 @@
+import { montarRamas } from './ramas';
 // Menú de proyecto y acciones de carpeta con el núcleo. Las entradas y su
 // orden son las del Artifact; cambian los efectos.
 import { api } from '../ipc';
@@ -19,6 +20,7 @@ async function archivar(id: string, archivado: boolean) {
 }
 
 export function montarProyectos() {
+  montarRamas();
   ACT.organizeprojects = () => organizarGrupos();
   window.projectMenu = function projectMenu(id: string, el: HTMLElement | null, at?: { x: number; y: number }) {
     const p = PROJECTS.find((x) => x.id === id); if (!p) return;

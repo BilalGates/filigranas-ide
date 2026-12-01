@@ -677,7 +677,8 @@ function renderSessionTree(){
     <div class="exp-scroll" role="tree" aria-label="Sesiones de ${esc(p.name)}">
       <div class="exp-sect">Sesiones <span class="num">${list.length}</span></div>
       ${tree || `<div style="padding:8px;color:var(--t2);font-size:12.5px">Aún no hay sesiones en este proyecto.</div>`}
-      ${p.branch ? `<div class="exp-sect" style="margin-top:8px">Rama del proyecto</div><div class="row dim" style="cursor:default">${icon('branch')}<span class="lbl mono">${esc(p.branch)}</span></div>` : ''}
+      <div class="exp-sect" style="margin-top:8px">Ramas locales y remotas</div>
+      ${p.branchError ? `<div class="muted" role="alert">No se pudieron consultar las ramas: ${esc(p.branchError)}</div>` : (p.branchInventory ? p.branchInventory.branches.flatMap(b=>[b.localRef ? {name:b.localRef.replace(/^refs\/heads\//,''),local:true} : null,b.remoteRef ? {name:b.remoteRef.replace(/^refs\/remotes\//,''),local:false} : null].filter(Boolean)).map(b=>`<div class="row dim" style="cursor:default" title="${esc(b.name)} · ${b.local?'Local':'Remota'}">${icon('branch')}<span class="lbl mono">${esc(b.name)}</span><span class="num">${b.local?(b.name===p.branch?'Activa':'Local'):'Remota'}</span></div>`).join('') || '<div class="muted">Sin ramas</div>' : `<div class="row dim">${icon('branch')}<span class="lbl mono">${esc(p.branch || 'Consultando…')}</span></div>`)}
     </div>`;
 }
 
@@ -2730,7 +2731,7 @@ function renderComposer(s){
   const pct = s.ctx ? Math.round(s.ctx.used/s.ctx.total*100) : null;
   return `<div class="composer-zone"><div class="composer-inner">
     ${q.length?`<div class="ctx-line">${icon('queue')} En cola · ${q.length} ${q.length>1?'mensajes':'mensaje'} para ${P.name} en esta sesión <button class="lnk" data-act="unqueue">Retirar</button></div>`:''}
-    <div class="ctx-line">${notice ? `<span class="ctx-n">${notice}</span>` : `<span class="ctx-path"><b>${esc(p.name)}</b>${s.branch?`<i>/</i>${esc(s.branch)}`:''}${s.wt?`<i>·</i>${esc(s.wt)}`:''}</span>`}</div>
+    <div class="ctx-line">${notice ? `<span class="ctx-n">${notice}</span>` : `<span class="ctx-path"><b>${esc(p.name)}</b>${(s.branch||p.branch)?`<i>/</i>${icon('branch')}${esc(s.branch||p.branch)}`:''}${s.wt?`<i>·</i>${esc(s.wt)}`:''}</span>`}</div>
     <div class="composer inst ${busy?'busy':''}" id="composer-box">
       <span class="c-screw tl" aria-hidden="true"></span><span class="c-screw tr" aria-hidden="true"></span>
       ${chips.length?`<div class="chips">${chips.map((c,i)=>`<span class="chip ${c.isNew?'new':''}" title="${esc(c.full||c.label)}">${icon(c.icon||'file')}<span>${esc(c.label)}</span><button data-act="rmchip" data-i="${i}" aria-label="Quitar referencia ${esc(c.label)}">${icon('x')}</button></span>`).join('')}</div>`:''}

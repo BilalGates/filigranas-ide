@@ -260,7 +260,7 @@ pub(crate) fn clone_target(input: &str) -> CmdResult<(String, String)> {
         if parts.len() != 2 || !parts.iter().all(|p| ok(p)) { return Err(bad()); }
         format!("https://github.com/{raw}.git")
     };
-    let last = url.trim_end_matches('/').rsplit(|c| c == '/' || c == ':').next().unwrap_or("");
+    let last = url.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("");
     let name = last.strip_suffix(".git").unwrap_or(last);
     if name.is_empty() || name.starts_with('.') || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) { return Err(bad()); }
     let name = name.to_string();
@@ -283,10 +283,11 @@ pub async fn project_clone(app: AppHandle, address: String) -> CmdResult<Workspa
         if !out.status.success() {
             let e = String::from_utf8_lossy(&out.stderr);
             let _ = std::fs::remove_dir_all(&dest);
-            return Err(e.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("git clone falló").to_string());
+            return Err(e.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("git clone falló").to_string());
         }
         let conn = state.db.lock().map_err(err)?;
         let ws = load(&conn);
+        drop(conn);
         ws
     }).await.map_err(err)?
 }

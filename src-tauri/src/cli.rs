@@ -53,6 +53,61 @@ pub(crate) fn resolve(name: &str) -> std::path::PathBuf {
 }
 
 /// Una app abierta desde Finder puede heredar un PATH sin las CLI del usuario.
+/// En Windows, el PATH heredado se congela al arrancar el proceso padre
+/// (Explorer, terminal, VS Code): una CLI instalada después, como Codex, no
+/// aparecería. Se relee del registro en cada llamada.
+#[cfg(windows)]
+pub(crate) fn login_path() -> Option<&'static str> {
+    static PATH: Mutex<Option<&'static str>> = Mutex::new(None);
+    let fresh = windows_path(std::env::var("PATH").ok(), registry_path())?;
+    let mut cached = PATH.lock().ok()?;
+    match *cached {
+        Some(old) if old == fresh => {}
+        // Solo se reserva memoria nueva cuando el PATH cambia, algo raro.
+        _ => *cached = Some(Box::leak(fresh.into_boxed_str())),
+    }
+    *cached
+}
+
+/// PATH heredado seguido del de sistema y el de usuario, sin repetidos.
+#[cfg(windows)]
+fn windows_path(inherited: Option<String>, registry: [Option<String>; 2]) -> Option<String> {
+    let mut seen = HashSet::new();
+    let dirs: Vec<String> = inherited
+        .into_iter()
+        .chain(registry.into_iter().flatten())
+        .flat_map(|p| p.split(';').map(str::to_owned).collect::<Vec<_>>())
+        .filter(|d| !d.trim().is_empty() && seen.insert(d.trim().trim_end_matches('\\').to_lowercase()))
+        .collect();
+    (!dirs.is_empty()).then(|| dirs.join(";"))
+}
+
+/// PATH de sistema y de usuario del registro, con variables expandidas.
+#[cfg(windows)]
+fn registry_path() -> [Option<String>; 2] {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ};
+    fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+    fn read(root: HKEY, key: &str) -> Option<String> {
+        let (key, name) = (wide(key), wide("Path"));
+        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+        let mut size = 0u32;
+        // SAFETY: cadenas terminadas en NUL; la primera llamada solo pide el tamaño.
+        if unsafe { RegGetValueW(root, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) } != 0 { return None; }
+        let mut buf = vec![0u16; size as usize / 2 + 1];
+        size = (buf.len() * 2) as u32;
+        // SAFETY: `buf` tiene `size` bytes disponibles.
+        if unsafe { RegGetValueW(root, key.as_ptr(), name.as_ptr(), flags, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size) } != 0 { return None; }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+    [
+        read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        read(HKEY_CURRENT_USER, "Environment"),
+    ]
+}
+
+/// Una app abierta desde Finder puede heredar un PATH sin las CLI del usuario.
+#[cfg(not(windows))]
 pub(crate) fn login_path() -> Option<&'static str> {
     static PATH: OnceLock<Option<String>> = OnceLock::new();
     PATH.get_or_init(|| {
@@ -147,6 +202,20 @@ mod tests {
         waiter.join().unwrap();
         assert!(start.elapsed() >= Duration::from_millis(200) && start.elapsed() < Duration::from_secs(5));
         wait_update("otra-cli"); // sin actualización en curso no espera
+    }
+
+    /// Una CLI instalada después de arrancar (solo en el PATH del registro)
+    /// se encuentra sin reiniciar, y el PATH heredado conserva la prioridad.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_path_adds_the_registry_entries_to_the_inherited_one() {
+        let merged = windows_path(
+            Some(r"C:\Heredado;C:\Comun\".into()),
+            [Some(r"c:\comun;C:\Sistema".into()), Some(r"C:\Users\u\AppData\Local\Programs\OpenAI\Codex\bin;;".into())],
+        );
+        assert_eq!(merged.as_deref(), Some(r"C:\Heredado;C:\Comun\;C:\Sistema;C:\Users\u\AppData\Local\Programs\OpenAI\Codex\bin"));
+        assert_eq!(windows_path(None, [None, None]), None);
+        assert!(registry_path()[1].is_some(), "el usuario siempre tiene la clave Environment");
     }
 
     /// El ejecutable de pruebas se relanza dos veces: «app» no tiene consola,

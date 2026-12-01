@@ -235,6 +235,19 @@ function actualizar(op: 'check' | 'download', canal?: string) {
   p.then((v) => { D.act = v; toast(v.version ? (v.downloaded ? `Versión ${v.version} lista para instalar` : `Versión ${v.version} disponible`) : 'Filigranas está al día'); }, (e) => { D.actError = String(e); }).finally(pintarPronto);
 }
 
+/** Comprobación en segundo plano: a los 15 s de abrir y cada 6 horas, como el
+ *  front anterior. Solo avisa cuando hay una versión nueva; nunca instala sola. */
+let avisada = '';
+function comprobarEnSegundoPlano() {
+  invoke<Actualizacion>('update_check', { selected: null }).then((v) => {
+    D.act = v; D.actError = null;
+    if (v.version && v.version !== avisada) {
+      avisada = v.version;
+      toast(`Filigranas ${v.version} disponible · instálala en Ajustes › Acerca de`);
+    }
+  }, () => {}).finally(pintarPronto);
+}
+
 // ——— Preferencias de interfaz en este equipo ———————————————————————————————
 const CLAVE = 'filigranas.contraluz.prefs';
 const PREFS = ['density', 'ts', 'transp', 'grain', 'semantic', 'atmos'] as const;
@@ -249,6 +262,8 @@ function guardarPrefs() {
 }
 
 export function montarAjustes() {
+  setTimeout(comprobarEnSegundoPlano, 15_000);
+  setInterval(comprobarEnSegundoPlano, 6 * 60 * 60 * 1000);
   leerPrefs(); if (S.themePref) window.applyTheme?.();
   alPintar(guardarPrefs);
   // Sin simulación del espécimen en el índice de búsqueda.

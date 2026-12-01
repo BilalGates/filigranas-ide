@@ -1,4 +1,5 @@
 mod acp;
+mod app_icon;
 mod providers;
 mod antigravity;
 mod approval;
@@ -445,6 +446,7 @@ pub fn run() {
             containers::container_logs,
             sysmon::system_metrics,
             window::window_backdrop,
+            app_icon::set_app_icon,
             close_guard::editor_unsaved,
             close_guard::close_confirmed,
         ]))

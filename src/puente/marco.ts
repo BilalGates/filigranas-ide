@@ -4,6 +4,7 @@
 // semáforo dibujado. En la app la ventana ocupa toda la vista (el estado
 // «ampliada» del propio Artifact), el semáforo es el de macOS y los botones
 // de ventana actúan sobre la ventana real.
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { alPintar } from './ciclo';
 
@@ -36,6 +37,11 @@ export function montarMarco(plataforma: string) {
   const aplicar = window.applyTheme;
   window.applyTheme = function applyTheme() {
     aplicar();
+    if (plataforma === 'mac' && isTauri()) {
+      void invoke<void>('set_app_icon', { dark: html.dataset.theme === 'dark' }).catch((error: unknown) => {
+        console.warn('No se pudo actualizar el icono de Filigranas', error);
+      });
+    }
     const pref = S.themePref;
     void win.setTheme(pref === 'claro' ? 'light' : pref === 'oscuro' ? 'dark' : null).catch(() => {});
   };

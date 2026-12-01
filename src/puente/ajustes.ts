@@ -3,7 +3,7 @@
 // Apariencia y Movimiento son preferencias de la interfaz: se guardan en este
 // equipo. Se quita la «Simulación del espécimen».
 import { invoke } from '@tauri-apps/api/core';
-import { extensions as extApi, jev as jevApi, providers as provApi, sessions as sesionesApi, skills as skillsApi, type Extension, type JevStatus, type ProviderHealth, type SkillAssignment } from '../ipc';
+import { extensions as extApi, instructions as instrApi, jev as jevApi, providers as provApi, sessions as sesionesApi, skills as skillsApi, type Extension, type JevStatus, type ProviderHealth, type InstructionSource, type SkillAssignment } from '../ipc';
 import { alPintar, pintarPronto } from './ciclo';
 import { M, rutaDe } from './modelo';
 
@@ -15,6 +15,7 @@ const D = {
   ext: null as Extension[] | null,
   asignaciones: new Map<string, SkillAssignment[]>(),
   pmModo: new Map<string, string>(),
+  instr: new Map<string, InstructionSource[]>(),
   act: null as Actualizacion | null,
   actError: null as string | null,
   cargando: new Set<string>(),
@@ -111,7 +112,18 @@ function setRoles() {
   return `<h1>Roles y permisos</h1><div class="scope">Por proyecto · ${esc(p?.name ?? '')} · los cambios de permiso piden confirmación</div>
   <div class="set-group"><h3>Roles</h3>${filas}
     <div style="font-size:12px;color:var(--t2);margin-top:8px">Los roles son perfiles, no procesos activos. Una hija nunca supera el permiso efectivo de su padre.</div></div>
+  <div class="set-group"><h3>Instrucciones que reciben los agentes</h3>${instrHtml(ruta)}</div>
   <div class="set-group"><h3>Reglas persistidas</h3><p style="color:var(--t2);font-size:13px">No hay reglas persistidas. Cada permiso se decide en su tarjeta.</p></div>`;
+}
+
+function instrHtml(ruta: string | null) {
+  const k = ruta ?? '';
+  if (!D.instr.has(k)) una('instr:' + k, () => instrApi.list(ruta), (v) => D.instr.set(k, v), () => D.instr.set(k, []));
+  const l = D.instr.get(k);
+  if (!l) return '<p style="color:var(--t2);font-size:13px">Consultando…</p>';
+  if (!l.length) return '<p style="color:var(--t2);font-size:13px">Sin instrucciones: ni AGENTS.md ni CLAUDE.md en el proyecto o en tu carpeta personal.</p>';
+  return `<div class="rel-list">${l.map((x) => `<button class="row" data-act="instropen" data-id="${esc(x.id)}">${icon('file')}<span class="lbl">${esc(x.title)}</span><span class="meta">${esc(x.scope)} · ${esc(x.category)}</span></button>`).join('')}</div>
+    <div style="font-size:12px;color:var(--t2);margin-top:8px">Se leen de los archivos; para cambiarlas, edita el archivo de origen.</div>`;
 }
 
 // ——— Extensiones ———————————————————————————————————————————————————————————
@@ -268,11 +280,15 @@ export function montarAjustes() {
       else void apply();
     } })), { label: 'Permiso del rol' });
   };
+  ACT.instropen = (el) => {
+    const ruta = rutaDe(S.project); const x = D.instr.get(ruta ?? '')?.find((i) => i.id === el.dataset.id); if (!x) return;
+    instrApi.read(ruta, x.id).then((t) => window.openSheet(esc(x.title), `<p class="mono" style="font-size:12px;color:var(--t2);margin:0 0 8px">${esc(x.source)}${x.detail ? ' · ' + esc(x.detail) : ''}</p><div class="prompt-box" style="max-height:52vh;overflow:auto;white-space:pre-wrap">${esc(t)}</div>`, [{ l: 'Cerrar', primary: true, fn: window.closeSheet }]), (e) => toast(`No se pudo leer: ${e}`));
+  };
   ACT.extop = (el) => { void operarExt(el.dataset.op!, el.dataset.id!); };
   ACT.diagcopy = () => { void diagnostico(); };
   ACT.updcheck = () => actualizar('check');
   ACT.upddownload = () => actualizar('download');
   ACT.updinstall = () => window.openSheet('Instalar la actualización', '<p>Filigranas se cierra y vuelve a abrirse con la versión nueva. Las sesiones en marcha se detienen; los borradores se conservan.</p>',
     [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Instalar y reiniciar', primary: true, fn: () => { window.closeSheet(); invoke('update_install', { confirmed: true }).catch((e) => toast(`No se pudo instalar: ${e}`)); } }]);
-  window.addEventListener('filigranas:catalogo', () => { D.asignaciones.clear(); D.pmModo.clear(); });
+  window.addEventListener('filigranas:catalogo', () => { D.asignaciones.clear(); D.pmModo.clear(); D.instr.clear(); });
 }

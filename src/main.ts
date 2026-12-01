@@ -24,6 +24,7 @@ import { montarAjustes } from './puente/ajustes';
 import { startCoordinatorJournal, startPermissionJournal } from './permissionJournal';
 import { montarEnlaces } from './puente/enlaces';
 import { montarExtras } from './puente/extras';
+import { montarSalud } from './puente/salud';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -50,6 +51,7 @@ async function arrancar() {
   montarBrain();
   montarAjustes();
   montarExtras(plataforma, nativo);
+  montarSalud();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

@@ -159,7 +159,25 @@ function montarVentana(plataforma: string) {
   });
 }
 
+// ——— Inicio con el espacio de trabajo vacío ———————————————————————————————————
+function bienvenida() {
+  const raiz = M.ws?.root;
+  return `<div class="empty center" style="max-width:560px;padding-top:12vh">
+    <span style="width:56px;height:56px;display:block;color:var(--t1)">${ISO}</span>
+    <div style="font-family:var(--serif);font-size:28px;margin-top:6px">Las filigranas solo se ven a contraluz.</div>
+    <p style="color:var(--t2);font-size:13.5px;max-width:46ch;margin:0">${raiz
+      ? `La carpeta de proyectos <span class="mono">${esc(raiz)}</span> está vacía. Clona un repositorio o elige otra carpeta.`
+      : 'Elige la carpeta donde guardas tus repositorios. Cada carpeta que haya dentro será un proyecto, con su Project Manager, su Brain y su actividad.'}</p>
+    <div class="home-actions" style="justify-content:center"><button class="key" data-act="openfolder">${icon('folder')} ${raiz ? 'Elegir otra carpeta…' : 'Elegir carpeta de proyectos…'}</button>${raiz ? `<button class="key" data-act="clone">${icon('branch')} Clonar…</button>` : ''}</div>
+    <p style="color:var(--t2);font-size:12px;max-width:52ch;margin:14px 0 0">Los agentes usan las CLI de Claude Code, Codex o Antigravity que ya tengas con tu sesión iniciada. Compruébalas en <button class="btn sm ghost" data-act="irajustes" data-c="proveedores" style="display:inline-flex">Ajustes · Proveedores</button>.</p>
+  </div>`;
+}
+
 export function montarExtras(plataforma: string, nativo: boolean) {
+  const inicio = window.renderHome;
+  window.renderHome = function renderHome() { return PROJECTS.length ? inicio() : bienvenida(); };
+  alPintar(() => { if (!PROJECTS.length && S.dest !== 'inicio' && S.dest !== 'ajustes') S.dest = 'inicio'; });
+  ACT.irajustes = (el) => { S.set.cat = el.dataset.c; S.set.ext = null; go("ajustes"); };
   ACT.prdraft = () => { void prepararPr(); };
   ACT.ghconnect = () => { void conectarGithub(); };
   ACT.clone = () => clonar();

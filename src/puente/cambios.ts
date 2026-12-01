@@ -7,6 +7,7 @@ import { pintarPronto } from './ciclo';
 import { rutaDe } from './modelo';
 import { ambito, archivoDiff, cambiosDe, diffHtml, estadoDe, hunks, invalidarCambios } from './herramientas';
 import { crudo } from './actividad';
+import { saludHtml } from './salud';
 
 type Repo = { cargando: boolean; log: LogRow[] | null; pulls: PullSummary[] | null; detalle: Map<number, PullDetail | 'cargando' | string>; error?: string; autenticado?: boolean; en: number };
 const repos = new Map<string, Repo>();
@@ -190,7 +191,7 @@ function renderStageDetail() {
       return `<div class="detail-in">${stageHead('Cambios', `${a.sesion != null ? 'Esta sesión' : 'Carpeta del proyecto'} · ${cs.length} ${cs.length === 1 ? 'archivo' : 'archivos'} · +${add} −${del}${e?.head ? ` · sobre ${esc(corto(e.head))}` : ''}`)}<p style="font-size:13px;color:var(--t2);margin:0 0 4px;max-width:62ch">${cs.length ? 'Cambios sin confirmar del árbol de trabajo. Elige un archivo a la izquierda para leerlo solo.' : 'No hay cambios sin confirmar.'}</p></div><div class="diff">${cs.map((c) => archivoDiff(a, c)).join('')}</div>`;
     }
     case 'tests': return `<div class="detail-in">${stageHead('Tests', 'Evidencia por tarea · no un porcentaje global')}
-      ${crudas.length ? `<div class="evi">${crudas.map((t) => `<span class="lbl ${t.tests ? '' : 'old'}">${t.tests === 'passed' ? 'Verificada' : t.tests === 'failed' ? 'Fallida' : t.tests === 'not_applicable' ? 'No aplica' : 'No ejecutada'}</span><span>T-${t.id} · ${esc(t.verification || t.title)}</span><span class="src">${esc(t.status)}</span>`).join('')}</div>` : '<p style="font-size:13px;color:var(--t2)">Aún no hay tareas con pruebas registradas.</p>'}</div>`;
+      ${crudas.length ? `<div class="evi">${crudas.map((t) => `<span class="lbl ${t.tests ? '' : 'old'}">${t.tests === 'passed' ? 'Verificada' : t.tests === 'failed' ? 'Fallida' : t.tests === 'not_applicable' ? 'No aplica' : 'No ejecutada'}</span><span>T-${t.id} · ${esc(t.verification || t.title)}</span><span class="src">${esc(t.status)}</span>`).join('')}</div>` : '<p style="font-size:13px;color:var(--t2)">Aún no hay tareas con pruebas registradas.</p>'}${saludHtml(a.sesion)}</div>`;
     case 'commit': {
       const c = r?.log?.[0]; if (!c) return `<div class="detail-in">${stageHead('Commit', 'Sin commits todavía')}</div>`;
       const d = detalleCommit(c.hash);

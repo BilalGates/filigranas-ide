@@ -197,6 +197,8 @@ mockIPC(
     switch (cmd) {
       case 'provider_health':
         return [];
+      case 'provider_probe':
+        return { id: a.provider, connected: null, observedAt: Math.floor(Date.now() / 1000), message: 'Núcleo simulado: sin CLI que comprobar', config: null, capabilities: null, quotaModel: null, quotaObservedAt: null };
       case 'work_current':
         return mockWorks.get(a.project) ?? null;
       case 'work_start': {
@@ -856,6 +858,12 @@ mockIPC(
       case 'health_run':
       case 'health_import':
         return fail('Este flujo necesita la app de escritorio de Filigranas');
+      case 'update_status':
+      case 'update_check':
+        return { current: '0.9.3', channel: a?.selected ?? 'stable', version: null, notes: null, downloaded: false };
+      case 'update_download':
+      case 'update_install':
+        return fail('Las actualizaciones necesitan la app de escritorio de Filigranas');
       case 'jev_usage':
         return { tokens: 0, costUsd: 0 };
       case 'jev_statusbar':

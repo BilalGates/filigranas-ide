@@ -2,7 +2,7 @@
 // relaciones guardadas y las inferencias pendientes, con la biblioteca y el
 // Atlas del Artifact. El Brain de otro proyecto se consulta en solo lectura (D05).
 import { brain as brainApi, type BrainEntry, type BrainInference, type BrainKind, type BrainLink, type BrainLinkKind } from '../ipc';
-import { pintarPronto, trasPintar } from './ciclo';
+import { alPintar, pintarPronto, trasPintar } from './ciclo';
 import { hace } from './inicio';
 import { M, idSesion, rutaDe } from './modelo';
 import { crudo } from './actividad';
@@ -340,10 +340,25 @@ export function montarBrain() {
     const b = document.querySelector('.crumb b');
     const n = nombreDe(ambitoPid()); if (b && n && b.textContent !== n) b.textContent = n;
   });
-  // Al cambiar de proyecto, el ámbito vuelve al propio y se recarga.
+  // Al cambiar de proyecto, el ámbito vuelve al propio y se recarga. La paleta
+  // del guion abre los recuerdos con el ámbito fijo del Artifact ('filigranas').
   let ultimo: string | null = null;
-  const pintar = window.render;
-  void pintar;
-  setInterval(() => { if (ultimo !== S.project) { ultimo = S.project; if (!propio()) S.brain.scope = 'propio'; if (datos.get(S.project)) volcar(); } }, 500);
+  alPintar(() => {
+    if (S.brain.scope === 'filigranas') S.brain.scope = 'propio';
+    if (ultimo !== S.project) { ultimo = S.project; if (!propio()) S.brain.scope = 'propio'; if (datos.get(S.project)) volcar(); }
+  });
+  // Menú contextual de un recuerdo: referencia con el proyecto real y archivo solo en el ámbito propio.
+  document.addEventListener('contextmenu', (e) => {
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-ctx="brain"]'); if (!el) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const b = item(el.dataset.id!); if (!b) return; const ro = !propio();
+    window.openMenu(null, [
+      { l: 'Abrir', i: 'brain', fn: () => { S.brain.sel = b.id; render(); } },
+      { l: 'Referenciar en el compositor', i: 'at', disabled: b.state === 'Sustituida', why: b.state === 'Sustituida' ? 'Versión sustituida' : '', fn: () => referenciar(b) },
+      { l: 'Copiar referencia', i: 'copy', fn: () => window.copyText(`brain://${nombreDe(ambitoPid())}/${b.raw?.id ?? b.id}@${b.ver}`) },
+      { sep: true },
+      { l: b.state === 'Archivada' ? 'Desarchivar' : 'Archivar', i: 'archive', disabled: ro || !!b.inf, why: ro ? 'Solo lectura' : b.inf ? 'Aún es una propuesta' : '', fn: () => ACT.barchive({ dataset: { id: b.id } } as any, e) },
+    ], { x: e.clientX, y: e.clientY });
+  }, true);
   void M; void hace;
 }

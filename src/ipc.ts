@@ -297,6 +297,7 @@ export type ChatEngine = import('./providers').ExecutionProvider;
 export type ProviderHealth = { id: string; connected: boolean | null; observedAt: number; message: string; config: AcpOption[] | null; capabilities: unknown; quotaModel: string | null; quotaObservedAt: number | null };
 export const providers = {
   health: () => invoke<ProviderHealth[]>('provider_health'),
+  probe: (provider: string) => invoke<ProviderHealth>('provider_probe', { provider }),
   openUsage: (provider: import('./providers').ExecutionProvider) => invoke<void>('provider_usage_open', { provider }),
 };
 

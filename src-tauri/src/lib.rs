@@ -204,6 +204,7 @@ pub fn run() {
         .invoke_handler(main_webview_only(tauri::generate_handler![
             providers::provider_catalog,
             providers::provider_health,
+            providers::provider_probe,
             composer::composer_settings,
             composer::composer_configure,
             composer::composer_usage,

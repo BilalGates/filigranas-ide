@@ -58,6 +58,32 @@ pub fn observe(app: &AppHandle, value: Health) -> CmdResult<()> {
     Ok(())
 }
 
+/// «Probar conexión» de Ajustes: para Antigravity hace la comprobación ACP
+/// oficial; para Claude y Codex comprueba que la CLI responde (`--version`) sin
+/// enviar prompts ni leer credenciales. La sesión iniciada la confirma la
+/// primera conversación, que actualiza este mismo estado.
+#[tauri::command]
+pub async fn provider_probe(app: AppHandle, provider: String) -> CmdResult<Health> {
+    tauri::async_runtime::spawn_blocking(move || probe(&app, &provider)).await.map_err(err)?
+}
+
+fn probe(app: &AppHandle, id: &str) -> CmdResult<Health> {
+    if id == "agy" { return diagnose(app); }
+    let Some(p) = PROVIDERS.iter().find(|p| p.id == id) else { return Err(format!("proveedor desconocido: {id}")) };
+    let old = health(&*app.state::<AppState>().db.lock().map_err(err)?, id);
+    let out = crate::cli::command(crate::cli::program(id)).arg("--version").stdin(std::process::Stdio::null()).output();
+    let value = match out {
+        Ok(o) if o.status.success() => {
+            let v = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string();
+            Health { id: id.into(), observed_at: now(), message: if v.is_empty() { format!("CLI de {} disponible", p.name) } else { format!("CLI {v}") }, ..old }
+        }
+        Ok(_) => Health { id: id.into(), connected: None, observed_at: now(), message: format!("La CLI de {} respondió con un error", p.name), ..old },
+        Err(_) => Health { id: id.into(), connected: Some(false), observed_at: now(), message: format!("No se encontró la CLI de {} en este equipo", p.name), ..old },
+    };
+    observe(app, value.clone())?;
+    Ok(value)
+}
+
 #[tauri::command]
 pub fn provider_health(state: State<AppState>) -> CmdResult<Vec<Health>> {
     let conn = state.db.lock().map_err(err)?;

@@ -20,6 +20,7 @@ import { montarStudio } from './puente/studio';
 import { montarActividad } from './puente/actividad';
 import { montarCambios } from './puente/cambios';
 import { montarBrain } from './puente/brain';
+import { montarAjustes } from './puente/ajustes';
 import { startCoordinatorJournal, startPermissionJournal } from './permissionJournal';
 import { montarEnlaces } from './puente/enlaces';
 
@@ -45,6 +46,7 @@ async function arrancar() {
   montarActividad();
   montarCambios();
   montarBrain();
+  montarAjustes();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

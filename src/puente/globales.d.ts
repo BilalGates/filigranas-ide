@@ -21,6 +21,8 @@ declare global {
   const RUN_STEPS: Record<string, string[]>;
   const MODE_RANK: Record<string, number>;
   const AGENT_LETTER: Record<string, string>;
+  const ISO: string;
+  const SET_INDEX: [string, string][];
   const ISO_SMALL: string;
   const BRAIN_OTHER: any[];
   const ATLAS_EDGES: [string, string][];

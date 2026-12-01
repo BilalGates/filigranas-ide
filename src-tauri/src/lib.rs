@@ -1,3 +1,4 @@
+mod app_icon;
 mod acp;
 mod providers;
 mod antigravity;
@@ -202,6 +203,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(main_webview_only(tauri::generate_handler![
+            app_icon::set_app_icon,
             providers::provider_catalog,
             providers::provider_health,
             providers::provider_probe,

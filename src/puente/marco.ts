@@ -1,3 +1,4 @@
+import { invoke, isTauri } from '@tauri-apps/api/core';
 // Marco nativo: la ventana del Artifact pasa a ser la ventana real.
 //
 // En el Artifact la ventana flota sobre un escritorio de papel y tiene un
@@ -36,6 +37,7 @@ export function montarMarco(plataforma: string) {
   const aplicar = window.applyTheme;
   window.applyTheme = function applyTheme() {
     aplicar();
+    if (plataforma === 'mac' && isTauri()) void invoke('set_app_icon', { dark: html.dataset.theme === 'dark' }).catch(error => console.warn('No se pudo actualizar el icono', error));
     const pref = S.themePref;
     void win.setTheme(pref === 'claro' ? 'light' : pref === 'oscuro' ? 'dark' : null).catch(() => {});
   };

@@ -187,9 +187,11 @@ function atlasNodes() {
   const ids = new Set(N.map((n) => n.id));
   N.forEach((n) => { n.deg = ATLAS_EDGES.filter(([x, y]) => (x === n.id && ids.has(y)) || (y === n.id && ids.has(x))).length; });
   ATLAS_SECT.forEach((sct: any) => {
-    const ns = N.filter((n) => n.k === sct.k).sort((a, b) => b.deg - a.deg);
-    const abanico = Math.min(54, 12 * Math.max(1, ns.length - 1));
-    ns.forEach((n, i) => { n.ang = sct.a + (ns.length > 1 ? (i / (ns.length - 1) - 0.5) * abanico : 0); n.r = Math.max(0.38, 0.9 - Math.min(n.deg, 7) * 0.075) + (i % 2 ? 0.05 : -0.02); });
+    const ns = N.filter(n => n.k === sct.k).sort((a,b) => b.deg-a.deg);
+    ns.forEach((n,i) => {
+      n.ang = sct.a + (ns.length>1 ? (i/(ns.length-1)-.5)*54 : 0);
+      n.r = Math.max(.38,.9-Math.min(n.deg,7)*.075)+(i%2?.05:-.02);
+    });
   });
   return N;
 }
@@ -210,11 +212,9 @@ function renderAtlas() {
   }
   let svg = '';
   [0.42, 0.6, 0.78, 0.92].forEach((k, i) => { svg += `<ellipse class="at-orb ${i === 3 ? 'outer' : ''}" cx="${cx}" cy="${cy}" rx="${R * k}" ry="${R * k * 0.86}"/>`; });
-  ATLAS_SECT.forEach((s: any) => {
-    const a1 = (s.a - 30) * Math.PI / 180; svg += `<line class="at-mer" x1="${cx + Math.cos(a1) * R * 0.3}" y1="${cy + Math.sin(a1) * R * 0.3 * 0.86}" x2="${cx + Math.cos(a1) * R * 0.98}" y2="${cy + Math.sin(a1) * R * 0.98 * 0.86}"/>`;
-    const a = s.a * Math.PI / 180; const lx = cx + Math.cos(a) * R * 1.03, ly = cy + Math.sin(a) * R * 1.03 * 0.86;
-    svg += `<text class="at-sect" x="${lx}" y="${ly}" text-anchor="${Math.cos(a) > 0.3 ? 'start' : Math.cos(a) < -0.3 ? 'end' : 'middle'}">${esc(s.n.toUpperCase())}</text>`;
-  });
+  ATLAS_SECT.forEach((s: any)=>{ const a1 = (s.a-30)*Math.PI/180; svg += `<line class="at-mer" x1="${cx+Math.cos(a1)*R*.3}" y1="${cy+Math.sin(a1)*R*.3*.86}" x2="${cx+Math.cos(a1)*R*.98}" y2="${cy+Math.sin(a1)*R*.98*.86}"/>`;
+    const a = s.a*Math.PI/180; const lx = cx+Math.cos(a)*R*1.03, ly = cy+Math.sin(a)*R*1.03*.86;
+    svg += `<text class="at-sect" x="${lx}" y="${ly}" text-anchor="${Math.cos(a)>.3?'start':Math.cos(a)<-.3?'end':'middle'}">${esc(s.n.toUpperCase())}</text>`; });
   for (let i = 0; i < 72; i++) { const a = i * 5 * Math.PI / 180; const r1 = R * 0.92, r2 = R * (i % 6 ? 0.935 : 0.95); svg += `<line class="at-tick" x1="${cx + Math.cos(a) * r1}" y1="${cy + Math.sin(a) * r1 * 0.86}" x2="${cx + Math.cos(a) * r2}" y2="${cy + Math.sin(a) * r2 * 0.86}"/>`; }
   const sustituciones = new Set((datos.get(S.project)?.enlaces ?? []).filter((l) => l.kind === 'sustituye').map((l) => `m${l.from}|m${l.to}`));
   ATLAS_EDGES.forEach(([a, b]: [string, string]) => {
@@ -227,7 +227,7 @@ function renderAtlas() {
     const label = n.label.length > 26 ? n.label.slice(0, 25) + '…' : n.label; const right = x >= cx;
     const st = n.brain?.state; const approved = n.brain?.approved;
     svg += `<g class="at-node k-${n.k} ${n.ctx ? 'ctx' : ''} ${on ? 'sel' : ''} ${nb ? 'near' : ''} ${st === 'Sustituida' ? 'sup' : ''} ${st === 'Propuesta' ? 'prop' : ''}" data-act="asel" data-id="${n.id}" role="button" tabindex="0" aria-label="${esc(n.label)} · ${esc(ATLAS_SECT.find((s: any) => s.k === n.k)?.n ?? '')}">
-      ${on ? `<circle class="at-halo" cx="${x}" cy="${y}" r="17"/><circle class="at-halo2" cx="${x}" cy="${y}" r="17" fill="url(#athatch)"/>` : ''}
+      <title>${esc(n.label)}</title>${on ? `<circle class="at-halo" cx="${x}" cy="${y}" r="17"/><circle class="at-halo2" cx="${x}" cy="${y}" r="17" fill="url(#athatch)"/>` : ''}
       <circle class="at-hit" cx="${x}" cy="${y}" r="13"/>${window.atlasGlyph(n, x, y)}${approved ? `<circle class="at-seal" cx="${x + 7}" cy="${y - 7}" r="2.2"/>` : ''}
       <text class="at-l" x="${right ? x + 13 : x - 13}" y="${y + 4}" text-anchor="${right ? 'start' : 'end'}">${esc(label)}</text></g>`;
   });

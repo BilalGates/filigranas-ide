@@ -224,10 +224,10 @@ export function montarProveedores() {
     const { stateShape } = window;
     const q = ['claude', 'codex', 'antigravity'].map((k) => {
       const p = PROVIDERS[k]; const down = p.status === 'no conectado';
-      const unknown = p.quota == null;
-      const label = `${p.name}: ${down ? 'no conectado' : unknown ? 'uso no disponible' : p.quota + ' % de cuota usada'}`;
+      const quota = p.quota ?? 0;
+      const label = `${p.name}: ${down ? 'no conectado' : quota + ' % de cuota usada'}`;
       const seg = (n: number) => Array.from({ length: 5 }, (_, i) => (i < Math.round(n / 20) ? '▰' : '▱')).join('');
-      return `<button class="st-q ${down ? 'down' : unknown ? 'unk' : ''}" data-act="quota" data-p="${k}" aria-label="${label}" title="${label}">${plogo(k)}${down ? '<span class="q-x">No conectado</span>' : unknown ? '<span class="q-dash" aria-hidden="true">—</span><span class="q-t">Uso no disponible</span>' : `<span class="q-bar" aria-hidden="true">${seg(p.quota)}</span><span class="num">${p.quota} %</span>`}</button>`;
+      return `<button class="st-q ${down ? 'down' : ''}" data-act="quota" data-p="${k}" aria-label="${label}" title="${label}">${plogo(k)}${down ? '<span class="q-x">No conectado</span>' : `<span class="q-bar" aria-hidden="true">${seg(quota)}</span><span class="num">${quota} %</span>`}</button>`;
     }).join('');
     const j = S.set.jevRevoked ? 'no configurado' : String(S.set.jev).toLowerCase();
     const enMarcha = Object.values(S.sessions as Record<string, any>).filter((x) => window.sessState(x) === 'run').length;

@@ -1,10 +1,11 @@
+import { userMessageParts } from '../chatAttachments';
 // Workbench con el núcleo: la conversación de la sesión elegida, sus
 // permisos y el envío de mensajes. El documento de trabajo, el compositor y
 // las tarjetas de permiso son los del Artifact; aquí solo se les dan datos
 // reales (S.threads, S.streams, S.perms) y se sustituyen las acciones
 // simuladas (send, stopStream, permallow…) por órdenes al núcleo.
 import type { CItem, Decision } from '../ipc';
-import { sessions as sesionesApi } from '../ipc';
+import { chats, sessions as sesionesApi } from '../ipc';
 import { Conversacion, type Pendiente } from '../nucleo/conversacion';
 import { Coordinador } from '../nucleo/coordinador';
 import { partesDeMarkdown } from '../nucleo/markdown';
@@ -12,6 +13,7 @@ import { aplicarOpcionesIniciales, ganchos } from './proveedores';
 import { fijarTocados } from './herramientas';
 import { alPintar, pintarPronto, trasPintar } from './ciclo';
 import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, sesionCore } from './modelo';
+import { montarAdjuntos } from './adjuntos';
 
 type Charla = Conversacion | Coordinador;
 const convs = new Map<string, Charla>();
@@ -59,9 +61,9 @@ function bloques(sid: string, c: Charla): any[] {
     const t = e.horas[it.id] ?? 0;
     if (it.type === 'userMessage') {
       cerrar();
-      const texto = (it.content ?? []).map((x) => x.text ?? '').join('\n');
+      const { text: texto, attachments } = userMessageParts(it.content);
       const envio = e.envios[it.id];
-      out.push({ t, b: { t: 'user', time: t ? hhmm(t) : '', text: texto, att: [], status: envio, received: !envio && !it.id.startsWith('h'), localId: it.id } });
+      out.push({ t, b: { t: 'user', time: t ? hhmm(t) : '', text: texto, att: attachments.map((a) => a.name), status: envio, received: !envio && !it.id.startsWith('h'), localId: it.id } });
       return;
     }
     if (!turno) {
@@ -164,10 +166,18 @@ async function asegurar(sid: string | null) {
     S.sessions[sid].historyError = 'loading';
     pintarPronto();
     await c.montar();
+    if (convs.get(sid) !== c) return;
+    if (c instanceof Conversacion) {
+      const ruta = rutaDe(s.project);
+      if (ruta) {
+        const history = await chats.history(ruta, esPm(sid) ? null : numSesion(sid));
+        c.e.items = [...history, ...c.e.items];
+      }
+    }
     S.sessions[sid].historyError = c.e.error && !c.e.items.length ? true : undefined;
     volcar(sid, c);
     pintarPronto();
-  } finally { montando = null; }
+  } finally { montando = null; pintarPronto(); }
 }
 
 const conv = (sid: string | null | undefined) => (sid ? convs.get(sid) ?? null : null);
@@ -180,12 +190,14 @@ async function crearReal(sid: string): Promise<string | null> {
   const engine = s.provider === 'antigravity' ? 'agy' : s.provider;
   const creada = await sesionesApi.create(ruta, engine);
   if (creada.notice) toast(creada.notice);
+  if (s.kind === 'pm') await chats.setKind(ruta, creada.id, 'pm');
   await recargarCatalogo();
   const nuevo = idSesion(creada.id);
-  S.drafts[nuevo] = S.drafts[sid]; delete S.sessions[sid];
-  S.session = nuevo; S.lastSession[s.project] = nuevo;
+  S.drafts[nuevo] = S.drafts[sid];
   await aplicarOpcionesIniciales(s, nuevo);
   await asegurar(nuevo);
+  delete S.sessions[sid];
+  S.session = nuevo; S.lastSession[s.project] = nuevo;
   return nuevo;
 }
 
@@ -258,7 +270,32 @@ async function pausarHilo(id: string) {
   delete S.hilos.pending[id]; render();
 }
 
+const cambiandoTipo = new Set<string>();
+async function cambiarTipo(id: string, kind: 'pm' | 'direct') {
+  const s = S.sessions[id]; if (!s || s.kind === kind || cambiandoTipo.has(id)) return;
+  if (id.startsWith('n')) { s.kind = kind; render(); return; }
+  const ruta = rutaDe(s.project); if (!ruta) return;
+  cambiandoTipo.add(id);
+  try {
+    await chats.setKind(ruta, numSesion(id), kind);
+    convs.get(id)?.desmontar(); convs.delete(id); delete S.streams[id];
+    await recargarCatalogo();
+    await asegurar(id);
+    toast(kind === 'pm' ? 'Esta sesión ahora es Project Manager' : 'Esta sesión ahora es directa');
+  } catch (error) { toast(`No se pudo cambiar el tipo: ${error}`); }
+  finally { cambiandoTipo.delete(id); render(); }
+}
+
 export function montarWorkbench() {
+  montarAdjuntos();
+  window.sessionKindMenu = (id: string, el: HTMLElement | null) => {
+    const s = S.sessions[id]; if (!s) return;
+    window.openMenu(el, [
+      { l: 'Sesión directa', d: 'Trabaja con un agente técnico en este chat', check: s.kind !== 'pm', fn: () => void cambiarTipo(id, 'direct') },
+      { l: 'Project Manager', d: s.provider === 'antigravity' ? 'Continúa este chat con Claude para coordinar y delegar' : 'Coordina y delega desde este chat', check: s.kind === 'pm', fn: () => void cambiarTipo(id, 'pm') },
+    ], { label: 'Tipo de sesión', w: 300 });
+  };
+  ACT.agentmenu = (el) => window.sessionKindMenu(S.session, el);
   fijarTocados(archivosTocados);
   ACT.seltochat = () => {
     const sel = String(getSelection() || '').trim(); const f = FILES[S.lens.active.archivos]; if (!f) return;
@@ -290,23 +327,33 @@ export function montarWorkbench() {
   trasPintar(() => { document.querySelectorAll('.eff-c').forEach((b) => b.setAttribute('aria-haspopup', 'menu')); });
 
   window.send = async function send() {
-    let sid: string | null = S.session; const s = sid ? S.sessions[sid] : null; if (!s || !sid) return;
-    const escrito = String(S.drafts[sid] ?? '').trim(); if (!escrito) return;
-    const texto = conReferencias(escrito, S.chipsBy[sid] ?? []);
+    let sid: string = S.session; const s = sid ? S.sessions[sid] : null; if (!s || !sid) return;
+    const escrito = String(S.drafts[sid] ?? '').trim();
+    const chips = [...(S.chipsBy[sid] ?? [])];
+    const adjuntos = chips.flatMap((c) => c.attachment ? [c.attachment] : []);
+    if (!escrito && !adjuntos.length) return;
+    const texto = conReferencias(escrito, chips.filter((c) => !c.attachment));
     S.drafts[sid] = ''; S.chipsBy[sid] = []; S.sugg[sid] = null; S.improve[sid] = null; S.sendErr[sid] = false;
     S.scroll['thread-' + sid] = 1e9; (S.tail = S.tail || {})[sid] = true;
     EGG.sends[sid] = (EGG.sends[sid] || 0) + 1;
     if (EGG.sends[sid] === 10) setTimeout(() => toast('Décima pasada en esta sesión · el tejido ya se sostiene solo'), 700);
-    if (sid.startsWith('n')) {
-      const borrador = sid;
-      try { sid = await crearReal(borrador); } catch (err) { S.drafts[borrador] = texto; S.sendErr[borrador] = true; toast(`No se pudo crear la sesión: ${err}`); render(); return; }
-      if (!sid) return;
+    try {
+      if (sid.startsWith('n')) {
+        const borrador = sid;
+        const nueva = await crearReal(borrador);
+        if (!nueva) throw new Error('No se pudo crear la sesión.');
+        sid = nueva;
+      }
+      let c = conv(sid);
+      if (!c) { await asegurar(sid); c = conv(sid); }
+      if (!c) throw new Error('No se pudo abrir la conversación.');
+      await c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos);
+      if (c.e.error) throw new Error(c.e.error);
+    } catch (err) {
+      S.drafts[sid] = [escrito, S.drafts[sid]].filter(Boolean).join('\n\n');
+      S.chipsBy[sid] = [...chips, ...(S.chipsBy[sid] ?? [])];
+      S.sendErr[sid] = true; toast(`No se pudo enviar: ${err}`); render();
     }
-    let c = conv(sid);
-    if (!c) { await asegurar(sid); c = conv(sid); }
-    if (!c) { S.drafts[sid] = texto; S.sendErr[sid] = true; render(); return; }
-    await c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null);
-    if (c.e.error) S.sendErr[sid] = true;
   };
 
   window.stopStream = function stopStream(sid: string) { void conv(sid)?.interrumpir(); };

@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use rusqlite::OptionalExtension;
 use tauri::{AppHandle, Manager};
 
 use crate::{claude, db, err, AppState, CmdResult};
@@ -263,7 +264,14 @@ fn find_project_session<'a>(list: &'a [db::Session], query: &str) -> Option<&'a 
 /// (esperar_sesion): se llama fuera del hilo lector de Codex.
 pub fn handle(app: &AppHandle, thread: &str, tool: &str, args: &Value) -> CmdResult<String> {
     let state = app.state::<AppState>();
+    let parent: Option<i64> = state.db.lock().map_err(err)?.query_row(
+        "SELECT id FROM sessions WHERE provider_session=?1 AND closed=0", [thread], |r| r.get(0))
+        .optional().map_err(err)?;
+    if let Some(parent) = parent { return handle_claude(app, parent, tool, args); }
     let project = db::project_for_thread(&*state.db.lock().map_err(err)?, thread).map_err(err)?.ok_or("este hilo no pertenece a ningún proyecto del IDE")?;
+    if !crate::chat::manager(&*state.db.lock().map_err(err)?, &project, None).map_err(err)? {
+        return Err("esta conversación está en modo directo".into());
+    }
     if FLOW_TOOLS.contains(&tool) {return flow_tool(app,&project,tool,args);}
     match tool {
         "catalogo_proveedores" => crate::providers::overview(&state),

@@ -358,6 +358,7 @@ pub fn run() {
             tasks::task_runs,
             tasks::task_parallel_limit,
             chat::chat_pm,
+            chat::chat_set_kind,
             chat::chat_history,
             chat::chat_switch,
             claude::session_catalog,

@@ -65,6 +65,7 @@ const mockBranches = new Map<string, string>();
 const mockSessions: any[] = [
   { id: 900, project: '/Users/demo/repositorios/calaix', engine: 'claude', name: 'diseño', providerSession: 'm', effort: null, worktree: '/tmp/wt/diseno', branch: 'ide/diseno', base: 'main', baseCommit: '84ab176', integrated: null, task: null, handoffFrom: null, paused: null },
 ];
+const mockChatKinds: Record<string, 'pm' | 'direct'> = {};
 const mockManagers = new Map<string, any>();
 let mockGithub: GithubLoginStatus | null = null;
 const sessionAnswers = new Map<string, (decision: string) => void>();
@@ -419,6 +420,14 @@ mockIPC(
       case 'pty_close':
         ptys.delete(a.id);
         return null;
+      case 'chat_set_kind': {
+        if (!['pm', 'direct'].includes(a.kind)) return fail('Tipo de sesión desconocido');
+        mockChatKinds[a.session == null ? `pm:${a.project}` : `session:${a.session}`] = a.kind;
+        const session = mockSessions.find((s) => s.id === a.session);
+        if (session && a.kind === 'pm' && !['claude', 'codex'].includes(session.engine)) session.engine = 'claude';
+        void emit('sessions-changed', { project: a.project });
+        return null;
+      }
       case 'chat_pm':
         return mockManagers.get(a.project) ?? null;
       case 'chat_history':
@@ -452,6 +461,7 @@ mockIPC(
           sessions: mockSessions.filter((x) => !set.size || set.has(x.project)),
           pmClaude,
           pmCodexProjects,
+          chatKinds: { ...mockChatKinds },
         };
       }
       case 'session_list':

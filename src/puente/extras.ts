@@ -228,6 +228,7 @@ export function montarExtras(plataforma: string, nativo: boolean) {
     const items: any[] = [
       { l: 'Abrir', i: 'bench', k: '↩', fn: () => window.selectSession(id) },
       { l: 'Renombrar', i: 'edit', fn: () => { S.renaming = id; S._focus = '#rename-in'; render(); (document.getElementById('rename-in') as HTMLInputElement | null)?.select(); } },
+      { l: 'Tipo de sesión…', i: s.kind === 'pm' ? 'person' : 'bench', fn: () => window.sessionKindMenu(id, el) },
       { l: 'Abrir Observar', i: 'eye', fn: () => { window.selectSession(id); window.openTool('observar'); } },
       { l: 'Capacidades…', i: 'shield', disabled: numSesion(id) == null, why: numSesion(id) == null ? 'El Project Manager no carga extensiones' : '', fn: () => { void capacidades(id); } },
       { l: 'Copiar referencia', i: 'copy', fn: () => window.copyText(`session://${PROJECTS.find((p: any) => p.id === s.project)?.name ?? ''}/${id}`) },

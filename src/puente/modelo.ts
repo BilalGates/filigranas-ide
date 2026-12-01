@@ -15,6 +15,7 @@ export const M = {
   catalogo: [] as Session[],
   pmClaude: {} as Record<string, Session>,
   pmCodex: new Set<string>(),
+  chatKinds: {} as Record<string, 'pm' | 'direct'>,
   /** ruta del proyecto → id del Artifact, y al revés. */
   pid: new Map<string, string>(),
   ruta: new Map<string, string>(),
@@ -99,7 +100,7 @@ function construirSesiones() {
     const proveedor = pmS ? 'claude' : 'codex';
     const id = idPm(p.id);
     nuevas[id] = {
-      ...(previas[id] ?? {}), id, project: p.id, title: 'Project Manager', kind: 'pm', provider: proveedor,
+      ...(previas[id] ?? {}), id, project: p.id, title: 'Project Manager', kind: M.chatKinds[`pm:${ruta}`] ?? 'pm', provider: proveedor,
       model: modeloEnProveedor(proveedor, previas[id]?.model ?? null), effort: previas[id]?.effort ?? null, mode: p.pm, state: pmS ? estadoSesion(pmS) : 'idle',
       last: previas[id]?.last ?? '', core: pmS?.id ?? null,
     };
@@ -110,12 +111,16 @@ function construirSesiones() {
     const proveedor = PROVEEDOR[s.engine] ?? 'claude';
     const previa = previas[id] ?? {};
     nuevas[id] = {
-      ...previa, id, core: s.id, project: pid, title: s.title || s.name || `Sesión ${s.id}`, num: s.id, kind: 'direct', provider: proveedor, engine: s.engine,
+      ...previa, id, core: s.id, project: pid, title: s.title || s.name || `Sesión ${s.id}`, num: s.id, kind: M.chatKinds[`session:${s.id}`] ?? 'direct', provider: proveedor, engine: s.engine,
       // La elección de la interfaz manda; el núcleo guarda el último esfuerzo enviado («high»).
       model: modeloEnProveedor(proveedor, previa.model ?? null), effort: previa.effort ?? ETIQUETA_ESFUERZO[s.effort ?? ''] ?? null, mode: previa.mode ?? 'Con autorización',
       state: estadoSesion(s), last: previa.last ?? '', branch: s.branch, wt: s.worktree ? base(s.worktree) : null,
       parent: s.parentSession != null ? idSesion(s.parentSession) : undefined, paused: s.paused, brief: s.task ?? undefined,
     };
+  }
+  // Refreshes must keep unsent chats and their selected kind.
+  for (const [id, draft] of Object.entries(previas)) {
+    if (id.startsWith('n') && PROJECTS.some((p) => p.id === draft.project)) nuevas[id] = draft;
   }
   // S.sessions es el mismo objeto que usa el Artifact: se reemplaza su contenido.
   for (const k of Object.keys(previas)) delete previas[k];
@@ -144,6 +149,7 @@ export async function recargarCatalogo() {
   const rutas = PROJECTS.map((p) => p.ruta as string);
   if (rutas.length) {
     const c = await sesionesApi.catalog(rutas);
+    M.chatKinds = c.chatKinds ?? {};
     M.catalogo = c.sessions; M.pmClaude = c.pmClaude; M.pmCodex = new Set(c.pmCodexProjects);
   } else { M.catalogo = []; M.pmClaude = {}; M.pmCodex = new Set(); }
   construirSesiones();

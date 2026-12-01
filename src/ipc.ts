@@ -303,6 +303,8 @@ export const providers = {
 };
 
 export const chats = {
+  setKind: (project: string, session: number | null, kind: 'pm' | 'direct') =>
+    invoke<void>('chat_set_kind', { project, session, kind }),
   pm: (project: string) => invoke<Session | null>('chat_pm', { project }),
   history: (project: string, session: number | null) => invoke<CItem[]>('chat_history', { project, session }),
   switchEngine: (project: string, session: number | null, engine: ChatEngine) =>
@@ -313,6 +315,7 @@ export type SessionCatalog = {
   sessions: Session[];
   pmClaude: Record<string, Session>;
   pmCodexProjects: string[];
+  chatKinds?: Record<string, 'pm' | 'direct'>;
 };
 
 export const sessions = {

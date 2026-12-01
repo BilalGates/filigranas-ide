@@ -2630,6 +2630,7 @@ S.hilos.w = null;
 const AGENT_LETTER = {claude:'C', codex:'Cx', antigravity:'G'};
 function medal(p, st, size){
   const z = size||22; const l = AGENT_LETTER[p] || (PROVIDERS[p]?.mono) || '·';
+  if (p==='claude') return `<span class="medal ${st?'m-'+st:''}" style="--mz:${z}px" aria-hidden="true">${plogo(p)}${st==='run'?'<span class="m-orbit"></span>':''}</span>`;
   return `<span class="medal ${st?'m-'+st:''}" data-provider="${esc(p)}" style="--mz:${z}px" aria-hidden="true"><span class="m-face"><i>${l}</i></span>${st==='run'?'<span class="m-orbit"></span>':''}</span>`;
 }
 
@@ -2651,8 +2652,8 @@ function layout(){
     if (hilosOpen && W < comfy + div + HW) { if (W >= minChat + div + SLIM) slim = true; else mode = 'object'; }
     if (lensOpen && S.lens.objectMode) mode = 'object';
     if (hilosOpen && S.hilos.object) { mode = 'object'; slim = false; }
-  } else if (expVisible && ['actividad','brain'].includes(S.dest)){
-    const need = S.dest==='actividad' ? (S.act.view==='trabajo' && S.act.rep==='flujo' ? 1240 : 720) : (S.brain.view==='atlas' ? 1100 : 680);
+  } else if (expVisible && S.dest==='brain'){
+    const need = S.brain.view==='atlas' ? 1100 : 680;
     if (W - S.explorerW < need){ expVisible = false; S.autoFold = true; } else S.autoFold = false;
   }
   let overlay = false;

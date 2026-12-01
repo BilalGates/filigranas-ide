@@ -333,6 +333,17 @@ export function montarWorkbench() {
   window.send = async function send() {
     let sid: string = S.session; const s = sid ? S.sessions[sid] : null; if (!s || !sid) return;
     const escrito = String(S.drafts[sid] ?? '').trim();
+    // Los comandos de configuración se resuelven localmente, nunca como mensajes al agente.
+    if (/^\/[a-z]+$/.test(escrito) && typeof window !== 'undefined' && window.slashItems) {
+      const command = window.slashItems(escrito.slice(1)).find((item: any) => item.l === escrito && item.fn);
+      if (command) {
+        if (!command.ok) { toast(command.d); return; }
+        S.drafts[sid] = ''; S._focus = '#composer'; render();
+        const anchor = document.querySelector<HTMLElement>('#composer');
+        if (anchor) command.fn(anchor);
+        return;
+      }
+    }
     const chips = [...(S.chipsBy[sid] ?? [])];
     const adjuntos = chips.flatMap((c) => c.attachment ? [c.attachment] : []);
     if (!escrito && !adjuntos.length) return;

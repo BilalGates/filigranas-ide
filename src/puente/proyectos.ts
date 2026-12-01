@@ -19,6 +19,7 @@ async function archivar(id: string, archivado: boolean) {
 }
 
 export function montarProyectos() {
+  ACT.organizeprojects = () => organizarGrupos();
   window.projectMenu = function projectMenu(id: string, el: HTMLElement | null, at?: { x: number; y: number }) {
     const p = PROJECTS.find((x) => x.id === id); if (!p) return;
     const ruta = rutaDe(id) ?? p.path;
@@ -40,6 +41,57 @@ export function montarProyectos() {
   // Abrir carpeta: añade al espacio de trabajo una carpeta elegida en el sistema.
   ACT.openfolder = () => { void abrirCarpeta(); };
   ACT.clone = () => toast('Clonar desde GitHub llega con la conexión de GitHub');
+}
+
+function organizarGrupos() {
+  const ws = M.ws; if (!ws) return;
+  const projects = ws.projects.filter((p) => !p.archived);
+  const options = (selected: number | null) => `<option value="">Sin grupo</option>${ws.groups.map((g) => `<option value="${g.id}" ${g.id === selected ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="new">Nuevo grupo…</option>`;
+  const body = `<p>Elige el grupo de cada proyecto. Las carpetas permanecen en su sitio.</p>
+    <label class="project-group-new">Nombre del nuevo grupo<input id="project-group-name" data-fid="project-group-name" maxlength="100" placeholder="Por ejemplo: Trabajo" /></label>
+    <p class="project-group-hint">Para crearlo, escribe un nombre y elige «Nuevo grupo…» en los proyectos que quieras reunir.</p>
+    <div class="project-group-list">${projects.map((p, i) => `<label class="project-group-row"><span>${esc(p.name)}<small>${esc(rutaCorta(p.path))}</small></span><select data-project-group="${i}" data-fid="project-group-${i}" aria-label="Grupo de ${esc(p.name)}">${options(p.groupId)}</select></label>`).join('')}</div>
+    <p id="project-group-error" role="alert"></p>`;
+  let saving = false;
+  let createdGroup: { name: string; id: number } | null = null;
+  window.openSheet('Organizar grupos', body, [
+    { l: 'Cancelar', fn: () => { if (!saving) window.closeSheet(); } },
+    { l: 'Guardar', primary: true, fn: () => {
+      if (saving) return;
+      const selections = projects.map((p, i) => ({ project: p, value: document.querySelector<HTMLSelectElement>(`[data-project-group="${i}"]`)!.value }));
+      const name = document.querySelector<HTMLInputElement>('#project-group-name')!.value.trim();
+      const error = document.querySelector<HTMLElement>('#project-group-error')!;
+      if (selections.some((s) => s.value === 'new') && !name) { error.textContent = 'Escribe un nombre para el nuevo grupo.'; return; }
+      saving = true;
+      document.querySelectorAll<HTMLButtonElement>('#sheet .acts button').forEach((b) => { b.disabled = true; });
+      void (async () => {
+        try {
+          let newId: number | null = null;
+          if (selections.some((s) => s.value === 'new')) {
+            newId = createdGroup?.name === name ? createdGroup.id : ws.groups.find((g) => g.name.toLocaleLowerCase() === name.toLocaleLowerCase())?.id ?? null;
+            if (newId == null) {
+              const updated = await api.createGroup(name);
+              newId = updated.groups.find((g) => g.name === name)?.id ?? null;
+              if (newId == null) throw new Error('No se pudo recuperar el grupo creado');
+              createdGroup = { name, id: newId };
+            }
+          }
+          for (const { project, value } of selections) {
+            const groupId = value === 'new' ? newId : value ? Number(value) : null;
+            if (groupId !== project.groupId) await api.moveProject(project.path, groupId);
+          }
+          await recargarEspacio();
+          window.closeSheet();
+          toast('Grupos guardados');
+        } catch (err) {
+          error.textContent = `No se pudieron guardar todos los cambios: ${err}. Puedes volver a intentarlo.`;
+        } finally {
+          saving = false;
+          document.querySelectorAll<HTMLButtonElement>('#sheet .acts button').forEach((b) => { b.disabled = false; });
+        }
+      })();
+    } },
+  ]);
 }
 
 async function abrirCarpeta() {

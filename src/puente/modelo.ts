@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import { api, chats, sessions as sesionesApi, type Session, type Workspace } from '../ipc';
 
 export const PROVEEDOR: Record<string, string> = { claude: 'claude', codex: 'codex', agy: 'antigravity', opencode: 'antigravity', devin: 'antigravity' };
+const ETIQUETA_ESFUERZO: Record<string, string> = { low: 'Bajo', medium: 'Medio', high: 'Alto', max: 'Máximo' };
 
 export const M = {
   ws: null as Workspace | null,
@@ -94,7 +95,8 @@ function construirSesiones() {
   for (const p of PROJECTS) {
     const ruta = p.ruta as string;
     const pmS = M.pmClaude[ruta];
-    const proveedor = pmS ? 'claude' : M.pmCodex.has(ruta) ? 'codex' : 'claude';
+    // Como el núcleo: sin sesión de PM de Claude, el PM es Codex (aunque aún no tenga hilo).
+    const proveedor = pmS ? 'claude' : 'codex';
     const id = idPm(p.id);
     nuevas[id] = {
       ...(previas[id] ?? {}), id, project: p.id, title: 'Project Manager', kind: 'pm', provider: proveedor,
@@ -109,7 +111,8 @@ function construirSesiones() {
     const previa = previas[id] ?? {};
     nuevas[id] = {
       ...previa, id, core: s.id, project: pid, title: s.title || s.name || `Sesión ${s.id}`, num: s.id, kind: 'direct', provider: proveedor, engine: s.engine,
-      model: modeloEnProveedor(proveedor, previa.model ?? null), effort: s.effort ?? previa.effort ?? null, mode: previa.mode ?? 'Con autorización',
+      // La elección de la interfaz manda; el núcleo guarda el último esfuerzo enviado («high»).
+      model: modeloEnProveedor(proveedor, previa.model ?? null), effort: previa.effort ?? ETIQUETA_ESFUERZO[s.effort ?? ''] ?? null, mode: previa.mode ?? 'Con autorización',
       state: estadoSesion(s), last: previa.last ?? '', branch: s.branch, wt: s.worktree ? base(s.worktree) : null,
       parent: s.parentSession != null ? idSesion(s.parentSession) : undefined, paused: s.paused, brief: s.task ?? undefined,
     };

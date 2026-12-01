@@ -10,7 +10,7 @@ import { Coordinador } from '../nucleo/coordinador';
 import { partesDeMarkdown } from '../nucleo/markdown';
 import { aplicarOpcionesIniciales, ganchos } from './proveedores';
 import { fijarTocados } from './herramientas';
-import { alPintar, pintarPronto } from './ciclo';
+import { alPintar, pintarPronto, trasPintar } from './ciclo';
 import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, sesionCore } from './modelo';
 
 type Charla = Conversacion | Coordinador;
@@ -275,6 +275,19 @@ export function montarWorkbench() {
     render();
   };
   alPintar(() => { if (S.dest === 'workbench') void asegurar(S.session); });
+
+  // Esfuerzo compacto: el botón «Esf.» abre un selector con todos los niveles;
+  // las flechas del teclado siguen girándolo de uno en uno.
+  const girar = ACT.effortcycle as (el: HTMLElement, e?: Event, dir?: number) => void;
+  (ACT as Record<string, (el: HTMLElement, e?: Event, dir?: number) => void>).effortcycle = (el, e, dir) => {
+    if (dir) { girar(el, e, dir); return; }
+    const s = S.sessions[S.session]; const niveles: string[] | null = s ? PROVIDERS[s.provider]?.efforts : null; if (!niveles) return;
+    const actual = s.effort || 'Medio';
+    window.openMenu(el, [{ hd: 'Esfuerzo de razonamiento' }, ...niveles.map((n) => ({
+      l: n, check: actual === n, fn: () => { s.effort = n; S._focus = '[data-act="effortcycle"]'; render(); },
+    }))], { label: 'Esfuerzo', w: 220 });
+  };
+  trasPintar(() => { document.querySelectorAll('.eff-c').forEach((b) => b.setAttribute('aria-haspopup', 'menu')); });
 
   window.send = async function send() {
     let sid: string | null = S.session; const s = sid ? S.sessions[sid] : null; if (!s || !sid) return;

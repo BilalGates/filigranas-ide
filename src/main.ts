@@ -26,6 +26,7 @@ import { montarEnlaces } from './puente/enlaces';
 import { montarExtras } from './puente/extras';
 import { montarSalud } from './puente/salud';
 import { montarArtefactos } from './puente/artefactos';
+import { montarMovimiento } from './puente/movimiento';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -36,6 +37,7 @@ const nativo = isTauri();
 async function arrancar() {
   instalarCiclo();
   montarMarco(plataforma);
+  montarMovimiento();
   montarEnlaces();
   // Permisos que llegan mientras su conversación no está montada.
   await Promise.all([startPermissionJournal(), startCoordinatorJournal()]).catch(() => {});

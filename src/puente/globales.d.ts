@@ -39,6 +39,13 @@ declare global {
   function applyTheme(): void;
   function effTheme(): 'light' | 'dark';
   function drawDesk(): void;
+  /** Capa de efectos: `FX.on[evento]` reacciona a cada cambio de estado. */
+  const FX: { on: Record<string, (d?: any) => void>; [k: string]: any };
+  /** Nivel de movimiento: 0 calma o reducido, 1 sutil, 2 plena, 3 ceremonia. */
+  function motionLevel(): number;
+  function cue(nombre: string, opts?: Record<string, unknown>): void;
+  const store: { get(k: string): any; set(k: string, v: unknown): void };
+  const WEAVE: { key: string; fkey: string; [k: string]: any };
 
   interface Window {
     /** Funciones del Artifact que el puente sustituye. */

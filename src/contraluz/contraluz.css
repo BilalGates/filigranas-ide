@@ -897,7 +897,7 @@ svg.shape{width:12px;height:12px;flex:none;stroke:currentColor;stroke-linecap:ro
 
 /* Hilos */
 .hilos{display:flex;flex-direction:column;min-height:0;flex:1}
-.h-head{display:flex;align-items:center;gap:2px;height:52px;padding:0 8px 0 16px;flex:none}
+.h-head{display:flex;align-items:center;gap:2px;height:60px;padding:8px 8px 0 16px;flex:none}
 .h-title{flex:1;min-width:0}
 .h-title h2{margin:0;font-size:14px;line-height:20px;font-weight:650}
 .h-sum{font-size:12px;color:var(--t2);white-space:nowrap}
@@ -1310,6 +1310,8 @@ body{font-feature-settings:"ss01","cv11";letter-spacing:-.003em}
 .m-face::before{content:"";position:absolute;inset:2px;border-radius:50%;border:.5px solid var(--pencil);
   background:repeating-linear-gradient(-35deg, transparent 0 2px, var(--hatch) 2px 2.6px);-webkit-mask-image:radial-gradient(90% 90% at 75% 85%, #000 20%, transparent 62%);mask-image:radial-gradient(90% 90% at 75% 85%, #000 20%, transparent 62%)}
 .m-face i{position:relative;font-style:italic;font-family:var(--serif);font-size:calc(var(--mz)*.56);line-height:1;color:var(--t1);letter-spacing:-.04em}
+.medal[data-provider="claude"] .m-face i{font-family:var(--sans);font-style:normal;font-weight:650;font-size:calc(var(--mz)*.6);letter-spacing:0}
+.medal[data-provider="claude"] .m-face::before{background:none}
 .m-orbit{position:absolute;inset:-3px;border-radius:50%;border:1px dashed var(--t1);opacity:.7;animation:orbit 3.2s linear infinite}
 @keyframes orbit{to{transform:rotate(360deg)}}
 .reduce .m-orbit,.calma .m-orbit{animation:none}
@@ -1550,9 +1552,9 @@ svg.atlas{flex:1;min-height:0;width:100%;font-family:var(--sans)}
 .kdoc h1{font-family:var(--serif);font-weight:400;font-size:calc(32px*var(--ts));line-height:1.08}
 
 /* ——— Inicio editorial ——— */
-.home4{flex:1;overflow:auto;background:var(--content);position:relative}
-.home4::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(60% 40% at 0% 0%, rgba(255,255,255,.5), transparent)}
-:root[data-theme="dark"] .home4::before{background:radial-gradient(60% 40% at 0% 0%, rgba(255,255,255,.035), transparent)}
+.mesa.m-inicio{background:color-mix(in srgb, var(--content) 85%, transparent);box-shadow:none}
+.no-transp .mesa.m-inicio{background:var(--content)}
+.home4{flex:1;overflow:auto;background:transparent;position:relative}
 .h4-in{max-width:1120px;margin:0 auto;padding:26px 44px 40px;position:relative}
 .masthead{border-bottom:0}
 .mh-top{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--t3);padding-bottom:6px;border-bottom:.5px solid var(--t1)}
@@ -1574,6 +1576,11 @@ svg.atlas{flex:1;min-height:0;width:100%;font-family:var(--sans)}
 .h4-lead .row-meta{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--t2);align-items:center}
 .h4-lead .row-meta span{display:inline-flex;align-items:center;gap:5px}
 .lead-go{display:flex;align-items:center;gap:14px;margin:18px 0 22px}
+.continue-action{display:inline-flex;align-items:center;justify-content:space-between;gap:24px;min-height:44px;padding:8px 12px 8px 16px;border:1px solid var(--ctrl);border-radius:8px;background:color-mix(in srgb, var(--paper) 80%, transparent);color:var(--t1);font-size:14px;font-weight:600;white-space:nowrap;flex:none;transition:background .15s, border-color .15s}
+.continue-action:hover{background:var(--paper);border-color:var(--t2)}
+.continue-action:focus-visible{outline:2px solid var(--ring);outline-offset:3px}
+.continue-action:active{background:var(--selected)}
+.continue-arrow{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--selected);color:var(--t1);font-size:18px;line-height:1;font-weight:400}
 .lead-note{font-size:12px;color:var(--t3);max-width:220px;line-height:1.4}
 .since h3,.h4-wait h3,.h4-cols h3{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);font-weight:500;margin:0 0 8px;padding-bottom:6px;border-bottom:.5px solid var(--hair);display:flex;justify-content:space-between}
 .since-r{display:grid;grid-template-columns:42px 1fr;gap:8px;font-size:12.5px;padding:5px 0;color:var(--t2)}
@@ -1717,7 +1724,8 @@ svg g[tabindex]:focus{outline:none}
 .status{gap:12px;font-size:12px}
 .status > button,.status > span{flex:none;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .status .st-q{gap:5px}
-.q-bar{font-size:9px;letter-spacing:-1px;color:var(--t1)}
+.status .st-q .plogo{width:18px;height:18px;font-size:11px}
+.q-bar{font-size:12px;letter-spacing:-1px;color:var(--t1)}
 .q-dash{color:var(--t1);font-weight:600}
 .q-x{font-weight:600}
 .st-jev.warn{font-weight:600}
@@ -1728,8 +1736,7 @@ svg g[tabindex]:focus{outline:none}
 .status[data-c="4"]{gap:8px}
 
 /* IV-03 · Pestañas de terminal desplazables */
-.ttabs{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;scroll-behavior:smooth;flex:0 1 auto}
-.ttabs::-webkit-scrollbar{display:none}
+.ttabs{overflow-x:auto;overflow-y:hidden;scrollbar-width:auto;scroll-behavior:smooth;flex:0 1 auto}
 .ttab{flex:none}
 .ttabs.over:not(.at-end){-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 32px),transparent)}
 .ttabs.over:not(.at-start):not(.at-end){-webkit-mask-image:linear-gradient(90deg,transparent,#000 32px,#000 calc(100% - 32px),transparent);mask-image:linear-gradient(90deg,transparent,#000 32px,#000 calc(100% - 32px),transparent)}
@@ -1854,14 +1861,12 @@ svg.shape{stroke-width:1.7}
 .win{-webkit-backdrop-filter:blur(1.5px) saturate(1.12);backdrop-filter:blur(1.5px) saturate(1.12)}
 .win-light{background:radial-gradient(75% 55% at 24% 0%, var(--light), transparent 70%);opacity:.85}
 :root[data-theme="dark"] .win-light{opacity:.6}
-.rail::before{opacity:.34}
-/* Zonas de lectura y navegación: un velo local, no un vidrio opaco general */
-.titlebar{background:linear-gradient(90deg, var(--veil) 0, var(--veil) 34%, transparent 56%, transparent 76%, var(--veil) 90%)}
+.rail::before{display:none}
+/* Inicio y barras dejan ver el mismo vidrio y tejido de la ventana. */
+.titlebar,.rail,.explorer,.status{background:transparent}
 .explorer > :not(.resizer){position:relative}
-.explorer{background:linear-gradient(180deg, var(--veil) 0, var(--veil) 55%, transparent 80%)}
-.status{background:linear-gradient(0deg, var(--veil-strong), var(--veil))}
 .rail .rail-btn, .rail button{position:relative}
-.no-transp .titlebar,.no-transp .explorer,.no-transp .status{background:transparent}
+.no-transp .titlebar,.no-transp .rail,.no-transp .explorer,.no-transp .status{background:transparent}
 .calma .win-light{display:none}
 #selvage{position:fixed;inset:0;pointer-events:none;z-index:1}
 #layers{position:relative;z-index:2}
@@ -1970,44 +1975,44 @@ svg.shape{stroke-width:1.7}
 /* ——— 4 · Corredera: carril hundido, corredera con relieve y muescas de agarre ——— */
 :root{ --groove:rgba(40,36,30,.10); --groove-lip:rgba(40,36,30,.16); --slide-a:#FDFCFA; --slide-b:#E2DED6; --slide-edge:rgba(60,50,40,.32); --notch:rgba(40,36,30,.42); --slide-press:#D6D1C8; }
 :root[data-theme="dark"]{ --groove:rgba(0,0,0,.32); --groove-lip:rgba(0,0,0,.5); --slide-a:#4A4B50; --slide-b:#333438; --slide-edge:rgba(0,0,0,.6); --notch:rgba(255,255,255,.28); --slide-press:#2A2B2F; }
-::-webkit-scrollbar{width:12px;height:12px}
+::-webkit-scrollbar{width:14px;height:14px}
 ::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-button{display:none;width:0;height:0}
-/* Reposo: un hilo de corredera de 4 px sobre un carril casi invisible */
-::-webkit-scrollbar-track{background:transparent;border-radius:6px}
-::-webkit-scrollbar-thumb{border:4px solid transparent;border-radius:6px;background-clip:padding-box;
-  background-color:color-mix(in srgb, var(--t1) 26%, transparent)}
-/* Al acercarse: aparece el carril hundido y la corredera crece con su relieve y sus muescas */
-:hover::-webkit-scrollbar-track:vertical{background:linear-gradient(90deg,transparent 3px,var(--groove-lip) 3px 4px,var(--groove) 4px 8px,transparent 8px) }
-:hover::-webkit-scrollbar-track:horizontal{background:linear-gradient(180deg,transparent 3px,var(--groove-lip) 3px 4px,var(--groove) 4px 8px,transparent 8px)}
-:hover::-webkit-scrollbar-thumb:vertical{border-width:2px 2px;
-  background:repeating-linear-gradient(180deg,var(--notch) 0 1px,transparent 1px 3px) center/4px 9px no-repeat padding-box,
+/* Relieve y agarre visibles también en reposo, con 12 px de superficie útil. */
+/* Carril y corredera comparten los 14 px completos, sin desplazamientos laterales. */
+::-webkit-scrollbar-track{border-radius:4px;background:var(--groove);box-shadow:inset 0 0 0 1px var(--groove-lip)}
+::-webkit-scrollbar-thumb{border:1px solid var(--slide-edge);border-radius:4px;min-height:28px;min-width:28px;background-clip:padding-box;
+  background:repeating-linear-gradient(180deg,var(--notch) 0 1px,transparent 1px 3px) center/8px 15px no-repeat padding-box,
              linear-gradient(90deg,var(--slide-a),var(--slide-b)) padding-box;
-  box-shadow:inset 0 0 0 .5px var(--slide-edge), inset 1px 0 0 rgba(255,255,255,.35)}
-:hover::-webkit-scrollbar-thumb:horizontal{border-width:2px 2px;
-  background:repeating-linear-gradient(90deg,var(--notch) 0 1px,transparent 1px 3px) center/9px 4px no-repeat padding-box,
+  box-shadow:inset 1px 0 0 rgba(255,255,255,.35)}
+::-webkit-scrollbar-thumb:horizontal{background:repeating-linear-gradient(90deg,var(--notch) 0 1px,transparent 1px 3px) center/15px 8px no-repeat padding-box,
              linear-gradient(180deg,var(--slide-a),var(--slide-b)) padding-box;
-  box-shadow:inset 0 0 0 .5px var(--slide-edge), inset 0 1px 0 rgba(255,255,255,.35)}
-/* Arrastre: la corredera se hunde un punto y las muescas se marcan */
-::-webkit-scrollbar-thumb:active{border-width:2px !important;background:repeating-linear-gradient(180deg,var(--t1) 0 1px,transparent 1px 3px) center/4px 9px no-repeat padding-box, var(--slide-press) padding-box !important;
-  box-shadow:inset 0 1px 2px rgba(0,0,0,.35), inset 0 0 0 .5px var(--slide-edge) !important}
-::-webkit-scrollbar-thumb:horizontal:active{background:repeating-linear-gradient(90deg,var(--t1) 0 1px,transparent 1px 3px) center/9px 4px no-repeat padding-box, var(--slide-press) padding-box !important}
-.ttabs::-webkit-scrollbar{display:none}
-/* Firefox y motores sin pseudo-elementos: el mismo tono sobrio */
-@supports not selector(::-webkit-scrollbar){ *{scrollbar-width:thin;scrollbar-color:color-mix(in srgb, var(--t1) 30%, transparent) transparent} }
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+::-webkit-scrollbar-thumb:hover{box-shadow:inset 1px 0 0 rgba(255,255,255,.5)}
+/* Arrastre: la corredera se hunde y las muescas se marcan. */
+::-webkit-scrollbar-thumb:active{background:repeating-linear-gradient(180deg,var(--t1) 0 1px,transparent 1px 3px) center/8px 15px no-repeat padding-box,var(--slide-press) padding-box!important;
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.35)!important}
+::-webkit-scrollbar-thumb:horizontal:active{background:repeating-linear-gradient(90deg,var(--t1) 0 1px,transparent 1px 3px) center/15px 8px no-repeat padding-box,var(--slide-press) padding-box!important}
+/* Editor y terminal usan correderas propias: conservan las mismas medidas y acabado. */
+:is(.monaco-scrollable-element,.xterm-scrollable-element)>.scrollbar{border-radius:4px;background:var(--groove)!important;box-shadow:inset 0 0 0 1px var(--groove-lip)}
+:is(.monaco-scrollable-element,.xterm-scrollable-element)>.scrollbar>.slider{box-sizing:border-box;border:1px solid var(--slide-edge);border-radius:4px;
+  background:repeating-linear-gradient(180deg,var(--notch) 0 1px,transparent 1px 3px) center/8px 15px no-repeat padding-box,linear-gradient(90deg,var(--slide-a),var(--slide-b)) padding-box!important;
+  box-shadow:inset 1px 0 0 rgba(255,255,255,.35)}
+:is(.monaco-scrollable-element,.xterm-scrollable-element)>.scrollbar.horizontal>.slider{background:repeating-linear-gradient(90deg,var(--notch) 0 1px,transparent 1px 3px) center/15px 8px no-repeat padding-box,linear-gradient(180deg,var(--slide-a),var(--slide-b)) padding-box!important}
+:is(.monaco-scrollable-element,.xterm-scrollable-element)>.scrollbar>.slider.active{background-color:var(--slide-press)!important;box-shadow:inset 0 1px 2px rgba(0,0,0,.35)}
+/* Motores sin pseudo-elementos: anchura estándar, sin estrechamiento. */
+@supports not selector(::-webkit-scrollbar){ *{scrollbar-width:auto;scrollbar-color:var(--slide-b) var(--groove)} }
 
 /* Lectura de posición junto a la corredera: aparece al desplazar y se apaga sola */
 #corr-read{position:fixed;z-index:4;pointer-events:none;transform:translate(-100%,-50%);padding:3px 8px;border-radius:5px;background:var(--lcd);color:var(--lcd-ink);
   font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;white-space:nowrap;box-shadow:inset 0 1px 2px rgba(0,0,0,.2), 0 0 0 .5px var(--key-lip), 0 6px 14px -6px rgba(0,0,0,.35);opacity:0;transition:opacity .25s}
 #corr-read.on{opacity:1;transition:opacity .08s}
-/* Regla de conversación */
-.corr-ruler{position:absolute;width:10px;z-index:3;pointer-events:none}
-.corr-ruler::before{content:"";position:absolute;left:4.5px;top:0;bottom:0;width:1px;background:repeating-linear-gradient(180deg,var(--hair) 0 1px,transparent 1px 4px)}
-.cr-m{position:absolute;left:1px;width:8px;height:3px;margin-top:-1.5px;padding:0;border:0;border-radius:1px;background:var(--t3);pointer-events:auto;cursor:pointer}
-.cr-m.u{background:var(--t2)} .cr-m.d{width:7px;height:7px;margin-top:-3.5px;left:1.5px;transform:rotate(45deg);background:none;box-shadow:inset 0 0 0 1.2px var(--t1)}
-.cr-m.n{height:1px;left:-2px;width:14px;background:var(--t1)}
+/* Marcas de conversación sobre el único carril de desplazamiento. */
+.corr-ruler{position:absolute;width:14px;z-index:3;pointer-events:none;overflow:hidden}
+.cr-m{position:absolute;left:3px;width:8px;height:3px;margin-top:-1.5px;padding:0;border:0;border-radius:1px;background:var(--t3);pointer-events:auto;cursor:pointer}
+.cr-m.u{background:var(--t2)} .cr-m.d{width:7px;height:7px;margin-top:-3.5px;left:3.5px;transform:rotate(45deg);background:none;box-shadow:inset 0 0 0 1.2px var(--t1)}
+.cr-m.n{height:1px;left:1px;width:12px;background:var(--t1)}
 .cr-m:hover{transform:scaleX(1.5)}.cr-m.d:hover{transform:rotate(45deg) scale(1.3)}
-.cr-win{position:absolute;left:0;width:10px;border-radius:2px;box-shadow:inset 0 0 0 .5px var(--t3);background:color-mix(in srgb, var(--t1) 6%, transparent)}
 .thread-surface:not(:hover) .corr-ruler, .calma .corr-ruler{opacity:.55}
 .corr-ruler{transition:opacity .2s}
 
@@ -2023,3 +2028,20 @@ svg.shape{stroke-width:1.7}
 @container (max-width: 560px){ .cdeck .key.gauge{display:none} .cdeck{gap:5px} }
 @container (max-width: 440px){ .cdeck .cl-agent{display:none} .cdeck .key.wide{padding:0 7px} .cdeck .dialkey .cl-model{max-width:52px} }
 @container (max-width: 380px){ .cdeck .eff-c .eff-k{display:none} .cdeck .dialkey .cl-model{display:none} }
+
+/* Selector de proyecto en la cabecera, junto al contexto de la sesión. */
+.titlebar .crumb .proj-switch{flex:0 1 auto;min-width:0;max-width:60%;height:30px;padding:3px 6px;margin:0;font-size:13px}
+.titlebar .crumb .proj-switch>svg{flex-shrink:0}
+.exp-title{flex:1;min-width:0;padding-left:4px;font-size:14px;font-weight:600}
+.menu.project-menu{display:flex;flex-direction:column;overflow:hidden;max-height:min(70vh,calc(100dvh - 64px))}
+.project-menu-list{min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.project-menu-footer{flex:none;border-top:1px solid var(--hair);margin-top:5px;padding-top:5px}
+.project-group-new{display:flex;flex-direction:column;gap:6px}
+.project-group-new input,.project-group-row select{min-width:0;padding:7px;border:1px solid var(--hair);border-radius:6px;background:var(--paper);color:var(--t1);font:inherit}
+.project-group-hint{font-size:12px;color:var(--t2)}
+.project-group-list{max-height:40vh;overflow-y:auto}
+.project-group-row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--hair)}
+.project-group-row>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.project-group-row small{display:block;color:var(--t2);font-size:11px}
+.project-group-row select{width:45%}
+#project-group-error{color:var(--t1);font-size:12px}

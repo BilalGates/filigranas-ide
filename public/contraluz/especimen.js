@@ -588,11 +588,12 @@ function renderWin(){
 
 function renderTitlebar(L){
   const p = proj(), s = sess();
+  const projectSelector = `<button class="proj-switch" data-act="projmenu" aria-haspopup="menu" aria-label="Cambiar proyecto: ${esc(p?.name ?? 'Sin proyecto')}" title="Cambiar proyecto">${ISO_SMALL}<span>${esc(p?.name ?? 'Sin proyecto')}</span>${icon('chevd')}</button>`;
   let crumb = '';
   if (S.dest==='inicio') crumb = `<b>Filigranas</b>`;
-  else if (S.dest==='workbench') crumb = `<button data-act="projmenu" aria-haspopup="menu"><b>${esc(p.name)}</b></button><span class="sep">/</span><span class="cur">${s?esc(s.title):'Sin sesión'}</span>`;
-  else if (S.dest==='actividad') crumb = `<b>${esc(p.name)}</b><span class="sep">/</span><span class="cur">Actividad · ${S.act.view==='trabajo'?'Trabajo':'Cambios'}</span>`;
-  else if (S.dest==='brain') crumb = `<b>${esc(S.brain.scope==='filigranas'?p.name:'mareas')}</b><span class="sep">/</span><span class="cur">Brain</span>`;
+  else if (S.dest==='workbench') crumb = `${projectSelector}<span class="sep">/</span><span class="cur">${s?esc(s.title):'Sin sesión'}</span>`;
+  else if (S.dest==='actividad') crumb = `${projectSelector}<span class="sep">/</span><span class="cur">Actividad · ${S.act.view==='trabajo'?'Trabajo':'Cambios'}</span>`;
+  else if (S.dest==='brain') crumb = `${projectSelector}<span class="sep">/</span><span class="cur">Brain</span>`;
   else crumb = `<b>Ajustes</b><span class="sep">/</span><span class="cur">${esc(SET_CATS.find(c=>c[0]===S.set.cat)[1])}</span>`;
   const n = attention().length;
   const toolsBtn = S.dest==='workbench' ? `<button class="ib ${S.lens.open?'on':''}" data-act="toolsmenu" aria-haspopup="menu" title="Herramientas · ⌘J">${icon('lens')}<span class="hide-narrow" style="font-size:12.5px">Herramientas</span></button>` : '';
@@ -655,14 +656,13 @@ function renderExplorer(){
 
 function renderSessionTree(){
   const p = proj(); const list = sessionsOf(p.id);
-  const pm = list.find(s=>s.kind==='pm');
-  const roots = list.filter(s=>s.kind!=='pm' && !s.parent);
+  const roots = list.filter(s=>!s.parent || !list.some(p=>p.id===s.parent));
   const row = (s, depth) => {
     const sel = S.session===s.id;
     const st = S.streams[s.id] ? 'run' : s.state;
     const label = S.renaming===s.id ? `<input class="lbl" data-fid="rename" id="rename-in" value="${esc(s.title)}" aria-label="Nombre de la sesión" style="border:1px solid var(--ctrl);border-radius:4px;background:var(--raised);padding:2px 6px;height:24px;font-size:13px">` : `<span class="lbl">${esc(s.title)}</span>`;
     return `<div class="row ${depth===1?'child':''} ${sel?'sel':''} ${S._flashRow===s.id?'pulse-in':''}" data-act="session" data-id="${s.id}" data-ctx="session" role="treeitem" aria-selected="${sel}" tabindex="0" ${depth?`aria-level="2"`:''}>
-      ${stateShape(st)}${label}
+      ${s.kind==='pm'?icon('person'):stateShape(st)}${label}
       ${S.unread[s.id] && !sel ? '<span class="attn-dot" title="Actividad nueva" aria-label="Actividad nueva"></span>' : ''}
       <span class="meta">${esc(s.last)}</span>
       <span class="acts"><button class="ib" data-act="rowmenu" data-id="${s.id}" aria-label="Acciones de ${esc(s.title)}">${icon('more')}</button></span>
@@ -671,12 +671,11 @@ function renderSessionTree(){
   let tree = '';
   roots.forEach(s=>{ tree += row(s,0); list.filter(c=>c.parent===s.id).forEach(c=> tree += row(c,1)); });
   return `<div class="exp-head">
-      <button class="proj-switch" data-act="projmenu" aria-haspopup="menu">${ISO_SMALL}<span>${esc(p.name)}</span>${icon('chevd')}</button>
+      <span class="exp-title">Sesiones</span>
       <button class="ib" data-act="newsession" aria-label="Nueva sesión en ${esc(p.name)} · ⌘N" title="Nueva sesión · ⌘N">${icon('plus')}</button>
     </div>
     <div class="exp-scroll" role="tree" aria-label="Sesiones de ${esc(p.name)}">
-      ${pm ? `<div class="row ${S.session===pm.id?'sel':''}" data-act="session" data-id="${pm.id}" data-ctx="session" role="treeitem" tabindex="0">${icon('person')}<span class="lbl">Project Manager</span>${S.unread[pm.id]&&S.session!==pm.id?'<span class="attn-dot"></span>':''}</div>` : ''}
-      <div class="exp-sect">Sesiones <span class="num">${list.filter(s=>s.kind!=='pm').length}</span></div>
+      <div class="exp-sect">Sesiones <span class="num">${list.length}</span></div>
       ${tree || `<div style="padding:8px;color:var(--t2);font-size:12.5px">Aún no hay sesiones en este proyecto.</div>`}
       ${p.branch ? `<div class="exp-sect" style="margin-top:8px">Rama del proyecto</div><div class="row dim" style="cursor:default">${icon('branch')}<span class="lbl mono">${esc(p.branch)}</span></div>` : ''}
     </div>`;
@@ -684,7 +683,7 @@ function renderSessionTree(){
 
 function renderActExplorer(){
   const views = [['todo','Todo el plan','list'],['interv','Requiere intervención','bell'],['mias','Mis revisiones','review'],['sesion','Validación de permisos','bench']];
-  return `<div class="exp-head"><button class="proj-switch" data-act="projmenu">${ISO_SMALL}<span>${esc(proj().name)}</span>${icon('chevd')}</button></div>
+  return `<div class="exp-head"><span class="exp-title">Actividad</span></div>
   <div class="exp-scroll">
     <div class="exp-sect">Plan</div>
     <div class="row sel" style="cursor:default">${icon('queue')}<span class="lbl">Permisos heredados · r3</span><span class="meta num">${S.tasks.length}</span></div>
@@ -924,8 +923,8 @@ function renderComposer(s){
         <span class="grow"></span>
         <button class="ib" data-act="bobina" aria-label="Contexto: ${s.ctx?Math.round(s.ctx.used/s.ctx.total*100)+' %':'no disponible'}" title="Contexto de la sesión">${bobina(s)}</button>
         <button class="ib perm-eff" data-act="permmenu" aria-haspopup="menu" title="Permiso efectivo · ${esc(s.mode)}">${icon('shield')}<span class="cl-mode">${esc(s.mode)}</span></button>
-        ${busy ? (draft.trim()?`<button class="ib" data-act="send" style="color:var(--t1)">Encolar</button>`:'')+`<button class="send stop" data-act="stop" aria-label="Detener ejecución" title="Detener">${icon('stop')}</button>`
-          : `<button class="send" data-act="send" id="sendbtn" aria-label="Enviar · ⌘↩" title="Enviar · ⌘↩" ${draft.trim()&&!down?'':'disabled'}>${icon('up')}</button>`}
+        ${busy ? ((draft.trim()||chips.some(c=>c.attachment))?`<button class="ib" data-act="send" style="color:var(--t1)">Encolar</button>`:'')+`<button class="send stop" data-act="stop" aria-label="Detener ejecución" title="Detener">${icon('stop')}</button>`
+          : `<button class="send" data-act="send" id="sendbtn" aria-label="Enviar · ⌘↩" title="Enviar · ⌘↩" ${(draft.trim()||chips.some(c=>c.attachment))&&!down?'':'disabled'}>${icon('up')}</button>`}
       </div>
     </div>
     ${S.sendErr[s.id]?`<div class="composer-err" role="alert">${icon('warn')} No se pudo enviar este mensaje. El borrador se ha conservado. <button class="lnk" data-act="send">Reintentar</button></div>`:''}
@@ -1432,10 +1431,10 @@ function setAbout(){
 function renderLayers(){
   let h = '';
   if (S.menu){ const m = S.menu;
-    h += `<div class="menu ${m.cls||''}" role="menu" id="menu" style="left:${m.x}px;top:${m.y}px;${m.w?'width:'+m.w+'px':''}" aria-label="${esc(m.label||'Menú')}">${m.items.map((it,i)=>{
+    h += `<div class="menu ${m.cls||''}" role="menu" id="menu" style="left:${m.x}px;top:${m.y}px;${m.w?'width:'+m.w+'px':''}" aria-label="${esc(m.label||'Menú')}">${(()=>{ const rows = m.items.map((it,i)=>{
       if (it.sep) return '<div class="sep" role="separator"></div>';
       if (it.hd) return `<div class="hd">${it.hd}</div>`;
-      return `<button class="mi ${it.d?'two':''} ${it.danger?'danger':''} ${m.idx===i?'act':''}" role="menuitem" data-act="menuitem" data-idx="${i}" ${it.disabled?'disabled aria-disabled="true"':''} title="${esc(it.why||'')}">${it.check!==undefined?`<span class="ck">${it.check?icon('check'):''}</span>`:''}${it.i?icon(it.i):''}${it.html||''}<span style="flex:1;min-width:0">${esc(it.l)}${it.d||it.why?`<span class="d">${esc(it.why||it.d)}</span>`:''}</span>${it.k?`<span class="k">${esc(it.k)}</span>`:''}</button>`; }).join('')}</div>`;
+      return `<button class="mi ${it.d?'two':''} ${it.danger?'danger':''} ${m.idx===i?'act':''}" role="menuitem" data-act="menuitem" data-idx="${i}" ${it.disabled?'disabled aria-disabled="true"':''} title="${esc(it.why||'')}">${it.check!==undefined?`<span class="ck">${it.check?icon('check'):''}</span>`:''}${it.i?icon(it.i):''}${it.html||''}<span style="flex:1;min-width:0">${esc(it.l)}${it.d||it.why?`<span class="d">${esc(it.why||it.d)}</span>`:''}</span>${it.k?`<span class="k">${esc(it.k)}</span>`:''}</button>`; }); return m.footerStart != null ? `<div class="project-menu-list">${rows.slice(0,m.footerStart).join('')}</div><div class="project-menu-footer">${rows.slice(m.footerStart).join('')}</div>` : rows.join(''); })()}</div>`;
   }
   if (S.pop){ const p = S.pop; h += `<div class="menu popover" role="dialog" id="pop" style="left:${p.x}px;top:${p.y}px" aria-label="${esc(p.label)}">${p.html()}</div>`; }
   if (S.attnOpen){ const a = attention(); const by = {}; a.forEach(x=>(by[x.proj]=by[x.proj]||[]).push(x));
@@ -1456,7 +1455,7 @@ function anchorOf(el){ const r = el.getBoundingClientRect(); return {x:r.left, y
 function openMenu(el, items, opts={}){
   const a = el ? anchorOf(el) : {x:opts.x, y:opts.y};
   closeLayers(false);
-  S.menu = {x:a.x, y:a.y, items, label:opts.label, cls:opts.cls, w:opts.w, back: el && el.dataset.fid ? `[data-fid="${el.dataset.fid}"]` : null, above: opts.above, anchorTop:a.top, idx: opts.idx};
+  S.menu = {x:a.x, y:a.y, items, label:opts.label, cls:opts.cls, w:opts.w, footerStart:opts.footerStart, back: el && el.dataset.fid ? `[data-fid="${el.dataset.fid}"]` : null, above: opts.above, anchorTop:a.top, idx: opts.idx};
   render(); const first = $('#menu .mi:not([disabled])'); if (first && !opts.noFocus) first.focus({preventScroll:true});
 }
 function openPop(el, label, html){ const a = anchorOf(el); closeLayers(false); S.pop = {x:a.x, y:a.y, label, html, anchorTop:a.top}; render(); }
@@ -1775,7 +1774,7 @@ function projectMenu(id, el, at){
   ];
   if (at) openMenu(null, items, {x:at.x, y:at.y}); else openMenu(el, items);
 }
-function openProject(id){ S.project = id; S._flashRow = S.lastSession[id]; S.session = S.lastSession[id] || null; S._focus = '#composer'; go('workbench'); }
+function openProject(id, dest='workbench'){ S.project = id; S._flashRow = S.lastSession[id]; S.session = S.lastSession[id] || null; S._focus = dest==='workbench' ? '#composer' : null; go(dest); }
 
 /* ——— Acciones ——— */
 const ACT = {
@@ -1790,7 +1789,17 @@ const ACT = {
   attngo:el=>{ const a = el.dataset.a, id = el.dataset.id; S.attnOpen=false; if (a==='session') selectSession(id); else if (a==='task') openTask(id); else ACT.stage(el); },
   newsession:()=>newSession(),
   rowmenu:el=>sessionMenu(el.dataset.id, el),
-  projmenu:el=>openMenu(el, [{hd:'Proyectos'}, ...PROJECTS.concat(S.extraProjects).map(p=>({l:p.name, d:p.path, check:p.id===S.project, fn:()=>openProject(p.id)})), {sep:true}, {l:'Abrir carpeta…', i:'folder', fn:()=>ACT.openfolder()}, {l:'Inicio', i:'home', k:'⌘1', fn:()=>go('inicio')}], {label:'Proyectos', w:260}),
+  projmenu:el=>{
+    const groups = new Map();
+    PROJECTS.concat(S.extraProjects).forEach(p=>{ const group = p.group || 'Sin grupo'; if (!groups.has(group)) groups.set(group, []); groups.get(group).push(p); });
+    const items = [{hd:'Proyectos'}];
+    groups.forEach((projects, name)=>{ if (groups.size>1 || name!=='Sin grupo') items.push({hd:esc(name)}); projects.forEach(p=>items.push({l:p.name, d:p.path, check:p.id===S.project, fn:()=>openProject(p.id, S.dest==='brain'?'brain':'workbench')})); });
+    if (!groups.size) items.push({hd:'No hay proyectos'});
+    const footerStart = items.length;
+    if (ACT.organizeprojects) items.push({l:'Organizar grupos…', i:'folder', fn:()=>ACT.organizeprojects()});
+    items.push({l:'Abrir carpeta…', i:'folder', fn:()=>ACT.openfolder()}, {l:'Inicio', i:'home', k:'⌘1', fn:()=>go('inicio')});
+    openMenu(el, items, {label:'Proyectos', w:300, cls:'project-menu', footerStart});
+  },
   toolsmenu:el=>openMenu(el, [...Object.entries(TOOLS).map(([k,T])=>({l:T.n, i:T.i, d:T.d, check:S.lens.open&&S.lens.tool===k, fn:()=>openTool(k)})), {sep:true}, ...(S.lens.open?[{l:'Ocultar herramientas', k:'⌘J', fn:()=>toggleLens()}]:[]), {l:S.focusMode?'Salir de Concentración':'Concentración', k:'⌘⇧J', fn:()=>toggleFocus()}], {label:'Herramientas', w:290}),
   opentool:el=>openTool(el.dataset.t),
   closelens:()=>toggleLens(),
@@ -2105,11 +2114,12 @@ function renderWin(){
 
 function renderTitlebar(L){
   const p = proj(), s = sess();
+  const projectSelector = `<button class="proj-switch" data-act="projmenu" aria-haspopup="menu" aria-label="Cambiar proyecto: ${esc(p?.name ?? 'Sin proyecto')}" title="Cambiar proyecto">${ISO_SMALL}<span>${esc(p?.name ?? 'Sin proyecto')}</span>${icon('chevd')}</button>`;
   let crumb = '';
   if (S.dest==='inicio') crumb = `<span class="wordmark">filigranas</span>`;
-  else if (S.dest==='workbench') crumb = `<button data-act="projmenu" aria-haspopup="menu"><b>${esc(p.name)}</b></button><span class="sep">/</span><span class="cur">${s?esc(s.title):'Sin sesión'}</span>`;
-  else if (S.dest==='actividad') crumb = `<b>${esc(p.name)}</b><span class="sep">/</span><span class="cur">Actividad · ${S.act.view==='trabajo'?'Trabajo':'Cambios'}</span>`;
-  else if (S.dest==='brain') crumb = `<b>${esc(S.brain.scope==='filigranas'?p.name:'mareas')}</b><span class="sep">/</span><span class="cur">Brain</span>`;
+  else if (S.dest==='workbench') crumb = `${projectSelector}<span class="sep">/</span><span class="cur">${s?esc(s.title):'Sin sesión'}</span>`;
+  else if (S.dest==='actividad') crumb = `${projectSelector}<span class="sep">/</span><span class="cur">Actividad · ${S.act.view==='trabajo'?'Trabajo':'Cambios'}</span>`;
+  else if (S.dest==='brain') crumb = `${projectSelector}<span class="sep">/</span><span class="cur">Brain</span>`;
   else crumb = `<b>Ajustes</b><span class="sep">/</span><span class="cur">${esc(SET_CATS.find(c=>c[0]===S.set.cat)[1])}</span>`;
   const n = attention().length;
   let wbBtns = '';
@@ -2619,7 +2629,7 @@ S.hilos.w = null;
 const AGENT_LETTER = {claude:'C', codex:'Cx', antigravity:'G'};
 function medal(p, st, size){
   const z = size||22; const l = AGENT_LETTER[p] || (PROVIDERS[p]?.mono) || '·';
-  return `<span class="medal ${st?'m-'+st:''}" style="--mz:${z}px" aria-hidden="true"><span class="m-face"><i>${l}</i></span>${st==='run'?'<span class="m-orbit"></span>':''}</span>`;
+  return `<span class="medal ${st?'m-'+st:''}" data-provider="${esc(p)}" style="--mz:${z}px" aria-hidden="true"><span class="m-face"><i>${l}</i></span>${st==='run'?'<span class="m-orbit"></span>':''}</span>`;
 }
 
 /* ——— Distribución: el chat manda; Hilos mide ~312 px o se repliega en carrete ——— */
@@ -2743,8 +2753,8 @@ function renderComposer(s){
         <span class="grille ${busy?'live':''}" aria-hidden="true">${'<i></i>'.repeat(15)}</span>
         <button class="key gauge" data-act="bobina" aria-label="Contexto: ${pct!=null?pct+' %':'no disponible'}" title="Contexto de la sesión">${bobina(s)}</button>
         <button class="key perm-eff ${limited?'limited':''}" data-act="permmenu" aria-haspopup="menu" aria-label="Permiso efectivo: ${esc(s.mode)}${limited?'. Solicitado: '+esc(s.requested)+', limitado por el PM':''}" title="Permiso efectivo · ${esc(s.mode)}${limited?' · solicitado '+esc(s.requested):''}">${icon('shield')}<span class="cl-mode"><span class="lg">${esc(s.mode)}</span><span class="sm">${esc(MODE_SHORT[s.mode]||s.mode)}</span></span>${limited?'<span class="lim" aria-hidden="true">↓</span>':''}</button>
-        ${busy ? (draft.trim()?`<button class="key" data-act="send">Encolar</button>`:'')+`<button class="send stop" data-act="stop" aria-label="Detener ejecución" title="Detener">${icon('stop')}</button>`
-          : `<button class="send" data-act="send" id="sendbtn" aria-label="Enviar · ⌘↩" title="Enviar · ⌘↩" ${draft.trim()&&!down?'':'disabled'}>${icon('up')}</button>`}
+        ${busy ? ((draft.trim()||chips.some(c=>c.attachment))?`<button class="key" data-act="send">Encolar</button>`:'')+`<button class="send stop" data-act="stop" aria-label="Detener ejecución" title="Detener">${icon('stop')}</button>`
+          : `<button class="send" data-act="send" id="sendbtn" aria-label="Enviar · ⌘↩" title="Enviar · ⌘↩" ${(draft.trim()||chips.some(c=>c.attachment))&&!down?'':'disabled'}>${icon('up')}</button>`}
       </div>
     </div>
     ${S.sendErr[s.id]?`<div class="composer-err" role="alert">${icon('warn')} No se pudo enviar este mensaje. El borrador se ha conservado. <button class="lnk" data-act="send">Reintentar</button></div>`:''}
@@ -3207,7 +3217,7 @@ function renderHome(){
           <h2>Validación de permisos</h2>
           <p class="stand">«La ejecución en curso conserva el permiso con el que empezó, pero cualquier operación pendiente se invalida…»</p>
           <div class="row-meta"><span>${medal('claude',null,18)} Claude · Opus 5.5</span><span>${icon('branch')} ${esc(s.branch)}</span><span>${esc(s.wt||'')}</span></div>
-          <div class="lead-go"><button class="key big primary" data-act="continue" data-fid="continue">Continuar <span class="kbd">↩</span></button><span class="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>
+          <div class="lead-go"><button class="continue-action" data-act="continue" data-fid="continue"><span>Continuar</span><span class="continue-arrow" aria-hidden="true">→</span></button><span class="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>
           <div class="since"><h3>Mientras no mirabas</h3>${ev.map(([tm,txt])=>`<div class="since-r"><span class="num">${esc(tm)}</span><span>${esc(txt)}</span></div>`).join('')}</div>
         </article>
         <figure class="h4-plate">
@@ -3343,10 +3353,10 @@ postRender = function(){ __pr18(); drawPlate(); };
 function renderStatus(){
   const q = ['claude','codex','antigravity'].map(k=>{
     const p = PROVIDERS[k]; const down = k==='claude' && S.sim.claudeDown;
-    const unknown = p.quota==null || S.sim.quotaUnknown;
-    const label = `${p.name}: ${down?'no conectado':unknown?'uso no disponible':p.quota+' % de cuota usada'}`;
+    const quota = S.sim.quotaUnknown ? 0 : (p.quota ?? 0);
+    const label = `${p.name}: ${down?'no conectado':quota+' % de cuota usada'}`;
     const seg = n => Array.from({length:5},(_,i)=>i < Math.round(n/20) ? '▰' : '▱').join('');
-    return `<button class="st-q ${down?'down':unknown?'unk':''}" data-act="quota" data-p="${k}" aria-label="${label}" title="${label}">${plogo(k)}${down?'<span class="q-x">No conectado</span>':unknown?'<span class="q-dash" aria-hidden="true">—</span><span class="q-t">Uso no disponible</span>':`<span class="q-bar" aria-hidden="true">${seg(p.quota)}</span><span class="num">${p.quota} %</span>`}</button>`;
+    return `<button class="st-q ${down?'down':''}" data-act="quota" data-p="${k}" aria-label="${label}" title="${label}">${plogo(k)}${down?'<span class="q-x">No conectado</span>':`<span class="q-bar" aria-hidden="true">${seg(quota)}</span><span class="num">${quota} %</span>`}</button>`;
   }).join('');
   const jev = S.set.jevRevoked ? 'no configurado' : S.set.jev.toLowerCase();
   return `<footer class="status" id="statusbar" data-c="0">
@@ -3630,7 +3640,7 @@ document.addEventListener('visibilitychange', ()=>{ if (document.hidden){ ambSto
    Arriba (desde la derecha, se desvanece antes de los semáforos), por el canto derecho y por el canto inferior.
    Nudo en la esquina superior derecha, lejos de la navegación. Se dibuja sobre el canto (0–6 px), nunca sobre contenido. */
 function selvageMount(){ if ($('#selvage')) return; const c = document.createElement('canvas'); c.id = 'selvage'; c.setAttribute('aria-hidden','true'); document.body.insertBefore(c, $('#layers')); }
-function selvageRect(){ const win = $('#win'); if (!win || S.closed) return null; const r = win.getBoundingClientRect(); if (r.left < 2 || r.width < 300) return null; return r; }
+function selvageRect(){ const win = $('#win'); if (!win || S.closed) return null; const r = win.getBoundingClientRect(); if ((!document.documentElement.hasAttribute('data-native') && r.left < 2) || r.width < 300) return null; return r; }
 function selvageDraw(t){
   const c = $('#selvage'); if (!c) return; const r = AMB.frameRect;
   const show = r && S.mx.frame && S.atmos!=='apagada' && !S.calma;
@@ -4184,7 +4194,7 @@ renderStatus = function(){
 /* app24 · Corredera (desplazamiento) y pequeñas sorpresas */
 
 /* ——— Corredera: indicadores de posición donde aportan algo ———
-   El desplazamiento sigue siendo nativo. Solo se añade lectura: una regla con marcas en conversaciones largas
+   El desplazamiento sigue siendo nativo. Las marcas se integran en su mismo carril en conversaciones largas
    y una lectura de posición junto a la corredera mientras se desplaza (hora en conversaciones, línea en terminales y código). */
 const CORR = { t:0, el:null };
 function corrRead(){ let r = $('#corr-read'); if (!r){ r = document.createElement('div'); r.id = 'corr-read'; r.setAttribute('aria-hidden','true'); document.body.appendChild(r); } return r; }
@@ -4234,18 +4244,17 @@ function corrRuler(){
   const th = $('#thread'); if (!th || th.scrollHeight < th.clientHeight * 1.8) return;
   const host = th.parentElement; if (getComputedStyle(host).position==='static') host.style.position = 'relative';
   const hr = host.getBoundingClientRect(), tr = th.getBoundingClientRect();
-  const top = tr.top - hr.top + 10, h = tr.height - 20; const H = th.scrollHeight;
+  const top = tr.top - hr.top, h = th.clientHeight; const H = th.scrollHeight;
   const marks = [];
   $$('.u-turn', th).forEach(el=>marks.push({el, k:'u', l:'Tu mensaje · ' + (el.textContent.match(/\b\d{2}:\d{2}\b/)?.[0] || '')}));
   $$('.perm, .notice, .decide', th).forEach(el=>marks.push({el, k:'d', l:'Decisión pendiente'}));
   const nm = $('#newmark', th); if (nm) marks.push({el:nm, k:'n', l:'Nuevo desde tu última lectura'});
   if (!marks.length) return;
-  const ru = document.createElement('div'); ru.className = 'corr-ruler'; ru.style.top = top + 'px'; ru.style.height = h + 'px'; ru.style.right = (hr.right - tr.right + 14) + 'px';
-  ru.innerHTML = marks.map((m,i)=>{ const y = Math.min(1, (m.el.offsetTop) / H); return `<button class="cr-m ${m.k}" style="top:${(y*100).toFixed(2)}%" data-i="${i}" tabindex="-1" aria-hidden="true" title="${esc(m.l)}"></button>`; }).join('') + '<span class="cr-win"></span>';
+  const ru = document.createElement('div'); ru.className = 'corr-ruler'; ru.style.top = top + 'px'; ru.style.height = h + 'px'; ru.style.right = (hr.right - tr.right) + 'px';
+  ru.innerHTML = marks.map((m,i)=>{ const y = Math.min(1, (m.el.offsetTop) / H); return `<button class="cr-m ${m.k}" style="top:${(y*100).toFixed(2)}%" data-i="${i}" tabindex="-1" aria-hidden="true" title="${esc(m.l)}"></button>`; }).join('');
   ru.addEventListener('click', e=>{ const b = e.target.closest('.cr-m'); if (!b) return; const m = marks[+b.dataset.i]; th.scrollTo({top:Math.max(0, m.el.offsetTop - 80), behavior: motionLevel() ? 'smooth' : 'auto'}); });
-  host.appendChild(ru); corrWin(); th.addEventListener('scroll', corrWin, {passive:true});
+  host.appendChild(ru);
 }
-function corrWin(){ const th = $('#thread'), w = $('.corr-ruler .cr-win'); if (!th || !w) return; w.style.top = (th.scrollTop / th.scrollHeight * 100) + '%'; w.style.height = (th.clientHeight / th.scrollHeight * 100) + '%'; }
 
 /* ——— Sorpresas: discretas, descubribles, sin interrumpir ——— */
 S._secretFound = store.get('secret') || false;
@@ -4330,7 +4339,7 @@ function slashItems(q){
 function onComposerInput(ta){
   const sid = S.session; const v = ta.value; S.drafts[sid] = v; autosize(ta);
   if (v && S.sugg[sid]){ S.sugg[sid] = null; $('#ghost')?.remove(); $('.sugg-bar')?.remove(); }
-  const btn = $('#sendbtn'); if (btn) btn.disabled = !v.trim() || (sess().provider==='claude' && S.sim.claudeDown);
+  const btn = $('#sendbtn'); if (btn) btn.disabled = !(v.trim()||(S.chipsBy[sid]||[]).some(c=>c.attachment)) || (sess().provider==='claude' && S.sim.claudeDown);
   const before = v.slice(0, ta.selectionStart);
   const m = before.match(/(?:^|\s)@([^\s@]*)$/), sl = before.match(/^\/(\w*)$/);
   const box = $('#composer-box').getBoundingClientRect();

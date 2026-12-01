@@ -5,8 +5,9 @@
  * en el Artifact es un dibujo de la ventana y en la app es la ventana real.
  */
 
-/* El escritorio de papel queda tapado por la ventana ampliada; no se dibuja. */
-html[data-native] #desk { display: none; }
+/* El tejido ambiental del Artifact sigue visible a través del marco de vidrio.
+ * Es decorativo: nunca intercepta las acciones de la ventana nativa. */
+html[data-native] #desk { pointer-events: none; }
 
 /*
  * macOS: el semáforo es el nativo. Se conserva el hueco del dibujado y se
@@ -31,3 +32,6 @@ html[data-cargando] #app { visibility: hidden; }
 .titlebar .wctl { display: flex; align-self: stretch; margin-left: auto; margin-right: -10px; }
 .titlebar .wctl .ib { width: 46px; height: 100%; border-radius: 0; justify-content: center; }
 .titlebar .wctl .wc-close:hover { background: #c42b1c; color: #fff; }
+
+/* Miniaturas de los archivos reales del borrador. */
+.chip .attachment-preview { width: 48px; height: 40px; object-fit: cover; border-radius: 4px; }

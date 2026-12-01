@@ -176,9 +176,9 @@ export function montarInicio() {
   };
 
   // Sin sesión recordada, el proyecto se abre en su Project Manager.
-  window.openProject = function openProject(id: string) {
+  window.openProject = function openProject(id: string, dest = 'workbench') {
     S.project = id; const ses = S.lastSession[id] && S.sessions[S.lastSession[id]] ? S.lastSession[id] : idPm(id);
-    S._flashRow = ses; S.session = S.sessions[ses] ? ses : null; S._focus = '#composer'; go('workbench');
+    S._flashRow = ses; S.session = S.sessions[ses] ? ses : null; S._focus = dest === 'workbench' ? '#composer' : null; go(dest);
   };
 
   window.hiloVerb = function hiloVerb(s: any) {
@@ -225,11 +225,11 @@ function renderHome() {
           <h2>${esc(s.kind === 'pm' ? `Project Manager · ${focoNombre}` : s.title)}</h2>
           ${cita ? `<p class="stand">«${esc(cita)}»</p>` : ''}
           <div class="row-meta"><span>${medal(s.provider, null, 18)} ${esc(p?.name ?? '')}${modelo ? ` · ${esc(modelo)}` : ''}</span>${s.branch ? `<span>${icon('branch')} ${esc(s.branch)}</span>` : ''}<span>${esc(s.wt || '')}</span></div>
-          <div class="lead-go"><button class="key big primary" data-act="continue" data-fid="continue">Continuar <span class="kbd">↩</span></button><span class="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>` : `
+          <div class="lead-go"><button class="continue-action" data-act="continue" data-fid="continue"><span>Continuar</span><span class="continue-arrow" aria-hidden="true">→</span></button><span class="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>` : `
           <div class="kicker">${stateShape('idle')} Todavía no hay conversaciones</div>
           <h2>Empieza por un proyecto</h2>
           <p class="stand">Abre un proyecto y escribe a su Project Manager: él reparte el trabajo en sesiones.</p>
-          <div class="lead-go"><button class="key big primary" data-act="continue" data-fid="continue">Empezar <span class="kbd">↩</span></button></div>`;
+          <div class="lead-go"><button class="continue-action" data-act="continue" data-fid="continue"><span>Empezar</span><span class="continue-arrow" aria-hidden="true">→</span></button></div>`;
   return `<div class="home4" data-scroll="home">
     <div class="h4-in">
       <header class="masthead">

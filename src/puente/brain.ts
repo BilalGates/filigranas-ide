@@ -2,7 +2,7 @@
 // relaciones guardadas y las inferencias pendientes, con la biblioteca y el
 // Atlas del Artifact. El Brain de otro proyecto se consulta en solo lectura (D05).
 import { brain as brainApi, type BrainEntry, type BrainInference, type BrainKind, type BrainLink, type BrainLinkKind } from '../ipc';
-import { alPintar, pintarPronto, trasPintar } from './ciclo';
+import { alPintar, pintarPronto } from './ciclo';
 import { hace } from './inicio';
 import { M, idSesion, rutaDe } from './modelo';
 import { crudo } from './actividad';
@@ -334,12 +334,6 @@ export function montarBrain() {
   ACT.asel = (el) => { const id = el.dataset.id!; S.brain.asel = id; S.brain.card = true; if (S.brainItems.find((b: any) => b.id === id)) S.brain.sel = id; render(); };
 
   window.addEventListener('filigranas:catalogo', () => { datos.delete(S.project); });
-  // La miga del Artifact nombra un proyecto fijo para el ámbito ajeno.
-  trasPintar(() => {
-    if (S.dest !== 'brain') return;
-    const b = document.querySelector('.crumb b');
-    const n = nombreDe(ambitoPid()); if (b && n && b.textContent !== n) b.textContent = n;
-  });
   // Al cambiar de proyecto, el ámbito vuelve al propio y se recarga. La paleta
   // del guion abre los recuerdos con el ámbito fijo del Artifact ('filigranas').
   let ultimo: string | null = null;

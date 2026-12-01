@@ -12,11 +12,18 @@ El esquema de versión es 0.2.RUN_NUMBER-dev.0 para desarrollo y 0.2.RUN_NUMBER 
 
 Los paquetes se firman con Tauri. Antes de subirlos se comprueba la firma con la clave pública y la versión incluida en el comentario firmado. La CLI debe producir firmas con campo version, o la comprobación detiene la publicación. El manifiesto se genera solo con la matriz completa. Primero se publican los paquetes y después el manifiesto del canal. Un fallo deja el manifiesto anterior o un borrador para diagnóstico.
 
-La app consulta por HTTPS un manifiesto fijo por canal en las Releases channel-stable y channel-development. Solo acepta paquetes bajo el repositorio aprobado. El plugin oficial verifica la firma al descargar y al instalar, incluida la versión firmada. Estable rechaza toda versión prerelease aunque aparezca en su manifiesto. El canal elegido se guarda en SQLite y empieza en estable.
+La app consulta por HTTPS un manifiesto fijo por canal en las Releases channel-stable y channel-development. Solo acepta paquetes bajo el repositorio aprobado (ver Traslado a ProyectoGT). El plugin oficial verifica la firma al descargar y al instalar, incluida la versión firmada. Estable rechaza toda versión prerelease aunque aparezca en su manifiesto. El canal elegido se guarda en SQLite y empieza en estable.
 
 Ajustes → Actualizaciones permite buscar, ver notas, descargar, posponer y autorizar instalación y reinicio. Hay consulta al arrancar y cada seis horas. La campana utiliza el centro de notificaciones de Trama. Las descargas verificadas permanecen en memoria durante la sesión. Reiniciar exige descargarlas de nuevo.
 
 La instalación vuelve a comprobar turnos/tareas persistidos, Claude y agentes ACP abiertos, terminales, servicios, actualizaciones de CLI, comprobaciones externas, arranque de Codex, operaciones estructuradas de Codex y operaciones Git. Se bloquea el arranque concurrente de terminales/servicios y las reservas de nuevos turnos durante la instalación. Los procesos de agente abiertos pueden exigir cerrar su sesión aunque estén esperando entrada. Codex utiliza las reservas de turnos de SQLite para distinguir actividad de su servidor persistente en reposo. El actualizador conserva el identificador com.filigranas.ide, el directorio de datos y SQLite. Ejecuta un checkpoint WAL antes del reemplazo. Con archivos sin guardar en el editor la instalación queda pospuesta; cerrar la ventana o salir de la app con cambios pide Guardar, Conservar borrador o Descartar, y un borrador conservado se recupera al volver a abrir el archivo (no cubre caídas ni cierres forzosos).
+
+## Traslado a ProyectoGT
+
+El repositorio pasó de BilalGates/filigranas-ide a ProyectoGT/filigranas-ide. GitHub redirige las URL antiguas, pero esa redirección se pierde si alguien vuelve a crear BilalGates/filigranas-ide. La transición se hace en dos pasos para no dejar sin actualizaciones a ninguna versión instalada.
+
+1. Hecho. La app consulta el manifiesto en ProyectoGT y acepta descargas de los dos orígenes (TRUSTED_ORIGINS en src-tauri/src/updates.rs). El manifiesto (scripts/release/manifest.mjs) sigue publicando URL de BilalGates, porque las versiones anteriores solo aceptan ese origen.
+2. Cuando todas las instalaciones tengan una versión que acepte los dos orígenes, en el mismo cambio el manifiesto pasa a publicar URL de ProyectoGT y se retira BilalGates de TRUSTED_ORIGINS.
 
 ## Configuración de GitHub
 

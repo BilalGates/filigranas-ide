@@ -59,19 +59,26 @@ async function conectarGithub() {
   if (st.state === 'complete') { toast('GitHub ya está conectado'); olvidarRepo(); return; }
   if (st.state !== 'waiting') { toast(st.state === 'error' ? st.message : 'Conexión cancelada'); return; }
   const cancelar = () => { pararSondeo(); void githubLogin.cancel().catch(() => {}); window.closeSheet(); };
-  window.openSheet('Conectar GitHub', `<p>Abre GitHub en el navegador y escribe este código para autorizar a Filigranas mediante GitHub CLI.</p>
-    <div class="prompt-box mono" style="font-size:20px;letter-spacing:.12em;text-align:center">${esc(st.code ?? '…')}</div>
-    <p style="font-size:12px;color:var(--t2);margin:8px 0 0">La credencial la guarda GitHub CLI en el almacén del sistema. Filigranas no la lee.</p>`,
+  const cuerpo = (code: string | null) => `<p>Abre GitHub en el navegador y escribe este código para autorizar a Filigranas mediante GitHub CLI.</p>
+    <div class="prompt-box mono" style="font-size:20px;letter-spacing:.12em;text-align:center">${code ? esc(code) : 'Generando código…'}</div>
+    <p style="font-size:12px;color:var(--t2);margin:8px 0 0">La credencial la guarda GitHub CLI en el almacén del sistema. Filigranas no la lee.</p>`;
+  let mostrado = st.code ?? null;
+  window.openSheet('Conectar GitHub', cuerpo(mostrado),
   [{ l: 'Cancelar', fn: cancelar }, { l: 'Abrir GitHub', primary: true, fn: () => { void githubLogin.open().catch((e) => toast(`No se pudo abrir: ${e}`)); } }]);
   pararSondeo();
   sondeo = setInterval(() => {
     githubLogin.status().then((s) => {
-      if (!s || s.state === 'waiting') return;
+      if (!s) return;
+      if (s.state === 'waiting') {
+        // El código llega un poco después de arrancar GitHub CLI.
+        if (s.code && s.code !== mostrado && S.sheet?.title === 'Conectar GitHub') { mostrado = s.code; S.sheet.body = cuerpo(mostrado); render(); }
+        return;
+      }
       pararSondeo(); window.closeSheet();
       if (s.state === 'complete') { toast('GitHub conectado'); olvidarRepo(); }
       else if (s.state === 'error') toast(`GitHub no se conectó: ${s.message}`);
     }, () => {});
-  }, 2000);
+  }, 1000);
 }
 
 // ——— Clonar ————————————————————————————————————————————————————————————————

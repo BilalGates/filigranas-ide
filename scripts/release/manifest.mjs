@@ -5,6 +5,10 @@ const root = process.argv[2];
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
 }
+// Las URL siguen en BilalGates (GitHub redirige a ProyectoGT): las versiones
+// instaladas antes del traslado solo aceptan ese origen. Pasar a ProyectoGT
+// cuando todas las instaladas acepten los dos (TRUSTED_ORIGINS en
+// src-tauri/src/updates.rs).
 const platforms = {};
 for (const file of walk(root).filter(p => p.endsWith('.sig'))) {
   const artifact = file.slice(0, -4);

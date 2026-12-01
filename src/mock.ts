@@ -305,7 +305,9 @@ mockIPC(
       case 'reveal_project':
         return null;
       case 'github_login_start':
-        mockGithub = { state: 'waiting', code: 'DEMO-1234' };
+        // Como GitHub CLI: el código llega un poco después de arrancar.
+        mockGithub = { state: 'waiting', code: null };
+        setTimeout(() => { if (mockGithub?.state === 'waiting') mockGithub = { state: 'waiting', code: 'DEMO-1234' }; }, 1500);
         return mockGithub;
       case 'github_login_status':
         return mockGithub;

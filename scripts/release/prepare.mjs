@@ -17,8 +17,12 @@ config.version = version;
 config.bundle.createUpdaterArtifacts = true;
 fs.writeFileSync('src-tauri/tauri.conf.json', JSON.stringify(config, null, 2) + '\n');
 for (const file of ['src-tauri/Cargo.toml', 'src-tauri/Cargo.lock']) {
+  // El checkout de Windows usa CRLF: sin \r? la versión no cambiaba y la firma
+  // (versión del canal) no coincidía con la del paquete Rust.
   const text = fs.readFileSync(file, 'utf8');
-  fs.writeFileSync(file, text.replace(/(name = "filigranas"\nversion = ")[^"]+/, `$1${version}`));
+  const updated = text.replace(/(name = "filigranas"\r?\nversion = ")[^"]+/, `$1${version}`);
+  if (!updated.includes(`version = "${version}"`)) throw Error(`Version not updated in ${file}`);
+  fs.writeFileSync(file, updated);
 }
 fs.writeFileSync('release-info.json', JSON.stringify({ version, channel, sha }, null, 2));
 if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nsha=${sha}\n`);

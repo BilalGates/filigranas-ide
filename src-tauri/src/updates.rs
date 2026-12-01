@@ -96,7 +96,7 @@ pub async fn update_check(app: AppHandle, selected: Option<String>) -> CmdResult
         .ok_or(
             "Esta compilación todavía no tiene configurada la clave pública de actualizaciones.",
         )?;
-    let endpoint = format!("https://github.com/BilalGates/filigranas-ide/releases/download/channel-{chosen}/latest.json");
+    let endpoint = format!("{REPO}/releases/download/channel-{chosen}/latest.json");
     let stable = chosen == "stable";
     let candidate = app
         .updater_builder()
@@ -145,8 +145,20 @@ impl Drop for Operation<'_> {
     }
 }
 
+/// Repositorio actual de las Releases.
+const REPO: &str = "https://github.com/ProyectoGT/filigranas-ide";
+/// Orígenes de descarga aceptados. El repositorio pasó de BilalGates a
+/// ProyectoGT y las versiones instaladas antes de este cambio solo aceptan el
+/// antiguo, así que el manifiesto sigue usándolo (GitHub redirige). Cuando
+/// todas las instaladas acepten los dos, el manifiesto pasa a ProyectoGT y se
+/// retira BilalGates de esta lista (docs/actualizaciones.md).
+const TRUSTED_ORIGINS: [&str; 2] = [
+    "https://github.com/ProyectoGT/filigranas-ide/releases/download/v",
+    "https://github.com/BilalGates/filigranas-ide/releases/download/v",
+];
+
 fn trusted_url(url: &str) -> bool {
-    url.starts_with("https://github.com/BilalGates/filigranas-ide/releases/download/v")
+    TRUSTED_ORIGINS.iter().any(|origin| url.starts_with(origin))
         && !url.contains(['?', '#', '@'])
         && !url.contains("/../")
 }
@@ -304,8 +316,15 @@ mod tests {
         assert!(trusted_url(
             "https://github.com/BilalGates/filigranas-ide/releases/download/v1.0.0/app.tar.gz"
         ));
+        assert!(trusted_url(
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/v0.2.40/app.tar.gz"
+        ));
         for url in [
             "http://github.com/BilalGates/filigranas-ide/releases/download/v1/a",
+            "http://github.com/ProyectoGT/filigranas-ide/releases/download/v1/a",
+            "https://github.com/ProyectoGT/filigranas-ide-x/releases/download/v1/a",
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/a?x=1",
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/../../evil",
             "https://evil.test/app",
             "https://github.com/other/repo/releases/download/v1/a",
         ] {

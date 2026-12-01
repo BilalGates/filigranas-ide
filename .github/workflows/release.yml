@@ -164,7 +164,7 @@ jobs:
         shell: bash
         env:
           FILIGRANAS_UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
-          RELEASE_ARTIFACT_DIR: release-artifacts/${{ matrix.target }}
+          RELEASE_ARTIFACT_DIR: ${{ github.workspace }}/release-artifacts/${{ matrix.target }}
         run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml release_artifacts_verify -- --ignored
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

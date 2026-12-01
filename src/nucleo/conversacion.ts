@@ -170,6 +170,8 @@ export class Conversacion {
   private declinadas = new Set<string>();
   private actual: { kind: string; id: string } | null = null;
   private reproduciendo = false;
+  /** Mensajes propios retenidos mientras el proveedor repite su historial. */
+  private locales: CItem[] = [];
   private repetidas = new Set<string>();
   private vivo = true;
   private apagar: (() => void)[] = [];
@@ -269,8 +271,13 @@ export class Conversacion {
         break;
       }
       case 'system': if (msg.model) e.modelo = msg.model; break;
-      case 'replay': this.reproduciendo = true; this.actual = null; this.set([]); break;
+      case 'replay':
+        // El proveedor repite su historial; los mensajes propios aún sin
+        // confirmar no están en él y se vuelven a poner al terminar.
+        this.locales = [...this.locales, ...e.items.filter((it) => it.id.startsWith('local-') && !this.locales.some((l) => l.id === it.id))];
+        this.reproduciendo = true; this.actual = null; this.set([]); break;
       case 'ready':
+        if (this.locales.length) { this.set(mergeLateHistory(e.items, this.locales, (it) => userMessageParts(it.content).text)); this.locales = []; }
         this.reproduciendo = false; this.actual = null; e.arrancando = false;
         if (msg.model) e.modelo = msg.model;
         if (typeof msg.running === 'boolean') e.enMarcha = msg.running;

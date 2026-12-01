@@ -94,7 +94,8 @@ function construirSesiones() {
   for (const p of PROJECTS) {
     const ruta = p.ruta as string;
     const pmS = M.pmClaude[ruta];
-    const proveedor = pmS ? 'claude' : M.pmCodex.has(ruta) ? 'codex' : 'claude';
+    // Como el núcleo: sin sesión de PM de Claude, el PM es Codex (aunque aún no tenga hilo).
+    const proveedor = pmS ? 'claude' : 'codex';
     const id = idPm(p.id);
     nuevas[id] = {
       ...(previas[id] ?? {}), id, project: p.id, title: 'Project Manager', kind: 'pm', provider: proveedor,

@@ -142,10 +142,10 @@ function modeloCodex(sid: string, c: Coordinador) {
   if (actual) s.model = actual;
 }
 
-let montando: string | null = null;
+const montando = new Set<string>();
 async function asegurar(sid: string | null) {
-  if (!sid || convs.has(sid) || montando === sid || sid.startsWith('n')) return;
-  montando = sid;
+  if (!sid || convs.has(sid) || montando.has(sid) || sid.startsWith('n')) return;
+  montando.add(sid);
   try {
     const s = S.sessions[sid]; if (!s) return;
     let c: Charla;
@@ -177,7 +177,7 @@ async function asegurar(sid: string | null) {
     S.sessions[sid].historyError = c.e.error && !c.e.items.length ? true : undefined;
     volcar(sid, c);
     pintarPronto();
-  } finally { montando = null; pintarPronto(); }
+  } finally { montando.delete(sid); pintarPronto(); }
 }
 
 const conv = (sid: string | null | undefined) => (sid ? convs.get(sid) ?? null : null);
@@ -196,8 +196,10 @@ async function crearReal(sid: string): Promise<string | null> {
   S.drafts[nuevo] = S.drafts[sid];
   await aplicarOpcionesIniciales(s, nuevo);
   await asegurar(nuevo);
+  window.replacePanelSession?.(sid, nuevo);
   delete S.sessions[sid];
-  S.session = nuevo; S.lastSession[s.project] = nuevo;
+  if (S.session === sid) S.session = nuevo;
+  if (S.lastSession[s.project] === sid) S.lastSession[s.project] = nuevo;
   return nuevo;
 }
 
@@ -311,7 +313,9 @@ export function montarWorkbench() {
     toast(`«${s.title}» retirado de recientes · el historial se conserva`, (() => { delete S.hilos.archived[id]; guardarRetirados(); render(); }) as any);
     render();
   };
-  alPintar(() => { if (S.dest === 'workbench') void asegurar(S.session); });
+  alPintar(() => {
+    if (S.dest === 'workbench') for (const sid of window.visibleChatSessions?.() ?? [S.session]) void asegurar(sid);
+  });
 
   // Esfuerzo compacto: el botón «Esf.» abre un selector con todos los niveles;
   // las flechas del teclado siguen girándolo de uno en uno.

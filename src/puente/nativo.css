@@ -35,3 +35,7 @@ html[data-cargando] #app { visibility: hidden; }
 
 /* Miniaturas de los archivos reales del borrador. */
 .chip .attachment-preview { width: 48px; height: 40px; object-fit: cover; border-radius: 4px; }
+
+/* Los controles no participan en la selección de los mensajes. */
+.composer-zone,.status,.tray,.tray-strip,.rail,.explorer,.menu { user-select: none; -webkit-user-select: none; }
+.composer-zone textarea,.composer-zone input,.menu input,.explorer input { user-select: text; -webkit-user-select: text; }

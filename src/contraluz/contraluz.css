@@ -10,7 +10,7 @@
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--desk);color:var(--t1);font-family:var(--sans);font-size:calc(13px*var(--ts));line-height:1.46;-webkit-font-smoothing:antialiased;overflow:hidden}
-button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;user-select:none;-webkit-user-select:none}
 input,textarea,select{font:inherit;color:inherit}
 :focus{outline:none}
 :focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:6px}
@@ -2102,3 +2102,10 @@ svg.shape{stroke-width:1.7}
 .chat-panel.is-terminal .ta-wrap{position:relative;min-width:0}
 .chat-panel.is-terminal .ta-wrap::before{content:'›';position:absolute;left:0;top:7px;color:var(--t2);font:13px/20px var(--mono);pointer-events:none}
 .chat-panel.is-terminal .composer.inst textarea{width:100%;min-width:0;max-width:100%;padding:7px 4px 7px 16px;font:12.5px/20px var(--mono);background:none}
+
+.medal > .plogo{width:100%;height:100%;font-size:calc(var(--mz)*.61);line-height:1}
+
+/* Los vecinos se destacan con sus enlaces; solo una etiqueta fija evita solapes. */
+.at-node:hover .at-l,.at-node:focus-visible .at-l{opacity:1}
+
+/* Carta legible: el recuerdo activo y sus conexiones guían la exploración. */

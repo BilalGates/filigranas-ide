@@ -904,6 +904,52 @@ pub async fn session_history(app: AppHandle, id: i64) -> CmdResult<Vec<Value>> {
     .map_err(err)?
 }
 
+/// «Eliminar historial…»: borra la conversación de esta sesión en este equipo
+/// y la deja en blanco (la próxima vez empieza una nueva). Tareas, evidencias,
+/// rama y PR no cambian.
+/// - Claude: el transcript `<uuid>.jsonl`.
+/// - Codex: el archivo del hilo (`rollout-…jsonl`) que indica el app-server.
+/// - ACP (Antigravity): el transcript que guarda Filigranas; la CLI puede
+///   conservar su propia copia, que ya no se reanuda.
+#[tauri::command]
+pub async fn session_history_delete(app: AppHandle, id: i64) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let session = open_session(&state, id)?;
+        if crate::runs::session_active(&*state.db.lock().map_err(err)?, id).map_err(err)? {
+            return Err("espera a que termine el turno antes de borrar el historial".into());
+        }
+        let provider = session.provider_session.as_str();
+        match session.engine.as_str() {
+            "claude" if !provider.is_empty() => {
+                if !provider.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                    return Err("identificador de conversación no válido".into());
+                }
+                state.claude.forget(id);
+                if let Some(file) = transcript(provider) { std::fs::remove_file(file).map_err(err)?; }
+            }
+            "codex" if !provider.is_empty() => {
+                let path = state.codex.thread_path(&app, provider)?;
+                if let Some(path) = path {
+                    let file = std::path::Path::new(&path);
+                    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if !(name.starts_with("rollout-") && name.ends_with(".jsonl")) {
+                        return Err("el hilo de Codex no está en un archivo reconocible; no se borra nada".into());
+                    }
+                    if file.is_file() { std::fs::remove_file(file).map_err(err)?; }
+                }
+            }
+            engine if crate::acp::ENGINES.contains(&engine) => {
+                state.acp.close(id)?;
+                crate::acp::delete_history(&*state.db.lock().map_err(err)?, id)?;
+            }
+            _ => {}
+        }
+        db::set_provider_session(&*state.db.lock().map_err(err)?, id, "").map_err(err)?;
+        Ok(())
+    }).await.map_err(err)?
+}
+
 #[tauri::command]
 pub async fn session_send(app: AppHandle, id: i64, text: String, effort: Option<String>, task: Option<i64>,
     attachments: Option<Vec<crate::attachments::Attachment>>, expected_engine: Option<String>,
@@ -1162,6 +1208,24 @@ pub async fn session_set_option(app: AppHandle, id: i64, key: String, value: Str
     })
     .await
     .map_err(err)?
+}
+
+/// Renombra una sesión (título visible en el explorador y la conversación).
+#[tauri::command]
+pub async fn session_rename(app: AppHandle, id: i64, title: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let title = title.trim();
+        let title = (!title.is_empty()).then_some(title);
+        let conn = state.db.lock().map_err(err)?;
+        if db::set_session_title(&conn, id, title).map_err(err)? == 0 {
+            return Err("la sesión no existe".into());
+        }
+        let project: String = conn.query_row("SELECT project FROM sessions WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
+        drop(conn);
+        let _ = app.emit("sessions-changed", json!({ "project": project, "focus": null }));
+        Ok(())
+    }).await.map_err(err)?
 }
 
 /// Cierra la sesión: termina el proceso y la quita de las pestañas. El

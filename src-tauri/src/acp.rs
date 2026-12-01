@@ -675,6 +675,12 @@ fn store_history(state: &AppState, id: i64, history: &Mutex<Vec<Value>>, config:
 }
 
 type Transcript = (Vec<Value>, Value);
+/// Borra el transcript guardado de una sesión ACP.
+pub fn delete_history(conn: &rusqlite::Connection, id: i64) -> CmdResult<()> {
+    conn.execute("DELETE FROM acp_transcripts WHERE session_id=?1", [id]).map_err(err)?;
+    Ok(())
+}
+
 fn read_history(conn: &rusqlite::Connection, id: i64) -> CmdResult<Option<Transcript>> {
     use rusqlite::OptionalExtension;
     let row: Option<(String,String)> = conn.query_row("SELECT events,config FROM acp_transcripts WHERE session_id=?1", [id], |r| Ok((r.get(0)?,r.get(1)?))).optional().map_err(err)?;

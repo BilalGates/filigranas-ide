@@ -1,7 +1,7 @@
 /**
  * Diario de permisos sin contestar de las sesiones directas (Claude Code y ACP).
  * Escucha los eventos desde el arranque, fuera de React, para que una
- * conversación que se monta tarde (p. ej. al cambiar entre Trama y Contraluz)
+ * conversación que se monta tarde (p. ej. al volver a una sesión desde otro destino)
  * recupere las peticiones que llegaron antes. Solo guarda la petición original;
  * la decisión sigue pasando por `sessions.respond`.
  */

@@ -1,0 +1,33 @@
+/*
+ * Adaptaciones del marco nativo. Solo se aplican dentro de la app
+ * (html[data-native]); en el navegador y en la prueba de fidelidad la página
+ * es exactamente el Artifact. No redefine nada del diseño: solo cambia lo que
+ * en el Artifact es un dibujo de la ventana y en la app es la ventana real.
+ */
+
+/* El escritorio de papel queda tapado por la ventana ampliada; no se dibuja. */
+html[data-native] #desk { display: none; }
+
+/*
+ * macOS: el semáforo es el nativo. Se conserva el hueco del dibujado y se
+ * ensancha hasta cubrir el grupo nativo según la norma del semáforo
+ * (x 16, 14 pt de diámetro, 23 pt entre centros: termina en 76 pt; la barra
+ * empieza a 18 pt).
+ */
+html[data-native][data-platform="mac"] .titlebar .lights { visibility: hidden; width: 58px; }
+
+/* Windows y Linux: sin semáforo; los botones de ventana van a la derecha (fase 7). */
+html[data-native]:not([data-platform="mac"]) .titlebar .lights { visibility: hidden; width: 0; overflow: hidden; margin-right: -12px; }
+
+/* Mientras llegan los datos reales no se enseñan los de ejemplo del Artifact. */
+html[data-cargando] #app { visibility: hidden; }
+
+/* Terminales: el xterm se dibuja sobre el fondo del panel del Artifact. */
+.cl-xterm .xterm .xterm-viewport { background-color: transparent; }
+.cl-xterm .xterm { height: 100%; }
+
+/* Windows: controles de ventana en el borde derecho de la barra (sin decoraciones nativas). */
+.titlebar .tb-right:has(.wctl) { align-self: stretch; }
+.titlebar .wctl { display: flex; align-self: stretch; margin-left: auto; margin-right: -10px; }
+.titlebar .wctl .ib { width: 46px; height: 100%; border-radius: 0; justify-content: center; }
+.titlebar .wctl .wc-close:hover { background: #c42b1c; color: #fff; }

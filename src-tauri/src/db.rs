@@ -237,6 +237,11 @@ pub fn set_session_delegated_by_pm(conn: &Connection, id: i64, parent_id: Option
     Ok(())
 }
 
+/// Título visible de la sesión (renombrar). Vacío vuelve al nombre del proveedor.
+pub fn set_session_title(conn: &Connection, id: i64, title: Option<&str>) -> rusqlite::Result<usize> {
+    conn.execute("UPDATE sessions SET title = ?2 WHERE id = ?1", params![id, title])
+}
+
 /// Guarda el primer encargo de la sesión (los siguientes no lo cambian).
 pub fn set_session_task(conn: &Connection, id: i64, task: &str) -> rusqlite::Result<()> {
     conn.execute("UPDATE sessions SET task = ?2 WHERE id = ?1 AND task IS NULL", params![id, task])?;
@@ -467,6 +472,21 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rename_sets_and_clears_session_title() {
+        let dir = std::env::temp_dir().join(format!("filigranas-db-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = open(&dir.join("app.db")).unwrap();
+        let s = create_session(&conn, "/p", "claude", "", &["Ana"]).unwrap();
+        assert_eq!(set_session_title(&conn, s.id, Some("Validación de permisos")).unwrap(), 1);
+        assert_eq!(session(&conn, s.id).unwrap().unwrap().title.as_deref(), Some("Validación de permisos"));
+        set_session_title(&conn, s.id, None).unwrap();
+        assert_eq!(session(&conn, s.id).unwrap().unwrap().title, None);
+        assert_eq!(set_session_title(&conn, s.id + 999, Some("x")).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn migration_keeps_existing_rows() {

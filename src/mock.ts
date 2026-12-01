@@ -197,6 +197,8 @@ mockIPC(
     switch (cmd) {
       case 'provider_health':
         return [];
+      case 'provider_probe':
+        return { id: a.provider, connected: null, observedAt: Math.floor(Date.now() / 1000), message: 'Núcleo simulado: sin CLI que comprobar', config: null, capabilities: null, quotaModel: null, quotaObservedAt: null };
       case 'work_current':
         return mockWorks.get(a.project) ?? null;
       case 'work_start': {
@@ -339,6 +341,17 @@ mockIPC(
           { hash: '3b96e51', parents: ['6c4e902'], refs: 'ide/tests-e27', subject: 'prueba los reintentos', author: 'Bilal', date: '2026-11-19T21:45:00+01:00' },
           { hash: '6c4e902', parents: [], refs: '', subject: 'valida antes de encolar', author: 'Bilal', date: '2026-11-18T17:40:00+01:00' },
         ];
+      case 'git_diff_ref':
+        return { old: 'fn encolar() {\n  enviar();\n}\n', new: 'fn encolar() {\n  validar()?;\n  enviar();\n}\n' };
+      case 'pr_list_repo':
+        return { repository: 'demo/bitacola', authenticated: true, error: null, fetchedAt: Date.now() / 1000,
+          pulls: rel(a.project) === 'bitacola' ? [{ number: 7, title: 'Cola de reintentos', url: 'https://github.com/demo/bitacola/pull/7', state: 'OPEN', isDraft: false, branch: mockBranches.get(a.project) ?? 'main', base: 'main', headOid: '9af2c5a462f7', author: 'Bilal', updatedAt: new Date().toISOString() }] : [] };
+      case 'pr_detail':
+        return { repository: 'demo/bitacola', number: a.number, title: 'Cola de reintentos', body: '', url: 'https://github.com/demo/bitacola/pull/7', state: 'OPEN', isDraft: false,
+          branch: 'main', base: 'main', headOid: '9af2c5a462f7', author: 'Bilal', createdAt: '', updatedAt: '', mergedAt: null, mergeCommitOid: null, mergeable: 'MERGEABLE', mergeState: 'BLOCKED',
+          reviewDecision: 'REVIEW_REQUIRED', requestedReviewers: [], checksPassed: 2, checksFailed: 0, checksPending: 1, checksState: 'pending',
+          checks: [{ name: 'build (macos)', status: 'completed', conclusion: 'success', workflow: 'ci', url: null, jobId: 1, runId: 1 }, { name: 'lint', status: 'completed', conclusion: 'success', workflow: 'ci', url: null, jobId: 2, runId: 1 }, { name: 'build (windows)', status: 'in_progress', conclusion: null, workflow: 'ci', url: null, jobId: 3, runId: 1 }],
+          files: [], commits: [], comments: [], reviewThreads: [], mergeSettings: { allowMerge: true, allowSquash: true, allowRebase: true, deleteBranchOnMerge: true, defaultBranch: 'main', canPush: true }, triggersRelease: false, localAhead: 0, localBehind: 0, localExists: true };
       case 'git_diff_texts': {
         const now = files[`${rel(a.project)}/${a.path}`] ?? '';
         return { old: now.replace('// valida antes de encolar\n', ''), new: now };
@@ -399,6 +412,8 @@ mockIPC(
         return null;
       case 'pty_resize':
         return null;
+      case 'pty_pid':
+        return 52000 + a.id;
       case 'pty_close':
         ptys.delete(a.id);
         return null;
@@ -537,6 +552,11 @@ mockIPC(
         return null;
       case 'session_set_option':
         return [{ id: 'model', name: 'Model', category: 'model', currentValue: a.value, options: [{ value: 'opencode/big-pickle', name: 'Big Pickle (gratis)' }, { value: 'openai/gpt-5', name: 'GPT-5' }] }];
+      case 'session_rename': {
+        const target = mockSessions.find((x) => x.id === a.id);
+        if (target) { target.title = a.title || null; void emit('sessions-changed', { project: target.project }); }
+        return null;
+      }
       case 'session_close': {
         const idx = mockSessions.findIndex((x) => x.id === a.id);
         const closed = idx >= 0 ? mockSessions.splice(idx, 1)[0] : null;
@@ -576,6 +596,15 @@ mockIPC(
         return { branch: 'main', commits: [{ message: 'fix(lib): describe el cambio', files: ['src/lib/autonomy.ts'] }], notes: 'Grupos del script de Filigranas: completa los mensajes.', fallback: true };
       case 'larry_commit':
         return { created: ['9af2c5b fix(lib): valida la política antes de encolar'], stopped: null };
+      case 'pty_busy':
+        return null;
+      case 'session_history_delete':
+        return null;
+      case 'project_clone':
+        return fail('Clonar necesita la app de escritorio de Filigranas');
+      case 'editor_unsaved':
+      case 'close_confirmed':
+        return null;
       case 'pr_draft':
         return {
           branch: mockWorks.get(a.path)?.branch ?? 'feat/autonomia',
@@ -838,6 +867,12 @@ mockIPC(
       case 'health_run':
       case 'health_import':
         return fail('Este flujo necesita la app de escritorio de Filigranas');
+      case 'update_status':
+      case 'update_check':
+        return { current: '0.9.3', channel: a?.selected ?? 'stable', version: null, notes: null, downloaded: false };
+      case 'update_download':
+      case 'update_install':
+        return fail('Las actualizaciones necesitan la app de escritorio de Filigranas');
       case 'jev_usage':
         return { tokens: 0, costUsd: 0 };
       case 'jev_statusbar':

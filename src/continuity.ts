@@ -1,7 +1,7 @@
 import { terminalHost } from './terminalHost.ts';
 
 /**
- * Contexto de trabajo que sobrevive al cambio entre Trama y Contraluz.
+ * Contexto de trabajo que sobrevive al desmontar y volver a montar una vista.
  * Vive en memoria del proceso: no se persiste entre reinicios (para eso están
  * `filigranas.context.v1`, los borradores y la base de datos).
  */

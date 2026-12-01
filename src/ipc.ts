@@ -206,6 +206,8 @@ export const pty = {
   write: (id: number, data: string) => invoke<void>('pty_write', { id, data }),
   resize: (id: number, cols: number, rows: number) => invoke<void>('pty_resize', { id, cols, rows }),
   close: (id: number) => invoke<void>('pty_close', { id }),
+  pid: (id: number) => invoke<number | null>('pty_pid', { id }),
+  busy: (id: number) => invoke<boolean | null>('pty_busy', { id }),
 };
 
 // Coordinador (Codex app-server). Tipos reducidos a lo que se pinta.
@@ -296,6 +298,7 @@ export type ChatEngine = import('./providers').ExecutionProvider;
 export type ProviderHealth = { id: string; connected: boolean | null; observedAt: number; message: string; config: AcpOption[] | null; capabilities: unknown; quotaModel: string | null; quotaObservedAt: number | null };
 export const providers = {
   health: () => invoke<ProviderHealth[]>('provider_health'),
+  probe: (provider: string) => invoke<ProviderHealth>('provider_probe', { provider }),
   openUsage: (provider: import('./providers').ExecutionProvider) => invoke<void>('provider_usage_open', { provider }),
 };
 
@@ -326,6 +329,7 @@ export const sessions = {
   createSubsession: (parentId: number, engine: string, title: string | null = null, skillRole: SkillRole | null = null) =>
     invoke<Session>('session_create_subsession', { parentId, engine, title, skillRole }),
   history: (id: number) => invoke<any[]>('session_history', { id }),
+  deleteHistory: (id: number) => invoke<void>('session_history_delete', { id }),
   result: (id: number) => invoke<string>('session_result', { id }),
   send: (id: number, text: string, effort: string | null, task: number | null, attachments: ChatAttachment[], expectedEngine: string) => invoke<void>('session_send', { id, text, effort, task, attachments, expectedEngine }).then(() => { window.dispatchEvent(new CustomEvent('filigranas:session-sent', { detail: { id } })); }),
   interrupt: (id: number) => invoke<void>('session_interrupt', { id }),
@@ -333,6 +337,7 @@ export const sessions = {
   /** Permisos de Claude sin contestar (fuente autoritativa del núcleo), con el formato del evento `control_request`. */
   pendingPermissions: (id: number) => invoke<any[]>('session_pending_permissions', { id }),
   close: (id: number) => invoke<void>('session_close', { id }),
+  rename: (id: number, title: string) => invoke<void>('session_rename', { id, title }),
   changes: (id: number) => invoke<GitStatus>('session_changes', { id }),
   diffTexts: (id: number, path: string, orig: string | null) => invoke<DiffTexts>('session_diff_texts', { id, path, orig }),
   integrate: (id: number) => invoke<string[]>('session_integrate', { id }),

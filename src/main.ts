@@ -23,11 +23,13 @@ import { montarBrain } from './puente/brain';
 import { montarAjustes } from './puente/ajustes';
 import { startCoordinatorJournal, startPermissionJournal } from './permissionJournal';
 import { montarEnlaces } from './puente/enlaces';
+import { montarExtras } from './puente/extras';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
 const plataforma = ua.includes('Mac') ? 'mac' : ua.includes('Windows') ? 'win' : 'other';
 html.dataset.platform = plataforma;
+const nativo = isTauri();
 
 async function arrancar() {
   instalarCiclo();
@@ -47,6 +49,7 @@ async function arrancar() {
   montarCambios();
   montarBrain();
   montarAjustes();
+  montarExtras(plataforma, nativo);
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {
@@ -67,7 +70,7 @@ async function arrancar() {
 // Fuera de la app (navegador, prueba de fidelidad) la página es el Artifact tal
 // cual, con sus datos de ejemplo. En desarrollo, `?nucleo=simulado` arranca el
 // puente sobre el núcleo simulado (src/mock.ts) para probarlo sin Rust.
-if (isTauri()) void arrancar();
+if (nativo) void arrancar();
 else if (import.meta.env.DEV && new URLSearchParams(location.search).get('nucleo') === 'simulado') {
   void (async () => {
     const { mockWindows } = await import('@tauri-apps/api/mocks');

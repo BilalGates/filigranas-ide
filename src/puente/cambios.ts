@@ -13,7 +13,7 @@ const repos = new Map<string, Repo>();
 const commits = new Map<string, CommitDetail | 'cargando' | string>();
 const diffsCommit = new Map<string, any>();
 
-function ambitoActual() {
+export function ambitoActual() {
   const s = S.sessions[S.session];
   return ambito(s && s.project === S.project ? S.session : null) ?? ambito(null);
 }
@@ -197,7 +197,7 @@ function renderStageDetail() {
       return `<div class="detail-in">${stageHead(esc(corto(c.hash)), `${esc(c.author)} · ${esc(fecha(c.date))}${refsDe(c).length ? ' · ' + esc(refsDe(c).join(' · ')) : ''}`)}<div class="prompt-box">${esc(c.subject)}${d?.body ? '\n\n' + esc(d.body) : ''}</div><div style="margin-top:8px"><button class="btn sm" data-act="selcommit" data-sha="${esc(c.hash)}" data-ver="historial">${icon('commit')} Ver en el historial</button></div></div>`;
     }
     case 'pr': {
-      if (!pr) return `<div class="detail-in">${stageHead('PR', r?.autenticado === false ? 'GitHub sin conectar' : `Sin PR para ${esc(rama ?? 'esta rama')}`)}<p style="font-size:13px;color:var(--t2);max-width:62ch">${r?.autenticado === false ? 'Conecta GitHub en Ajustes para ver las PR, sus comprobaciones y su integración.' : 'Cuando la rama tenga una PR, aquí verás su head, sus comprobaciones y lo que falta para integrarla.'}</p></div>`;
+      if (!pr) return `<div class="detail-in">${stageHead('PR', r?.autenticado === false ? 'GitHub sin conectar' : `Sin PR para ${esc(rama ?? 'esta rama')}`)}<p style="font-size:13px;color:var(--t2);max-width:62ch">${r?.autenticado === false ? 'Conecta GitHub en Ajustes para ver las PR, sus comprobaciones y su integración.' : 'Cuando la rama tenga una PR, aquí verás su head, sus comprobaciones y lo que falta para integrarla.'}</p><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${r?.autenticado === false ? '<button class="btn sm" data-act="ghconnect">Conectar GitHub…</button>' : `<button class="btn sm" data-act="prdraft">${icon('pr')} Preparar PR…</button>`}</div></div>`;
       return `<div class="detail-in">${stageHead(`PR #${pr.number} · ${esc(pr.title)}`, esc(det?.repository ?? ''))}
       <div class="pr-card"><div class="t">${esc(pr.branch)} → ${esc(pr.base)}</div>
       <dl class="kv" style="grid-template-columns:120px 1fr"><dt>Head</dt><dd style="text-align:left" class="mono">${esc(corto(pr.headOid))}</dd><dt>Base</dt><dd style="text-align:left" class="mono">${esc(pr.base)}</dd><dt>CI conocida</dt><dd style="text-align:left">${det ? `${det.checksPassed} correctas · ${det.checksFailed} fallidas · ${det.checksPending} en curso` : 'Consultando…'}</dd><dt>Revisión</dt><dd style="text-align:left">${esc(det?.reviewDecision ? ({ APPROVED: 'aprobada', CHANGES_REQUESTED: 'cambios pedidos', REVIEW_REQUIRED: 'pendiente' } as Record<string, string>)[det.reviewDecision] ?? det.reviewDecision : 'sin revisión')}</dd></dl>
@@ -235,6 +235,9 @@ async function integrar(n: number, metodo: 'merge' | 'squash' | 'rebase') {
     githubPr.merge(ruta, n, metodo, { id: rev.id, typed }).then(() => { toast(`PR #${n} integrada`); repos.delete(S.project); invalidarCambios(); pintarPronto(); }, (err) => toast(`No se pudo integrar: ${err}`));
   } }]);
 }
+
+/** Vuelve a leer la línea de entrega del proyecto (tras publicar o integrar). */
+export function olvidarRepo() { repos.delete(S.project); invalidarCambios(); pintarPronto(); }
 
 export function montarCambios() {
   S.act.commit = null; S.act.file = null; S.act.stage = 'cambios';

@@ -246,6 +246,51 @@ pub fn set_root(app: AppHandle, state: State<AppState>, path: String) -> CmdResu
     load(&conn)
 }
 
+/// Dirección de clonado aceptada: `https://…`, `git@host:dueño/repo` o el
+/// atajo de GitHub `dueño/repo`. Devuelve la URL y el nombre de la carpeta.
+pub(crate) fn clone_target(input: &str) -> CmdResult<(String, String)> {
+    let raw = input.trim();
+    let bad = || format!("«{raw}» no es una dirección de repositorio");
+    if raw.is_empty() || raw.starts_with('-') || raw.chars().any(|c| c.is_whitespace() || c.is_control()) { return Err(bad()); }
+    let url = if raw.starts_with("https://") || raw.starts_with("git@") || raw.starts_with("ssh://") {
+        raw.to_string()
+    } else {
+        let parts: Vec<&str> = raw.split('/').collect();
+        let ok = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && p != "." && p != "..";
+        if parts.len() != 2 || !parts.iter().all(|p| ok(p)) { return Err(bad()); }
+        format!("https://github.com/{raw}.git")
+    };
+    let last = url.trim_end_matches('/').rsplit(|c| c == '/' || c == ':').next().unwrap_or("");
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    if name.is_empty() || name.starts_with('.') || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) { return Err(bad()); }
+    let name = name.to_string();
+    Ok((url, name))
+}
+
+/// Clona un repositorio como proyecto nuevo dentro de la carpeta raíz. Usa
+/// las credenciales que git ya tenga (gh, llavero, SSH); no pide ninguna.
+#[tauri::command]
+pub async fn project_clone(app: AppHandle, address: String) -> CmdResult<Workspace> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let root = root_of(&*state.db.lock().map_err(err)?)?;
+        let (url, name) = clone_target(&address)?;
+        let dest = root.join(&name);
+        if dest.exists() { return Err(format!("ya existe {name} en la carpeta de proyectos")); }
+        let out = crate::cli::command(crate::cli::program("git"))
+            .args(["clone", "--", &url]).arg(&dest)
+            .env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).output().map_err(err)?;
+        if !out.status.success() {
+            let e = String::from_utf8_lossy(&out.stderr);
+            let _ = std::fs::remove_dir_all(&dest);
+            return Err(e.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("git clone falló").to_string());
+        }
+        let conn = state.db.lock().map_err(err)?;
+        let ws = load(&conn);
+        ws
+    }).await.map_err(err)?
+}
+
 #[tauri::command]
 pub fn create_group(state: State<AppState>, name: String) -> CmdResult<Workspace> {
     let name = name.trim();
@@ -453,5 +498,13 @@ mod tests {
             .unwrap();
         assert_eq!(group, None, "borrar un grupo deja el proyecto sin clasificar");
         assert_eq!(archived, 1);
+    }
+
+    #[test]
+    fn clone_target_accepts_urls_and_github_shorthand() {
+        assert_eq!(super::clone_target("ProyectoGT/filigranas-ide").unwrap(), ("https://github.com/ProyectoGT/filigranas-ide.git".into(), "filigranas-ide".into()));
+        assert_eq!(super::clone_target("git@github.com:a/b.git").unwrap().1, "b");
+        assert_eq!(super::clone_target("https://gitlab.com/a/c/").unwrap().1, "c");
+        for bad in ["", "-u x", "a/b/c", "../x", "a /b", "https://x/.."] { assert!(super::clone_target(bad).is_err(), "{bad}"); }
     }
 }

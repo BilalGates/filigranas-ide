@@ -81,6 +81,7 @@ function setProviders() {
       ${j.supported ? '' : `<div class="notice">${icon('info')}<div class="grow">Este equipo no tiene un almacén de credenciales compatible.<small>Jev funciona solo con reglas locales.</small></div></div>`}`;
   return `<h1>Proveedores y Jev</h1><div class="scope">Global · credenciales personales, nunca en prompts, logs ni Brain</div>
     <div class="set-group"><h3>Proveedores</h3>${['claude', 'codex', 'antigravity'].map(pr).join('')}</div>
+    <div class="set-group"><h3>GitHub</h3>${window.srow('Cuenta de GitHub', 'PR, comprobaciones e integración. La sesión la guarda GitHub CLI en el almacén del sistema.', '<button class="btn sm" data-act="ghconnect">Conectar…</button>')}</div>
     <div class="set-group"><h3>Jev · origen de decisión</h3>${jevBody}</div>`;
 }
 

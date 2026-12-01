@@ -295,6 +295,7 @@ pub fn run() {
             home::home_activity,
             workspace::default_root,
             workspace::set_root,
+            workspace::project_clone,
             workspace::create_group,
             workspace::rename_group,
             workspace::delete_group,

@@ -17,7 +17,7 @@ html[data-native] #desk { display: none; }
 html[data-native][data-platform="mac"] .titlebar .lights { visibility: hidden; width: 58px; }
 
 /* Windows y Linux: sin semáforo; los botones de ventana van a la derecha (fase 7). */
-html[data-native]:not([data-platform="mac"]) .titlebar .lights { display: none; }
+html[data-native]:not([data-platform="mac"]) .titlebar .lights { visibility: hidden; width: 0; overflow: hidden; margin-right: -12px; }
 
 /* Mientras llegan los datos reales no se enseñan los de ejemplo del Artifact. */
 html[data-cargando] #app { visibility: hidden; }
@@ -25,3 +25,9 @@ html[data-cargando] #app { visibility: hidden; }
 /* Terminales: el xterm se dibuja sobre el fondo del panel del Artifact. */
 .cl-xterm .xterm .xterm-viewport { background-color: transparent; }
 .cl-xterm .xterm { height: 100%; }
+
+/* Windows: controles de ventana en el borde derecho de la barra (sin decoraciones nativas). */
+.titlebar .tb-right:has(.wctl) { align-self: stretch; }
+.titlebar .wctl { display: flex; align-self: stretch; margin-left: auto; margin-right: -10px; }
+.titlebar .wctl .ib { width: 46px; height: 100%; border-radius: 0; justify-content: center; }
+.titlebar .wctl .wc-close:hover { background: #c42b1c; color: #fff; }

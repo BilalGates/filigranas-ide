@@ -130,12 +130,27 @@ pub(crate) async fn github_login_start(app: AppHandle) -> CmdResult<LoginStatus>
         }
         let mut child = cmd.spawn().map_err(|_| "no se pudo abrir GitHub CLI")?;
         let stderr = child.stderr.take().ok_or("no se pudo leer el código de GitHub")?;
-        let status = LoginStatus::Waiting { code: None };
-        let login = Arc::new(Mutex::new(Login { child: Some(child), status: status.clone() }));
+        let login = Arc::new(Mutex::new(Login { child: Some(child), status: LoginStatus::Waiting { code: None } }));
         *attempt = Some(login.clone());
-        monitor(login, stderr);
-        Ok(status)
+        drop(attempt);
+        monitor(login.clone(), stderr);
+        Ok(first_status(&login, Duration::from_secs(10)))
     }).await.map_err(err)?
+}
+
+/// `gh` escribe el código un instante después de arrancar: se espera a él
+/// (o a que el intento termine) para que la interfaz lo muestre al abrirse.
+fn first_status(login: &Mutex<Login>, limit: Duration) -> LoginStatus {
+    let deadline = Instant::now() + limit;
+    loop {
+        let Ok(status) = login.lock().map(|login| login.status.clone()) else {
+            return LoginStatus::Waiting { code: None };
+        };
+        if !matches!(status, LoginStatus::Waiting { code: None }) || Instant::now() >= deadline {
+            return status;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[tauri::command]
@@ -176,6 +191,38 @@ mod tests {
         assert_eq!(device_code("! First copy your one-time code: ABCD-EFGH").as_deref(), Some("ABCD-EFGH"));
         assert_eq!(device_code("! One-time code (0123-4567) copied to clipboard").as_deref(), Some("0123-4567"));
         assert_eq!(device_code("Token: ghp_example CDEF-1234"), None);
+    }
+
+    #[test]
+    fn the_first_status_waits_for_the_code() {
+        let login = Arc::new(Mutex::new(Login { child: None, status: LoginStatus::Waiting { code: None } }));
+        let writer = login.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            writer.lock().unwrap().status = LoginStatus::Waiting { code: Some("ABCD-EFGH".into()) };
+        });
+        assert!(matches!(first_status(&login, Duration::from_secs(5)), LoginStatus::Waiting { code: Some(c) } if c == "ABCD-EFGH"));
+        // Sin código dentro del plazo, responde igualmente.
+        let quiet = Mutex::new(Login { child: None, status: LoginStatus::Waiting { code: None } });
+        assert!(matches!(first_status(&quiet, Duration::from_millis(100)), LoginStatus::Waiting { code: None }));
+    }
+
+    /// Como en la app de Windows: proceso sin consola y código por stderr.
+    #[cfg(windows)]
+    #[test]
+    fn reads_the_code_of_a_windows_login_process() {
+        let mut child = crate::cli::command("cmd")
+            .args(["/C", "echo ! First copy your one-time code: ABCD-EFGH 1>&2 & ping -n 2 127.0.0.1 >nul"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let login = Arc::new(Mutex::new(Login { child: Some(child), status: LoginStatus::Waiting { code: None } }));
+        monitor(login.clone(), stderr);
+        assert!(matches!(first_status(&login, Duration::from_secs(5)), LoginStatus::Waiting { code: Some(c) } if c == "ABCD-EFGH"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !matches!(login.lock().unwrap().status, LoginStatus::Complete) {
+            assert!(Instant::now() < deadline, "el proceso de prueba no terminó");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[cfg(unix)]

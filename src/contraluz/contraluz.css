@@ -410,6 +410,8 @@ svg.i.r{width:20px;height:20px}
 .menu .mi .d{display:block;color:var(--t2);font-size:12px;line-height:1.35;padding-bottom:4px}
 .menu .mi.two{align-items:flex-start;padding-top:5px}
 .menu .mi .ck{width:14px;flex:none}
+.menu .mi > svg,.menu .mi .mi-icon-empty{width:16px;height:16px;flex:none}
+.menu .mi.two > svg{margin-top:2px}
 .menu .sep{height:1px;background:var(--hair);margin:5px 4px}
 .menu .hd{font-size:11.5px;color:var(--t3);padding:6px 8px 3px}
 .menu .mi.danger{color:var(--t1);font-weight:600}
@@ -1310,8 +1312,6 @@ body{font-feature-settings:"ss01","cv11";letter-spacing:-.003em}
 .m-face::before{content:"";position:absolute;inset:2px;border-radius:50%;border:.5px solid var(--pencil);
   background:repeating-linear-gradient(-35deg, transparent 0 2px, var(--hatch) 2px 2.6px);-webkit-mask-image:radial-gradient(90% 90% at 75% 85%, #000 20%, transparent 62%);mask-image:radial-gradient(90% 90% at 75% 85%, #000 20%, transparent 62%)}
 .m-face i{position:relative;font-style:italic;font-family:var(--serif);font-size:calc(var(--mz)*.56);line-height:1;color:var(--t1);letter-spacing:-.04em}
-.medal[data-provider="claude"] .m-face i{font-family:var(--sans);font-style:normal;font-weight:650;font-size:calc(var(--mz)*.6);letter-spacing:0}
-.medal[data-provider="claude"] .m-face::before{background:none}
 .m-orbit{position:absolute;inset:-3px;border-radius:50%;border:1px dashed var(--t1);opacity:.7;animation:orbit 3.2s linear infinite}
 @keyframes orbit{to{transform:rotate(360deg)}}
 .reduce .m-orbit,.calma .m-orbit{animation:none}

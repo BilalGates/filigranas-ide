@@ -4330,6 +4330,12 @@ function mentionItems(q){
 function slashItems(q){
   const s = sess(); const n = norm(q);
   const all = [
+    {l:'/modelo', d:'Cambiar proveedor o modelo de este chat', ok:true, fn:el=>ACT.modelmenu(el)},
+    {l:'/permisos', d:'Cambiar el permiso de este chat', ok:true, fn:el=>ACT.permmenu(el)},
+    {l:'/esfuerzo', d:'Cambiar el esfuerzo de razonamiento', ok:!!prov(s).efforts, fn:el=>ACT.effortcycle(el)},
+    {l:'/tipo', d:'Alternar sesión directa y Project Manager', ok:true, fn:el=>ACT.agentmenu(el)},
+    {l:'/adjuntar', d:'Añadir archivos o referencias', ok:true, fn:el=>ACT.plusmenu(el)},
+    {l:'/detener', d:'Detener la ejecución de este chat', ok:!!S.streams[s.id], fn:()=>stopStream(s.id)},
     {l:'/revisar', d:'Pide una revisión del diff de esta sesión', ok:true},
     {l:'/tests', d:'Propone y ejecuta pruebas con el permiso actual', ok:s.kind!=='pm'},
     {l:'/plan', d:'Disponible en Project Manager', ok:s.kind==='pm'},
@@ -4349,7 +4355,7 @@ function onComposerInput(ta){
   else if (sl){ S.menu = {x:box.left+8, y:box.top, anchorTop:box.top, label:'Comandos', w:340, slash:true, idx:0, items: slashItems(sl[1]).map(x=>({l:x.l, d:x.d, disabled:!x.ok, why:x.ok?'':x.d, fn:()=>{ if (S.session!==sid) return; S.drafts[sid] = x.fn ? '' : x.l+' '; S._focus='#composer'; render(); const t=$('#composer'); if (!t) return; if (x.fn){ x.fn(t); } else { t.selectionStart=t.selectionEnd=t.value.length; } }}))}; $('#layers').innerHTML = renderLayers(); placeAbove(box); }
   else if (S.menu && (S.menu.mention!=null || S.menu.slash)){ S.menu = null; $('#layers').innerHTML = renderLayers(); }
 }
-function placeAbove(box){ const m = $('#menu'); if (!m) return; m.style.top = Math.max(8, box.top - m.offsetHeight - 6)+'px'; }
+function placeAbove(box){ const m = $('#menu'); if (!m) return; m.style.top = Math.max(8, box.top - m.offsetHeight - 6)+'px'; m.style.left = Math.max(8, Math.min(box.left+8, innerWidth-m.offsetWidth-8))+'px'; }
 function pickMention(x){ const sid = S.session; const ta = $('#composer'); S.drafts[sid] = (S.drafts[sid]||'').replace(/(^|\s)@[^\s@]*$/, '$1'); S.menu = null; addChip(x.chip); }
 
 document.addEventListener('input', e=>{

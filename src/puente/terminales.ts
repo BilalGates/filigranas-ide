@@ -50,6 +50,7 @@ async function crearXterm(tid: string, sesion: number | null, ruta: string) {
   const term = new Terminal({
     fontFamily: fuente?.fontFamily || 'ui-monospace, monospace', fontSize: parseFloat(fuente?.fontSize || '12') || 12,
     lineHeight: 1.35, cursorBlink: true, scrollback: 5000,
+    overviewRuler: { width: 14 },
     theme: colores(muestra),
   });
   const fit = new FitAddon(); term.loadAddon(fit);

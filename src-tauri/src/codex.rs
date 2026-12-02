@@ -543,7 +543,14 @@ impl Codex {
                     // Garantía arquitectónica: el Project Manager en Codex NUNCA ejecuta
                     // comandos ni modifica archivos; toda solicitud de ejecución/edición se rechaza.
                     let thread = params["threadId"].as_str().unwrap_or("").to_string();
-                    if is_pm_codex_thread(&sh.sessions, &sh.projects, &thread) {
+                    let manager = {
+                        let state = handle.state::<AppState>();
+                        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(id) = sh.sessions.get(&thread) { crate::chat::is_pm(&conn, *id).unwrap_or(true) }
+                        else if let Some(project) = sh.projects.get(&thread) { crate::chat::manager(&conn, project, None).unwrap_or(true) }
+                        else { is_pm_codex_thread(&sh.sessions, &sh.projects, &thread) }
+                    };
+                    if manager {
                         let _ = rpc.respond(id.clone(), json!({ "decision": "decline" }));
                         Event {
                             method: "filigranas/pmExecutionBlocked".into(),
@@ -675,6 +682,7 @@ impl Codex {
                 (saved.filter(|_| tools == crate::delegate::TOOLS_VERSION), profile != "pm", upgrade_from)
             }
         };
+        let manager = crate::chat::manager(&*state.db.lock().map_err(err)?, path, session.map(|s| s.id)).map_err(err)?;
         let cwd = session.map(db::Session::cwd).unwrap_or(path);
         let rpc = self.rpc(app)?;
         let upgrading=upgrade_from.is_some();
@@ -687,7 +695,7 @@ impl Codex {
             if !force && self.shared.lock().map_err(err)?.loaded.contains(id) {
                 return Ok((rpc, id.clone(), None));
             }
-            let mut params = thread_params(cwd, session.is_some(), crate::skills::RULES);
+            let mut params = thread_params(cwd, !manager, crate::skills::RULES);
             params["threadId"] = json!(id);
             match rpc.request("thread/resume", params, LONG) {
                 Ok(res) => {
@@ -719,8 +727,8 @@ impl Codex {
                 }
             }
         }
-        let mut params = thread_params(cwd, session.is_some(), crate::skills::RULES);
-        if session.is_none() {
+        let mut params = thread_params(cwd, !manager, crate::skills::RULES);
+        if manager {
             params["dynamicTools"] = crate::delegate::specs();
         }
         let res = rpc.request("thread/start", params, LONG)?;
@@ -907,11 +915,12 @@ pub(crate) fn send_turn(app: &AppHandle, path: &str, direct: Option<&db::Session
     let state=app.state::<AppState>();
     let (run,task)={
         let mut conn=state.db.lock().map_err(err)?;
-        let task=match direct {Some(s)=>tasks::linked(&conn,s.id).map_err(err)?,None=>task};
-        let task=if task.is_none() && direct.is_some() {Some(tasks::delegation(&mut conn,path,None,&message.text.lines().find(|l|!l.trim().is_empty()).unwrap_or("Encargo").chars().take(110).collect::<String>(),&message.text,&message.text,"codex","senior")?)} else {task};
+        let manager=crate::chat::manager(&conn,path,direct.map(|s|s.id)).map_err(err)?;
+        let task=if manager {task} else {match direct {Some(s)=>tasks::linked(&conn,s.id).map_err(err)?,None=>task}};
+        let task=if task.is_none() && direct.is_some() && !manager {Some(tasks::delegation(&mut conn,path,None,&message.text.lines().find(|l|!l.trim().is_empty()).unwrap_or("Encargo").chars().take(110).collect::<String>(),&message.text,&message.text,"codex","senior")?)} else {task};
         if let (Some(s),Some(task))=(direct,task) { tasks::link(&conn,path,task,s.id)?; }
         let scope=direct.map(|s|runs::session_scope(s.id)).unwrap_or_else(||format!("pm:{path}"));
-        (runs::prepare(&conn,path,&scope,"codex",direct.map(|s|s.id),task,&message.text,direct.is_none())?,task)
+        (runs::prepare(&conn,path,&scope,"codex",direct.map(|s|s.id),task,&message.text,manager)?,task)
     };
     let result=send_prepared(app,path,direct,task,message,effort,run);
     if let Err(error)=&result { runs::record(app,|conn|runs::fail_start(conn,run,error).map_err(err)); }
@@ -931,13 +940,15 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
     let validated = direct_session(&state, path, session_id)?;
     let direct = validated.as_ref();
     ensure_pm_codex(&state, path, session_id)?;
+    let manager = crate::chat::manager(&*state.db.lock().map_err(err)?, path, session_id).map_err(err)?;
     let task = {
         let conn = state.db.lock().map_err(err)?;
         let task = match direct {
+            Some(_) if manager => task,
             Some(s) => tasks::linked(&conn, s.id).map_err(err)?,
             None => task,
         };
-        if let Some(task) = task {
+        if let Some(task) = task.filter(|_| !manager) {
             tasks::validate_start(&conn, path, task)?;
         }
         task
@@ -966,7 +977,7 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
     let (run, input) = {
         let mut conn = state.db.lock().map_err(err)?;
         let tx = conn.transaction().map_err(err)?;
-        let task = if let Some(session) = direct { tasks::linked(&tx, session.id).map_err(err)? } else { task };
+        let task = if manager { task } else if let Some(session) = direct { tasks::linked(&tx, session.id).map_err(err)? } else { task };
         let previous = runs::last_task(&tx, &thread_id).map_err(err)?;
         let run = runs::begin_prepared(&tx, path, &thread_id, "codex", direct.map(|s| s.id), task, Some(prepared))?;
         let input = runs::task_input(&tx, run, path, task, previous, text)?;

@@ -582,6 +582,7 @@ pub struct SessionCatalog {
     pub sessions: Vec<db::Session>,
     pub pm_claude: HashMap<String, db::Session>,
     pub pm_codex_projects: Vec<String>,
+    pub chat_kinds: HashMap<String, String>,
 }
 
 /// Catálogo global de sesiones abiertas de todos los proyectos en una única lectura.
@@ -610,7 +611,14 @@ pub async fn session_catalog(app: AppHandle, paths: Vec<String>) -> CmdResult<Se
             pm_claude.insert(pm.project.clone(), pm);
         }
         let pm_codex_projects = db::pm_codex_projects_in(&conn, &allowed).map_err(err)?;
-        Ok(SessionCatalog { sessions: list, pm_claude, pm_codex_projects })
+        let mut chat_kinds = HashMap::new();
+        for project in &allowed {
+            chat_kinds.insert(format!("pm:{project}"), if crate::chat::manager(&conn, project, None).map_err(err)? { "pm" } else { "direct" }.into());
+        }
+        for s in &list {
+            chat_kinds.insert(runs::session_scope(s.id), if crate::chat::is_pm(&conn, s.id).map_err(err)? { "pm" } else { "direct" }.into());
+        }
+        Ok(SessionCatalog { sessions: list, pm_claude, pm_codex_projects, chat_kinds })
     }).await
 }
 
@@ -988,10 +996,11 @@ fn send_content(app: &AppHandle, id: i64, message: crate::attachments::Message, 
     let run={
         let mut conn=state.db.lock().map_err(err)?;
         let pm=crate::chat::is_pm(&conn,id).map_err(err)?;
-        let task=if pm {pm_task} else {tasks::linked(&conn,id).map_err(err)?};
-        let task=if task.is_none() && !pm {Some(tasks::delegation(&mut conn,&session.project,None,&message.text.lines().find(|l|!l.trim().is_empty()).unwrap_or("Encargo").chars().take(110).collect::<String>(),&message.text,&message.text,&session.engine,"senior")?)} else {task};
+        let project_pm=crate::chat::is_project_pm(&conn,id).map_err(err)?;
+        let task=if pm || project_pm {pm_task} else {tasks::linked(&conn,id).map_err(err)?};
+        let task=if task.is_none() && !pm && !project_pm {Some(tasks::delegation(&mut conn,&session.project,None,&message.text.lines().find(|l|!l.trim().is_empty()).unwrap_or("Encargo").chars().take(110).collect::<String>(),&message.text,&message.text,&session.engine,"senior")?)} else {task};
         if !pm { if let Some(task)=task { tasks::link(&conn,&session.project,task,id)?; } }
-        runs::prepare(&conn,&session.project,&runs::session_scope(id),&session.engine,(!pm).then_some(id),task,&message.text,pm)?
+        runs::prepare(&conn,&session.project,&runs::session_scope(id),&session.engine,(!project_pm).then_some(id),task,&message.text,pm)?
     };
     let result=send_prepared_content(app,id,message,effort,images,pm_task,expected_engine,run);
     if let Err(error)=&result { runs::record(app,|conn|runs::fail_start(conn,run,error).map_err(err)); }
@@ -1030,21 +1039,24 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
     let (run, input_text) = {
         let mut conn = state.db.lock().map_err(err)?;
         let tx = conn.transaction().map_err(err)?;
-        let is_pm = crate::chat::is_pm(&tx, id).map_err(err)?;
-        let task = if is_pm {
+        let project_pm = crate::chat::is_project_pm(&tx, id).map_err(err)?;
+        let manager = crate::chat::is_pm(&tx, id).map_err(err)?;
+        let task = if project_pm {
             if crate::chat::pm_id(&tx, &session.project).map_err(err)? != Some(id) {
                 return Err("el Project manager ha cambiado de proveedor".into());
             }
+            pm_task
+        } else if manager {
             pm_task
         } else {
             tasks::linked(&tx, id).map_err(err)?
         };
         let scope = runs::session_scope(id);
         let previous = runs::last_task(&tx, &scope).map_err(err)?;
-        let run = runs::begin_prepared(&tx, &session.project, &scope, &session.engine, (!is_pm).then_some(id), task,Some(prepared))?;
+        let run = runs::begin_prepared(&tx, &session.project, &scope, &session.engine, (!project_pm).then_some(id), task,Some(prepared))?;
         let input = runs::task_input(&tx, run, &session.project, task, previous, text)?;
-        let input = crate::chat::with_context(&tx, &session.project, (!is_pm).then_some(id), run, input)?;
-        let input = crate::capabilities::turn_context(app, &tx, &session.project, (!is_pm).then_some(id), run, input)?;
+        let input = crate::chat::with_context(&tx, &session.project, (!project_pm).then_some(id), run, input)?;
+        let input = crate::capabilities::turn_context(app, &tx, &session.project, (!project_pm).then_some(id), run, input)?;
         db::set_session_task(&tx, id, text).map_err(err)?;
         if session.paused.is_some() {
             db::set_session_paused(&tx, id, None).map_err(err)?;
@@ -1236,7 +1248,7 @@ pub async fn session_close(app: AppHandle, id: i64) -> CmdResult<()> {
         let state = app.state::<AppState>();
         let _gate = state.chat_gate.lock().map_err(err)?;
         let session = open_session(&state, id)?;
-        if crate::chat::is_pm(&*state.db.lock().map_err(err)?, id).map_err(err)? {
+        if crate::chat::is_project_pm(&*state.db.lock().map_err(err)?, id).map_err(err)? {
             return Err("cierra el Project manager desde su pestaña".into());
         }
         if session.engine == "codex" && runs::session_active(&*state.db.lock().map_err(err)?, id).map_err(err)? {

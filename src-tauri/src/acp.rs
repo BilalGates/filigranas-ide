@@ -687,6 +687,33 @@ fn read_history(conn: &rusqlite::Connection, id: i64) -> CmdResult<Option<Transc
     row.map(|(events,config)| Ok((serde_json::from_str(&events).map_err(err)?,serde_json::from_str(&config).map_err(err)?))).transpose()
 }
 
+/// Visible user/assistant text retained when an ACP chat becomes a coordinator.
+pub fn chat_messages(conn: &rusqlite::Connection, id: i64) -> CmdResult<Vec<Value>> {
+    let mut items: Vec<Value> = Vec::new();
+    for event in read_history(conn, id)?.map(|(events, _)| events).unwrap_or_default() {
+        let user = match event["sessionUpdate"].as_str() {
+            Some("user_message_chunk") => true,
+            Some("agent_message_chunk") => false,
+            _ => continue,
+        };
+        let Some(text) = event.pointer("/content/text").and_then(Value::as_str) else { continue };
+        let kind = if user { "userMessage" } else { "agentMessage" };
+        if let Some(last) = items.last_mut().filter(|last| last["type"] == kind) {
+            if user {
+                let joined = format!("{}{text}", last["content"][0]["text"].as_str().unwrap_or_default());
+                last["content"][0]["text"] = json!(joined);
+            } else {
+                last["text"] = json!(format!("{}{text}", last["text"].as_str().unwrap_or_default()));
+            }
+        } else {
+            let id = uuid::Uuid::new_v4().to_string();
+            items.push(if user { json!({"id":id,"type":kind,"content":[{"type":"text","text":text}]}) }
+                else { json!({"id":id,"type":kind,"text":text,"by":"Antigravity"}) });
+        }
+    }
+    Ok(items)
+}
+
 fn result_text(events: &[Value]) -> String {
     let mut text = String::new();
     for update in events {

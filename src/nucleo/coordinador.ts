@@ -1,3 +1,4 @@
+import { attachmentEcho } from '../chatAttachments';
 // Conversación con Codex (Project Manager de Codex y sesiones directas de
 // Codex). Mismo estado y mismas operaciones que `Conversacion`, para que el
 // Workbench pinte las dos igual; los datos llegan por `coordinator_*` y el
@@ -138,7 +139,7 @@ export class Coordinador {
     const id = localMessageId();
     this.hora(id);
     this.e.envios[id] = 'sending';
-    this.e.items = [...this.e.items, { id, type: 'userMessage', content: [{ type: 'text', text: texto }] }];
+    this.e.items = [...this.e.items, { id, type: 'userMessage', content: [{ type: 'text', text: attachmentEcho(texto, adjuntos) }] }];
     this.e.error = null; this.cambio();
     try {
       await coordinator.send(this.proyecto, texto, esfuerzo === 'max' ? 'high' : esfuerzo, this.sesion, tarea, adjuntos);

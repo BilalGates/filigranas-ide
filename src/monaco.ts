@@ -190,7 +190,7 @@ export function baseOptions() {
     smoothScrolling: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     cursorBlinking: 'phase',
     automaticLayout: true,
-    scrollbar: { verticalScrollbarSize: 8, horizontalScrollbarSize: 8, useShadows: false },
+    scrollbar: { verticalScrollbarSize: 14, horizontalScrollbarSize: 14, useShadows: false },
   } satisfies monaco.editor.IStandaloneEditorConstructionOptions;
 }
 

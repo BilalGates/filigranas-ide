@@ -10,7 +10,7 @@ import { sessions, type CItem, type ChatAttachment, type Decision, type Session,
 import { permissionJournal } from '../permissionJournal';
 import { streamJournal } from '../streamJournal';
 import { localMessageId, mergeLateHistory, withoutMessage } from '../localMessages';
-import { userMessageParts } from '../chatAttachments';
+import { attachmentEcho, userMessageParts } from '../chatAttachments';
 import { isTerminalResponseError } from '../permissionResponse';
 
 const EDIT_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
@@ -377,7 +377,7 @@ export class Conversacion {
     const id = localMessageId();
     this.hora(id);
     this.e.envios[id] = 'sending';
-    this.set([...this.e.items, { id, type: 'userMessage', content: [{ type: 'text', text: texto }] }]);
+    this.set([...this.e.items, { id, type: 'userMessage', content: [{ type: 'text', text: attachmentEcho(texto, adjuntos) }] }]);
     this.e.error = null; this.e.enMarcha = true;
     this.cambio();
     try {

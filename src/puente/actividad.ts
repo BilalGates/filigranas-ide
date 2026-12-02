@@ -409,7 +409,7 @@ function renderActExplorer() {
   if (ses && ses.proj === S.project && ses.kind !== 'pm') views.push(['sesion', ses.title, 'bench']);
   const p = PROJECTS.find((x) => x.id === S.project);
   const n = (pl: number | null) => S.tasks.filter((t: any) => t.plan === pl).length;
-  return `<div class="exp-head"><button class="proj-switch" data-act="projmenu">${ISO_SMALL}<span>${esc(p?.name ?? '')}</span>${icon('chevd')}</button></div>
+  return `<div class="exp-head"><span class="exp-title">Actividad</span></div>
   <div class="exp-scroll">
     <div class="exp-sect">Planes</div>
     ${planes.length ? planes.map((pl) => `<button class="row ${S.act.plan === pl.id ? 'sel' : ''}" data-act="actplan" data-id="${pl.id}">${icon('queue')}<span class="lbl">${esc(pl.title)}</span><span class="meta num">${pl.progress.done}/${pl.progress.total}</span></button>`).join('') : '<div class="row dim" style="cursor:default">' + icon('queue') + '<span class="lbl">Sin planes todavía</span></div>'}

@@ -25,8 +25,25 @@ pub fn pm_id(conn: &Connection, project: &str) -> rusqlite::Result<Option<i64>> 
     conn.query_row("SELECT session_id FROM project_manager_claude WHERE project=?1 AND active=1", [project], |r| r.get(0)).optional()
 }
 
-pub fn is_pm(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
+pub fn is_project_pm(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM project_manager_claude WHERE session_id=?1)", [id], |r| r.get(0))
+}
+
+fn kind_key(project: &str, session: Option<i64>) -> String {
+    format!("chat.kind:{}", scope(project, session))
+}
+
+pub fn manager(conn: &Connection, project: &str, session: Option<i64>) -> rusqlite::Result<bool> {
+    Ok(db::get_setting(conn, &kind_key(project, session))?
+        .map(|kind| kind == "pm").unwrap_or(match session {
+            Some(id) => db::session(conn, id)?.is_some_and(|s| s.skill_role == crate::skills::Role::Pm),
+            None => true,
+        }))
+}
+
+pub fn is_pm(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
+    let s = db::session(conn, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    manager(conn, &s.project, if is_project_pm(conn, id)? { None } else { Some(id) })
 }
 
 fn pm_session(conn: &Connection, project: &str) -> CmdResult<Option<db::Session>> {
@@ -291,9 +308,193 @@ fn save_switch(tx: &rusqlite::Transaction<'_>, project: &str, session: Option<i6
     Ok(next)
 }
 
+fn save_kind(conn: &Connection, project: &str, session: Option<i64>, kind: &str, outgoing: Vec<Value>) -> CmdResult<()> {
+    if !matches!(kind, "pm" | "direct") { return Err("tipo de chat desconocido".into()); }
+    if let Some(id) = session { validate_session(conn, project, id)?; }
+    let key = scope(project, session);
+    let mut items = archived(conn, &key)?;
+    items.extend(outgoing);
+    conn.execute("INSERT INTO chat_history(scope,items) VALUES(?1,?2)
+        ON CONFLICT(scope) DO UPDATE SET items=excluded.items,context_run=NULL",
+        params![key, serde_json::to_string(&items).map_err(err)?]).map_err(err)?;
+    db::set_setting(conn, &kind_key(project, session), kind).map_err(err)?;
+    // Tools belong to the provider thread/process. Start a fresh one with the
+    // same visible chat and archived conversation when its kind changes.
+    if let Some(id) = session.or(pm_id(conn, project).map_err(err)?) {
+        let s = validate_session(conn, project, id)?;
+        let provider = if s.engine == "claude" { uuid::Uuid::new_v4().to_string() } else { String::new() };
+        db::set_provider_session(conn, id, &provider).map_err(err)?;
+    } else {
+        db::set_coordinator_thread(conn, project, None, crate::delegate::TOOLS_VERSION).map_err(err)?;
+    }
+    Ok(())
+}
+
+fn cancel_pending_kind_change(conn: &Connection, project: &str, session: Option<i64>, provider_session: Option<i64>) -> CmdResult<()> {
+    conn.execute("UPDATE task_runs SET outcome='interrupted',ended_ms=?3
+        WHERE project=?1 AND ended_ms IS NULL AND outcome IN ('queued','preparing')
+        AND (scope=?2 OR (?4 IS NOT NULL AND session_id=?4))",
+        params![project, scope(project, session), runs::now(), provider_session]).map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn chat_set_kind(app: AppHandle, project: String, session: Option<i64>, kind: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _gate = state.chat_gate.lock().map_err(err)?;
+        let (project, current, thread) = {
+            let conn = state.db.lock().map_err(err)?;
+            let project = project_path(&conn, &project)?;
+            if !matches!(kind.as_str(), "pm" | "direct") { return Err("tipo de chat desconocido".into()); }
+            let current = match session {
+                Some(id) => Some(validate_session(&conn, &project, id)?),
+                None => pm_session(&conn, &project)?,
+            };
+            if manager(&conn, &project, session).map_err(err)? == (kind == "pm") { return Ok(()); }
+            let thread = current.as_ref().map(|s| s.provider_session.clone())
+                .or(db::coordinator(&conn, &project).map_err(err)?.0).filter(|id| !id.is_empty());
+            (project, current, thread)
+        };
+        // A queued/preparing turn has no provider turn to interrupt. Retain its
+        // literal prompt in the run log and cancel its dispatch before changing tools.
+        {
+            let conn = state.db.lock().map_err(err)?;
+            cancel_pending_kind_change(&conn, &project, session, current.as_ref().map(|s| s.id))?;
+        }
+        let active = || -> CmdResult<bool> {
+            let conn = state.db.lock().map_err(err)?;
+            Ok(if let Some(s) = &current {
+                runs::session_active(&conn, s.id).map_err(err)? || runs::active(&conn, &runs::session_scope(s.id))?.is_some()
+                    || (s.engine == "codex" && runs::active(&conn, &s.provider_session)?.is_some())
+            }
+                else if let Some(thread) = &thread { runs::active(&conn, thread)?.is_some() }
+                else { false })
+        };
+        if active()? {
+            if let Some(s) = current.as_ref().filter(|s| s.engine == "claude") { state.claude.interrupt(s.id)?; }
+            else if let Some(s) = current.as_ref().filter(|s| s.engine != "codex") { state.acp.interrupt_bounded(&app, s.id)?; }
+            else if let Some(thread) = &thread { crate::codex::interrupt(&app, thread)?; }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            while active()? {
+                if std::time::Instant::now() >= deadline { return Err("el turno sigue deteniéndose; vuelve a elegir el tipo cuando termine".into()); }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        if let Some(s) = current.as_ref().filter(|s| !matches!(s.engine.as_str(), "claude" | "codex")) { state.acp.close(s.id)?; }
+        let outgoing = if let Some(s) = current.as_ref().filter(|s| !matches!(s.engine.as_str(), "claude" | "codex")) {
+            crate::acp::chat_messages(&*state.db.lock().map_err(err)?, s.id)?
+        } else if current.as_ref().is_some_and(|s| s.engine == "claude") {
+            claude_messages(crate::claude::read_history(thread.as_deref().unwrap_or_default())?)
+        } else if let Some(thread) = &thread { codex_messages(&state.codex.read_history(&app, thread)?) }
+        else { Vec::new() };
+        let mut conn = state.db.lock().map_err(err)?;
+        let tx = conn.transaction().map_err(err)?;
+        if let Some(s) = current.as_ref().filter(|s| !matches!(s.engine.as_str(), "claude" | "codex")) {
+            tx.execute("UPDATE sessions SET engine='claude',other_options=options,options='{}',other_effort=effort,effort=NULL WHERE id=?1", [s.id]).map_err(err)?;
+        }
+        save_kind(&tx, &project, session, &kind, outgoing)?;
+        tx.commit().map_err(err)?;
+        drop(conn);
+        if let Some(s) = current {
+            state.claude.forget(s.id);
+        }
+        crate::tasks::changed(&app);
+        Ok(())
+    }).await.map_err(err)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_a_queued_chat_only_interrupts_its_own_pending_input() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let s = db::create_session(&conn, "/repo", "codex", "thread", &["Chat"]).unwrap();
+        let first = runs::prepare(&conn, "/repo", &runs::session_scope(s.id), "codex", Some(s.id), None, "Keep my prompt", false).unwrap();
+        let second = runs::prepare(&conn, "/repo", "pm:/repo", "codex", None, None, "Other PM", true).unwrap();
+        let third = runs::prepare(&conn, "/repo", "another-pm", "codex", None, None, "Unrelated coordinator", true).unwrap();
+        cancel_pending_kind_change(&conn, "/repo", Some(s.id), Some(s.id)).unwrap();
+        assert!(!runs::session_active(&conn, s.id).unwrap());
+        assert_eq!(runs::active(&conn, "pm:/repo").unwrap(), Some(second));
+        let prompt: String = conn.query_row("SELECT prompt FROM task_runs WHERE id=?1", [first], |r| r.get(0)).unwrap();
+        assert_eq!(prompt, "Keep my prompt");
+        cancel_pending_kind_change(&conn, "/repo", None, None).unwrap();
+        assert!(runs::active(&conn, "pm:/repo").unwrap().is_none());
+        assert_eq!(runs::active(&conn, "another-pm").unwrap(), Some(third));
+    }
+
+    #[test]
+    fn any_session_can_change_kind_without_losing_identity_or_work() {
+        let file = std::env::temp_dir().join(format!("chat-kind-{}.sqlite", uuid::Uuid::new_v4()));
+        let mut conn = db::open(&file).unwrap();
+        let s = db::create_session(&conn, "/repo", "codex", "old-thread", &["Implementar"]).unwrap();
+        let other = db::create_session(&conn, "/repo", "claude", "other", &["Otra"]).unwrap();
+        db::set_session_worktree(&conn, s.id, "/worktree", "feature", "main", "sha").unwrap();
+        crate::skills::assign_session(&conn, s.id, crate::skills::Role::Designer).unwrap();
+        db::set_session_option(&conn, s.id, "model", "chosen-model").unwrap();
+        let s = db::session(&conn, s.id).unwrap().unwrap();
+        let history = vec![message(true, "Conserva este objetivo", "codex").unwrap(), message(false, "De acuerdo", "codex").unwrap()];
+        let tx = conn.transaction().unwrap();
+        save_kind(&tx, "/repo", Some(s.id), "pm", history.clone()).unwrap();
+        tx.commit().unwrap();
+        assert!(is_pm(&conn, s.id).unwrap());
+        assert_eq!(crate::skills::session_role(&conn, s.id).unwrap(), crate::skills::Role::Pm);
+        assert!(!is_pm(&conn, other.id).unwrap());
+        assert!(manager(&conn, "/repo", None).unwrap(), "another PM does not replace the project conversation");
+        let changed = db::session(&conn, s.id).unwrap().unwrap();
+        assert_eq!(changed.worktree, s.worktree);
+        assert_eq!(changed.branch, s.branch);
+        assert_eq!(changed.name, s.name);
+        assert_eq!(changed.skill_role, s.skill_role);
+        assert!(changed.provider_session.is_empty(), "new tools need a new provider thread");
+        assert_eq!(db::session_options(&conn, s.id).unwrap()["model"], "chosen-model");
+        drop(conn);
+        let mut conn = db::open(&file).unwrap();
+        assert!(is_pm(&conn, s.id).unwrap(), "kind survives reopening");
+        assert_eq!(archived(&conn, &scope("/repo", Some(s.id))).unwrap(), history);
+        let tx = conn.transaction().unwrap();
+        save_kind(&tx, "/repo", Some(s.id), "direct", Vec::new()).unwrap();
+        tx.commit().unwrap();
+        assert!(!is_pm(&conn, s.id).unwrap());
+        assert_eq!(crate::skills::session_role(&conn, s.id).unwrap(), crate::skills::Role::Designer);
+        assert_eq!(archived(&conn, &scope("/repo", Some(s.id))).unwrap(), history);
+        drop(conn);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn project_chat_can_be_direct_with_either_provider_and_switch_back() {
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        db::set_coordinator_thread(&conn, "/repo", Some("old-codex"), crate::delegate::TOOLS_VERSION).unwrap();
+        let tx = conn.transaction().unwrap();
+        save_kind(&tx, "/repo", None, "direct", vec![message(true, "Objetivo", "codex").unwrap()]).unwrap();
+        tx.commit().unwrap();
+        assert!(!manager(&conn, "/repo", None).unwrap());
+        assert!(db::coordinator(&conn, "/repo").unwrap().0.is_none());
+        let tx = conn.transaction().unwrap();
+        let claude = save_switch(&tx, "/repo", None, "claude", Vec::new()).unwrap().unwrap();
+        tx.commit().unwrap();
+        assert!(!is_pm(&conn, claude.id).unwrap());
+        assert!(is_project_pm(&conn, claude.id).unwrap());
+        let tx = conn.transaction().unwrap();
+        save_kind(&tx, "/repo", None, "pm", Vec::new()).unwrap();
+        tx.commit().unwrap();
+        assert!(is_pm(&conn, claude.id).unwrap());
+        assert_eq!(pm_id(&conn, "/repo").unwrap(), Some(claude.id));
+        assert_eq!(archived(&conn, &scope("/repo", None)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn kind_changes_validate_project_and_kind_before_writing() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let s = db::create_session(&conn, "/repo", "codex", "thread", &["Chat"]).unwrap();
+        assert!(save_kind(&conn, "/other", Some(s.id), "pm", Vec::new()).is_err());
+        assert!(save_kind(&conn, "/repo", Some(s.id), "unknown", Vec::new()).is_err());
+        assert!(!is_pm(&conn, s.id).unwrap());
+        assert_eq!(db::session(&conn, s.id).unwrap().unwrap().provider_session, "thread");
+    }
 
     #[test]
     fn tool_upgrade_preserves_pm_messages_once_and_restores_context() {

@@ -1,0 +1,11 @@
+# Saltos de línea LF en todos los sistemas, también en el checkout de Windows.
+# Las pruebas y los scripts de publicación leen el código fuente y buscan "\n";
+# con CRLF fallaban solo en Windows.
+* text=auto eol=lf
+
+# Binarios: sin conversión ni diff de texto.
+*.png binary
+*.ico binary
+*.icns binary
+*.woff2 binary
+*.zip binary

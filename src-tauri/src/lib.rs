@@ -1,5 +1,5 @@
-mod acp;
 mod app_icon;
+mod acp;
 mod providers;
 mod antigravity;
 mod approval;
@@ -203,6 +203,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(main_webview_only(tauri::generate_handler![
+            app_icon::set_app_icon,
             providers::provider_catalog,
             providers::provider_health,
             providers::provider_probe,
@@ -359,6 +360,7 @@ pub fn run() {
             tasks::task_runs,
             tasks::task_parallel_limit,
             chat::chat_pm,
+            chat::chat_set_kind,
             chat::chat_history,
             chat::chat_switch,
             claude::session_catalog,
@@ -446,7 +448,6 @@ pub fn run() {
             containers::container_logs,
             sysmon::system_metrics,
             window::window_backdrop,
-            app_icon::set_app_icon,
             close_guard::editor_unsaved,
             close_guard::close_confirmed,
         ]))

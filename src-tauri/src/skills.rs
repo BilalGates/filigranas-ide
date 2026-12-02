@@ -139,14 +139,13 @@ fn assignment(conn: &Connection, scope: &str, role: Role, skill: &str) -> rusqli
 }
 
 pub fn session_role(conn: &Connection, id: i64) -> rusqlite::Result<Role> {
+    if crate::chat::is_pm(conn, id)? { return Ok(Role::Pm); }
     let key: Option<String> = conn.query_row("SELECT skill_role FROM sessions WHERE id=?1", [id], |row| row.get(0))?;
-    Ok(Role::from_key(key.as_deref()))
+    let role = Role::from_key(key.as_deref());
+    Ok(if role == Role::Pm { Role::Senior } else { role })
 }
 
 pub fn assign_session(conn: &Connection, id: i64, role: Role) -> CmdResult<()> {
-    if role == Role::Pm {
-        return Err("el rol PM se reserva al coordinador del proyecto".into());
-    }
     conn.execute("UPDATE sessions SET skill_role=?2 WHERE id=?1", params![id, role.key()]).map_err(err)?;
     Ok(())
 }

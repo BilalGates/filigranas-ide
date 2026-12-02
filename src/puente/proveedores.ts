@@ -92,7 +92,7 @@ const MODO_INV: Record<string, string> = Object.fromEntries(Object.entries(MODO)
 const modosLeidos = new Set<string>();
 
 function destinoModo(s: any): [number | null, string | null] | null {
-  if (s.kind === 'pm') { const ruta = rutaDe(s.project); return ruta ? [null, ruta] : null; }
+  if (esPm(s.id)) { const ruta = rutaDe(s.project); return ruta ? [null, ruta] : null; }
   const n = numSesion(s.id); return n != null ? [n, null] : null;
 }
 
@@ -163,13 +163,17 @@ export function montarProveedores() {
     if (antes !== k && !borrador) {
       const engine = ENGINE[k];
       try {
-        if (s.kind === 'pm') {
+        if (esPm(s.id)) {
           const ruta = rutaDe(s.project); if (!ruta) return;
           await chats.switchEngine(ruta, null, engine as any);
           await recargarCatalogo();
         } else {
           const n = numSesion(s.id); if (n == null) return;
           const nueva = await sesionesApi.handoff(n, engine);
+          if (s.kind === 'pm') {
+            const ruta = rutaDe(s.project);
+            if (ruta) await chats.setKind(ruta, nueva.id, 'pm');
+          }
           await recargarCatalogo();
           window.selectSession(idSesion(nueva.id));
         }
@@ -202,26 +206,28 @@ export function montarProveedores() {
   };
 
   // Nueva sesión: borrador local; el núcleo la crea al primer envío.
-  window.newSession = function newSession() {
+  window.newSession = function newSession(kind: 'pm' | 'direct' = 'direct') {
     const p = PROJECTS.find((x) => x.id === S.project) ?? PROJECTS[0]; if (!p) return;
     const id = 'n' + (++S.created);
     const pm = S.sessions[`pm-${p.id}`];
     const k = pm?.provider === 'codex' ? 'codex' : 'claude';
-    S.sessions[id] = { id, project: p.id, title: 'Sesión sin título', num: null, kind: 'direct', provider: k, model: PROVIDERS[k].models[0]?.id ?? '', effort: 'Medio',
+    S.sessions[id] = { id, project: p.id, title: 'Sesión sin título', num: null, kind, provider: k, model: PROVIDERS[k].models[0]?.id ?? '', effort: 'Medio',
       mode: p.pm === 'Solo lectura' ? 'Solo lectura' : 'Con autorización', state: 'idle', last: 'ahora', branch: p.branch, wt: null, fresh: true };
     S.threads[id] = []; S._flashRow = id; S._focus = '#composer';
     window.selectSession(id);
   };
+
+  ACT.newsession = () => window.newSession();
 
   // Barra de estado: la del Artifact, con conexión y cuota reales.
   window.renderStatus = function renderStatus() {
     const { stateShape } = window;
     const q = ['claude', 'codex', 'antigravity'].map((k) => {
       const p = PROVIDERS[k]; const down = p.status === 'no conectado';
-      const unknown = p.quota == null;
-      const label = `${p.name}: ${down ? 'no conectado' : unknown ? 'uso no disponible' : p.quota + ' % de cuota usada'}`;
+      const quota = p.quota ?? 0;
+      const label = `${p.name}: ${down ? 'no conectado' : quota + ' % de cuota usada'}`;
       const seg = (n: number) => Array.from({ length: 5 }, (_, i) => (i < Math.round(n / 20) ? '▰' : '▱')).join('');
-      return `<button class="st-q ${down ? 'down' : unknown ? 'unk' : ''}" data-act="quota" data-p="${k}" aria-label="${label}" title="${label}">${plogo(k)}${down ? '<span class="q-x">No conectado</span>' : unknown ? '<span class="q-dash" aria-hidden="true">—</span><span class="q-t">Uso no disponible</span>' : `<span class="q-bar" aria-hidden="true">${seg(p.quota)}</span><span class="num">${p.quota} %</span>`}</button>`;
+      return `<button class="st-q ${down ? 'down' : ''}" data-act="quota" data-p="${k}" aria-label="${label}" title="${label}">${plogo(k)}${down ? '<span class="q-x">No conectado</span>' : `<span class="q-bar" aria-hidden="true">${seg(quota)}</span><span class="num">${quota} %</span>`}</button>`;
     }).join('');
     const j = S.set.jevRevoked ? 'no configurado' : String(S.set.jev).toLowerCase();
     const enMarcha = Object.values(S.sessions as Record<string, any>).filter((x) => window.sessState(x) === 'run').length;

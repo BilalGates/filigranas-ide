@@ -3,6 +3,12 @@
 
 export const ATTACHMENTS_HEADER = 'Adjuntos del mensaje:';
 
+/** Eco local mientras el proveedor prepara las rutas definitivas de los adjuntos. */
+export function attachmentEcho(text: string, attachments: { kind: string; name?: string; url?: string }[]) {
+  if (!attachments.length) return text;
+  return `${text}${text ? '\n\n' : ''}${ATTACHMENTS_HEADER}\n${attachments.map((a) => `- ${a.kind === 'link' ? a.url : a.name}`).join('\n')}`;
+}
+
 export type ShownAttachment = { kind: 'image' | 'file' | 'link'; name: string; path?: string };
 
 const IMAGE_NAME = /\.(png|jpe?g|webp|gif)$/i;

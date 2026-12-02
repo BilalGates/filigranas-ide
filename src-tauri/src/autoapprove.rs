@@ -580,7 +580,7 @@ fn set_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, project
     match (id, project_path) {
         (Some(id), _) => {
             let effective = apply_session(modes, conn, id, wanted)?;
-            if crate::chat::is_pm(conn, id).map_err(err)? {
+            if crate::chat::is_project_pm(conn, id).map_err(err)? {
                 if let Some(session) = crate::db::session(conn, id).map_err(err)? {
                     modes.set(Scope::Project(session.project), effective)?;
                 }
@@ -619,7 +619,7 @@ fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, pro
             modes.set(Scope::Session(id), effective)?;
             remember(conn, id, effective)?;
             for child in descendants(conn, id)? { modes.cap(child, effective)?; if modes.has_session(child) { remember(conn, child, modes.get(child))?; } }
-            if crate::chat::is_pm(conn, id).map_err(err)? {
+            if crate::chat::is_project_pm(conn, id).map_err(err)? {
                 if let Some(session) = crate::db::session(conn, id).map_err(err)? {
                     modes.restore(Scope::Project(session.project), effective)?;
                 }

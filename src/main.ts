@@ -10,6 +10,7 @@ import { instalarCiclo } from './puente/ciclo';
 import { montarMarco } from './puente/marco';
 import { arrancarModelo } from './puente/modelo';
 import { montarWorkbench } from './puente/workbench';
+import { montarPaneles } from './puente/paneles';
 import { cargarInicio, montarInicio } from './puente/inicio';
 import { montarProveedores } from './puente/proveedores';
 import { montarProyectos } from './puente/proyectos';
@@ -41,6 +42,7 @@ async function arrancar() {
   montarEnlaces();
   // Permisos que llegan mientras su conversación no está montada.
   await Promise.all([startPermissionJournal(), startCoordinatorJournal()]).catch(() => {});
+  montarPaneles();
   montarWorkbench();
   montarInicio();
   montarProveedores();

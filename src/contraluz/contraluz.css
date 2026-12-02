@@ -10,7 +10,7 @@
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--desk);color:var(--t1);font-family:var(--sans);font-size:calc(13px*var(--ts));line-height:1.46;-webkit-font-smoothing:antialiased;overflow:hidden}
-button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;user-select:none;-webkit-user-select:none}
 input,textarea,select{font:inherit;color:inherit}
 :focus{outline:none}
 :focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:6px}
@@ -410,6 +410,8 @@ svg.i.r{width:20px;height:20px}
 .menu .mi .d{display:block;color:var(--t2);font-size:12px;line-height:1.35;padding-bottom:4px}
 .menu .mi.two{align-items:flex-start;padding-top:5px}
 .menu .mi .ck{width:14px;flex:none}
+.menu .mi > svg,.menu .mi .mi-icon-empty{width:16px;height:16px;flex:none}
+.menu .mi.two > svg{margin-top:2px}
 .menu .sep{height:1px;background:var(--hair);margin:5px 4px}
 .menu .hd{font-size:11.5px;color:var(--t3);padding:6px 8px 3px}
 .menu .mi.danger{color:var(--t1);font-weight:600}
@@ -1310,8 +1312,6 @@ body{font-feature-settings:"ss01","cv11";letter-spacing:-.003em}
 .m-face::before{content:"";position:absolute;inset:2px;border-radius:50%;border:.5px solid var(--pencil);
   background:repeating-linear-gradient(-35deg, transparent 0 2px, var(--hatch) 2px 2.6px);-webkit-mask-image:radial-gradient(90% 90% at 75% 85%, #000 20%, transparent 62%);mask-image:radial-gradient(90% 90% at 75% 85%, #000 20%, transparent 62%)}
 .m-face i{position:relative;font-style:italic;font-family:var(--serif);font-size:calc(var(--mz)*.56);line-height:1;color:var(--t1);letter-spacing:-.04em}
-.medal[data-provider="claude"] .m-face i{font-family:var(--sans);font-style:normal;font-weight:650;font-size:calc(var(--mz)*.6);letter-spacing:0}
-.medal[data-provider="claude"] .m-face::before{background:none}
 .m-orbit{position:absolute;inset:-3px;border-radius:50%;border:1px dashed var(--t1);opacity:.7;animation:orbit 3.2s linear infinite}
 @keyframes orbit{to{transform:rotate(360deg)}}
 .reduce .m-orbit,.calma .m-orbit{animation:none}
@@ -1575,6 +1575,7 @@ svg.atlas{flex:1;min-height:0;width:100%;font-family:var(--sans)}
 .h4-lead .stand{font-family:var(--serif);font-style:italic;font-size:calc(19px*var(--ts));line-height:1.3;color:var(--t2);margin:0 0 12px}
 .h4-lead .row-meta{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--t2);align-items:center}
 .h4-lead .row-meta span{display:inline-flex;align-items:center;gap:5px}
+.h4-lead .row-meta .plogo{display:inline-grid;place-items:center;width:18px;height:18px;font-size:11px;line-height:1}
 .lead-go{display:flex;align-items:center;gap:14px;margin:18px 0 22px}
 .continue-action{display:inline-flex;align-items:center;justify-content:space-between;gap:24px;min-height:44px;padding:8px 12px 8px 16px;border:1px solid var(--ctrl);border-radius:8px;background:color-mix(in srgb, var(--paper) 80%, transparent);color:var(--t1);font-size:14px;font-weight:600;white-space:nowrap;flex:none;transition:background .15s, border-color .15s}
 .continue-action:hover{background:var(--paper);border-color:var(--t2)}
@@ -2023,7 +2024,11 @@ svg.shape{stroke-width:1.7}
 
 /* ——— 5 · Desbordamientos pendientes ——— */
 .cdeck > *{flex-shrink:0}
+.cdeck .dialkey{flex:0 1 auto;min-width:0;max-width:210px}
+.cdeck .dialkey .cl-model{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cdeck .dialkey > .medal,.cdeck .dialkey > svg{flex-shrink:0}
 .cdeck .grow{flex:1 1 0;min-width:0}
+@container (max-width: 800px){ .cdeck .detent{display:none} .cdeck .eff-c{display:inline-flex} .cdeck .grille{display:none} }
 @container (max-width: 640px){ .cdeck .detent{display:none} .cdeck .eff-c{display:inline-flex} .cdeck .cl-agent{display:inline} }
 @container (max-width: 560px){ .cdeck .key.gauge{display:none} .cdeck{gap:5px} }
 @container (max-width: 440px){ .cdeck .cl-agent{display:none} .cdeck .key.wide{padding:0 7px} .cdeck .dialkey .cl-model{max-width:52px} }
@@ -2045,3 +2050,63 @@ svg.shape{stroke-width:1.7}
 .project-group-row small{display:block;color:var(--t2);font-size:11px}
 .project-group-row select{width:45%}
 #project-group-error{color:var(--t1);font-size:12px}
+
+/* Chats divididos; Hilos, herramientas y terminales siguen siendo del espacio. */
+.chat-panels{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}
+.chat-split{display:flex;flex:1;min-width:0;min-height:0;overflow:hidden}
+.chat-split.chat-split-column{flex-direction:column}
+.chat-part{display:flex;min-width:0;min-height:0;overflow:clip;flex-basis:0!important}
+.chat-panel{position:relative;display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:clip;background:var(--content);container-type:inline-size}
+/* Los hijos se estiran dentro de la división, sin clases de las filas del lateral. */
+.chat-panel>.surface{position:relative;flex:1 1 0;min-height:0;min-width:0;overflow:hidden}
+.chat-panel .thread-scroll{flex:1 1 0;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+.chat-panel .composer-zone{flex:0 0 auto;min-height:0;max-height:65%;overflow:auto;overscroll-behavior:contain;margin-top:0}
+.chat-empty{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;text-align:center}
+.chat-empty p{color:var(--t2)}
+.chat-divider{flex:0 0 5px;background:var(--hair);cursor:col-resize;touch-action:none}
+.chat-split.chat-split-column>.chat-divider{cursor:row-resize}
+.chat-divider:hover,.chat-divider:focus-visible{background:var(--t3);outline:none}
+@container (max-width: 600px){
+  .chat-panel .doc{padding:18px 16px}
+  .chat-panel .composer-zone{padding:10px 12px}
+  .chat-panel .sess-head h1{font-size:24px}
+  .chat-panel .cdeck{flex-wrap:wrap}
+}
+
+.chat-panel.is-active{outline:1px solid var(--hair);outline-offset:-1px}
+.tray-strip:has(.chat-pane-tools){display:flex;align-items:center}
+.tray-strip:has(.chat-pane-tools)>.ts-open{flex:1;min-width:0;width:auto}
+.chat-pane-tools{display:flex;align-items:center;gap:2px;flex:none;padding:0 4px;margin-left:4px;border-left:1px solid var(--hair);height:28px}
+.chat-pane-tools>.ib{height:26px;width:28px}
+.tray-bar>.chat-pane-tools{margin-bottom:4px}
+
+/* En paneles pequeños la conversación se presenta como una terminal. */
+.chat-panel.is-terminal{font-family:var(--mono)}
+.chat-panel.is-terminal .doc{max-width:none;margin:0;padding:10px 12px}
+.chat-panel.is-terminal .sess-head{padding-bottom:8px;margin-bottom:10px;border-bottom:1px solid var(--hair)}
+.chat-panel.is-terminal .sess-head::after{display:none}
+.chat-panel.is-terminal .sess-head h1{font:600 13px/1.5 var(--mono)}
+.chat-panel.is-terminal .sess-head .sub{font:11px/1.5 var(--mono);gap:4px}
+.chat-panel.is-terminal .a-body,.chat-panel.is-terminal .u-bubble{font:12.5px/1.55 var(--mono);overflow-wrap:anywhere}
+.chat-panel.is-terminal .a-body :is(h1,h2,h3){font:600 13px/1.55 var(--mono)}
+.chat-panel.is-terminal .u-turn{align-items:stretch}
+.chat-panel.is-terminal .u-bubble{max-width:100%;padding:4px 0;background:none;border:0;border-radius:0;box-shadow:none}
+.chat-panel.is-terminal .u-bubble::before{content:'tú › ';color:var(--t3)}
+.chat-panel.is-terminal .a-head{font-size:11px;gap:5px}
+.chat-panel.is-terminal .a-head .medal{display:none}
+.chat-panel.is-terminal .a-body::before{display:none}
+.chat-panel.is-terminal .composer-zone{padding:6px 10px;margin:0;border-top:1px solid var(--hair);background:var(--content);max-height:45%}
+.chat-panel.is-terminal .composer-inner{max-width:none}
+.chat-panel.is-terminal .composer.inst{padding:0;background:none;border:0;border-radius:0;box-shadow:none}
+.chat-panel.is-terminal :is(.cdeck,.c-screw,.ta-ghost,.sugg-bar){display:none}
+.chat-panel.is-terminal .composer-inner>.ctx-line:has(.ctx-path){display:none}
+.chat-panel.is-terminal .ta-wrap{position:relative;min-width:0}
+.chat-panel.is-terminal .ta-wrap::before{content:'›';position:absolute;left:0;top:7px;color:var(--t2);font:13px/20px var(--mono);pointer-events:none}
+.chat-panel.is-terminal .composer.inst textarea{width:100%;min-width:0;max-width:100%;padding:7px 4px 7px 16px;font:12.5px/20px var(--mono);background:none}
+
+.medal > .plogo{width:100%;height:100%;font-size:calc(var(--mz)*.61);line-height:1}
+
+/* Los vecinos se destacan con sus enlaces; solo una etiqueta fija evita solapes. */
+.at-node:hover .at-l,.at-node:focus-visible .at-l{opacity:1}
+
+/* Carta legible: el recuerdo activo y sus conexiones guían la exploración. */

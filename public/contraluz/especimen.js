@@ -677,7 +677,8 @@ function renderSessionTree(){
     <div class="exp-scroll" role="tree" aria-label="Sesiones de ${esc(p.name)}">
       <div class="exp-sect">Sesiones <span class="num">${list.length}</span></div>
       ${tree || `<div style="padding:8px;color:var(--t2);font-size:12.5px">Aún no hay sesiones en este proyecto.</div>`}
-      ${p.branch ? `<div class="exp-sect" style="margin-top:8px">Rama del proyecto</div><div class="row dim" style="cursor:default">${icon('branch')}<span class="lbl mono">${esc(p.branch)}</span></div>` : ''}
+      <div class="exp-sect" style="margin-top:8px">Ramas locales y remotas</div>
+      ${p.branchError ? `<div class="muted" role="alert">No se pudieron consultar las ramas: ${esc(p.branchError)}</div>` : (p.branchInventory ? p.branchInventory.branches.flatMap(b=>[b.localRef ? {name:b.localRef.replace(/^refs\/heads\//,''),local:true} : null,b.remoteRef ? {name:b.remoteRef.replace(/^refs\/remotes\//,''),local:false} : null].filter(Boolean)).map(b=>`<div class="row dim" style="cursor:default" title="${esc(b.name)} · ${b.local?'Local':'Remota'}">${icon('branch')}<span class="lbl mono">${esc(b.name)}</span><span class="num">${b.local?(b.name===p.branch?'Activa':'Local'):'Remota'}</span></div>`).join('') || '<div class="muted">Sin ramas</div>' : `<div class="row dim">${icon('branch')}<span class="lbl mono">${esc(p.branch || 'Consultando…')}</span></div>`)}
     </div>`;
 }
 
@@ -806,7 +807,7 @@ function renderThreadSurface(s, L){
   else if (!blocks.length) body = `<div class="empty" style="padding:48px 0" data-backlit>${WATERMARK}<h3>${s.kind==='pm'?'Describe un objetivo para '+esc(proj().name)+'.':'Sesión directa en '+esc(proj().name)+'.'}</h3><p>${s.kind==='pm'?'El Project Manager propone un plan con tareas; nada se ejecuta hasta que lo apruebes.':'Escribe una instrucción o menciona un archivo con @. El agente trabaja con el permiso que ves en el compositor.'}</p></div>`;
   else body = blocks.map((b,i)=>renderBlock(b,i,s)).join('');
   const meta = s.kind==='pm' ? `${plogo(s.provider)} ${prov(s).name} · ${esc(modelName(s))}<span>·</span><span>Coordina ${sessionsOf(s.project).filter(x=>x.kind!=='pm').length} sesiones</span>` :
-    `<span>${plogo(s.provider)} ${prov(s).name} · ${esc(modelName(s))}</span>${s.branch?`<span class="mono">${icon('branch')} ${esc(s.branch)}${s.wt?' · '+esc(s.wt):''}</span>`:''}${s.parent?`<span>Hija de <button class="lnk" data-act="session" data-id="${s.parent}">${esc(S.sessions[s.parent].title)}</button></span>`:''}`;
+    `<span>${plogo(s.provider)} ${prov(s).name} · ${esc(modelName(s))}</span>${s.branch?`<span class="mono">${icon('branch')} ${esc(s.branch)}${s.wt?' · '+esc(s.wt):''}</span>`:''}${s.parent&&S.sessions[s.parent]?`<span>Hija de <button class="lnk" data-act="session" data-id="${s.parent}">${esc(S.sessions[s.parent].title)}</button></span>`:''}`;
   const head = s.historyError===true||s.historyError==='loading' ? '' : `<div class="sess-head"><div style="flex:1;min-width:0"><h1>${esc(s.title)}${s.num?` <span style="color:var(--t3);font-weight:400;font-variant-numeric:tabular-nums">#${s.num}</span>`:''}</h1><div class="sub">${meta}</div></div></div>`;
   const unseen = S.unseen[s.id]||0;
   return `<div class="surface" id="surface">
@@ -1434,7 +1435,7 @@ function renderLayers(){
     h += `<div class="menu ${m.cls||''}" role="menu" id="menu" style="left:${m.x}px;top:${m.y}px;${m.w?'width:'+m.w+'px':''}" aria-label="${esc(m.label||'Menú')}">${(()=>{ const rows = m.items.map((it,i)=>{
       if (it.sep) return '<div class="sep" role="separator"></div>';
       if (it.hd) return `<div class="hd">${it.hd}</div>`;
-      return `<button class="mi ${it.d?'two':''} ${it.danger?'danger':''} ${m.idx===i?'act':''}" role="menuitem" data-act="menuitem" data-idx="${i}" ${it.disabled?'disabled aria-disabled="true"':''} title="${esc(it.why||'')}">${it.check!==undefined?`<span class="ck">${it.check?icon('check'):''}</span>`:''}${it.i?icon(it.i):''}${it.html||''}<span style="flex:1;min-width:0">${esc(it.l)}${it.d||it.why?`<span class="d">${esc(it.why||it.d)}</span>`:''}</span>${it.k?`<span class="k">${esc(it.k)}</span>`:''}</button>`; }); return m.footerStart != null ? `<div class="project-menu-list">${rows.slice(0,m.footerStart).join('')}</div><div class="project-menu-footer">${rows.slice(m.footerStart).join('')}</div>` : rows.join(''); })()}</div>`;
+      return `<button class="mi ${it.d?'two':''} ${it.danger?'danger':''} ${m.idx===i?'act':''}" role="menuitem" data-act="menuitem" data-idx="${i}" ${it.disabled?'disabled aria-disabled="true"':''} title="${esc(it.why||'')}">${m.items.some(x=>x.check!==undefined)?`<span class="ck">${it.check?icon('check'):''}</span>`:''}${it.i?icon(it.i):m.items.some(x=>x.i)&&!it.html?'<span class="mi-icon-empty" aria-hidden="true"></span>':''}${it.html||''}<span style="flex:1;min-width:0">${esc(it.l)}${it.d||it.why?`<span class="d">${esc(it.why||it.d)}</span>`:''}</span>${it.k?`<span class="k">${esc(it.k)}</span>`:''}</button>`; }); return m.footerStart != null ? `<div class="project-menu-list">${rows.slice(0,m.footerStart).join('')}</div><div class="project-menu-footer">${rows.slice(m.footerStart).join('')}</div>` : rows.join(''); })()}</div>`;
   }
   if (S.pop){ const p = S.pop; h += `<div class="menu popover" role="dialog" id="pop" style="left:${p.x}px;top:${p.y}px" aria-label="${esc(p.label)}">${p.html()}</div>`; }
   if (S.attnOpen){ const a = attention(); const by = {}; a.forEach(x=>(by[x.proj]=by[x.proj]||[]).push(x));
@@ -2629,6 +2630,7 @@ S.hilos.w = null;
 const AGENT_LETTER = {claude:'C', codex:'Cx', antigravity:'G'};
 function medal(p, st, size){
   const z = size||22; const l = AGENT_LETTER[p] || (PROVIDERS[p]?.mono) || '·';
+  if (p==='claude') return `<span class="medal ${st?'m-'+st:''}" style="--mz:${z}px" aria-hidden="true">${plogo(p)}${st==='run'?'<span class="m-orbit"></span>':''}</span>`;
   return `<span class="medal ${st?'m-'+st:''}" data-provider="${esc(p)}" style="--mz:${z}px" aria-hidden="true"><span class="m-face"><i>${l}</i></span>${st==='run'?'<span class="m-orbit"></span>':''}</span>`;
 }
 
@@ -2650,8 +2652,8 @@ function layout(){
     if (hilosOpen && W < comfy + div + HW) { if (W >= minChat + div + SLIM) slim = true; else mode = 'object'; }
     if (lensOpen && S.lens.objectMode) mode = 'object';
     if (hilosOpen && S.hilos.object) { mode = 'object'; slim = false; }
-  } else if (expVisible && ['actividad','brain'].includes(S.dest)){
-    const need = S.dest==='actividad' ? (S.act.view==='trabajo' && S.act.rep==='flujo' ? 1240 : 720) : (S.brain.view==='atlas' ? 1100 : 680);
+  } else if (expVisible && S.dest==='brain'){
+    const need = S.brain.view==='atlas' ? 1100 : 680;
     if (W - S.explorerW < need){ expVisible = false; S.autoFold = true; } else S.autoFold = false;
   }
   let overlay = false;
@@ -2730,7 +2732,7 @@ function renderComposer(s){
   const pct = s.ctx ? Math.round(s.ctx.used/s.ctx.total*100) : null;
   return `<div class="composer-zone"><div class="composer-inner">
     ${q.length?`<div class="ctx-line">${icon('queue')} En cola · ${q.length} ${q.length>1?'mensajes':'mensaje'} para ${P.name} en esta sesión <button class="lnk" data-act="unqueue">Retirar</button></div>`:''}
-    <div class="ctx-line">${notice ? `<span class="ctx-n">${notice}</span>` : `<span class="ctx-path"><b>${esc(p.name)}</b>${s.branch?`<i>/</i>${esc(s.branch)}`:''}${s.wt?`<i>·</i>${esc(s.wt)}`:''}</span>`}</div>
+    <div class="ctx-line">${notice ? `<span class="ctx-n">${notice}</span>` : `<span class="ctx-path"><b>${esc(p.name)}</b>${(s.branch||p.branch)?`<i>/</i>${icon('branch')}${esc(s.branch||p.branch)}`:''}${s.wt?`<i>·</i>${esc(s.wt)}`:''}</span>`}</div>
     <div class="composer inst ${busy?'busy':''}" id="composer-box">
       <span class="c-screw tl" aria-hidden="true"></span><span class="c-screw tr" aria-hidden="true"></span>
       ${chips.length?`<div class="chips">${chips.map((c,i)=>`<span class="chip ${c.isNew?'new':''}" title="${esc(c.full||c.label)}">${icon(c.icon||'file')}<span>${esc(c.label)}</span><button data-act="rmchip" data-i="${i}" aria-label="Quitar referencia ${esc(c.label)}">${icon('x')}</button></span>`).join('')}</div>`:''}
@@ -4328,6 +4330,12 @@ function mentionItems(q){
 function slashItems(q){
   const s = sess(); const n = norm(q);
   const all = [
+    {l:'/modelo', d:'Cambiar proveedor o modelo de este chat', ok:true, fn:el=>ACT.modelmenu(el)},
+    {l:'/permisos', d:'Cambiar el permiso de este chat', ok:true, fn:el=>ACT.permmenu(el)},
+    {l:'/esfuerzo', d:'Cambiar el esfuerzo de razonamiento', ok:!!prov(s).efforts, fn:el=>ACT.effortcycle(el)},
+    {l:'/tipo', d:'Alternar sesión directa y Project Manager', ok:true, fn:el=>ACT.agentmenu(el)},
+    {l:'/adjuntar', d:'Añadir archivos o referencias', ok:true, fn:el=>ACT.plusmenu(el)},
+    {l:'/detener', d:'Detener la ejecución de este chat', ok:!!S.streams[s.id], fn:()=>stopStream(s.id)},
     {l:'/revisar', d:'Pide una revisión del diff de esta sesión', ok:true},
     {l:'/tests', d:'Propone y ejecuta pruebas con el permiso actual', ok:s.kind!=='pm'},
     {l:'/plan', d:'Disponible en Project Manager', ok:s.kind==='pm'},
@@ -4344,10 +4352,10 @@ function onComposerInput(ta){
   const m = before.match(/(?:^|\s)@([^\s@]*)$/), sl = before.match(/^\/(\w*)$/);
   const box = $('#composer-box').getBoundingClientRect();
   if (m){ const items = mentionItems(m[1]); S.menu = {x:box.left+8, y:box.top, anchorTop:box.top, label:'Referencias', w:320, mention:m[1], idx:0, items: items.length ? items.map(x=>({l:x.l, d:x.d, i:x.i, fn:()=>pickMention(x)})) : [{l:'Sin coincidencias en este proyecto', disabled:true}]}; $('#layers').innerHTML = renderLayers(); placeAbove(box); }
-  else if (sl){ S.menu = {x:box.left+8, y:box.top, anchorTop:box.top, label:'Comandos', w:340, slash:true, idx:0, items: slashItems(sl[1]).map(x=>({l:x.l, d:x.d, disabled:!x.ok, why:x.ok?'':x.d, fn:()=>{ S.drafts[sid] = x.l+' '; S._focus='#composer'; render(); const t=$('#composer'); t.selectionStart=t.selectionEnd=t.value.length; }}))}; $('#layers').innerHTML = renderLayers(); placeAbove(box); }
+  else if (sl){ S.menu = {x:box.left+8, y:box.top, anchorTop:box.top, label:'Comandos', w:340, slash:true, idx:0, items: slashItems(sl[1]).map(x=>({l:x.l, d:x.d, disabled:!x.ok, why:x.ok?'':x.d, fn:()=>{ if (S.session!==sid) return; S.drafts[sid] = x.fn ? '' : x.l+' '; S._focus='#composer'; render(); const t=$('#composer'); if (!t) return; if (x.fn){ x.fn(t); } else { t.selectionStart=t.selectionEnd=t.value.length; } }}))}; $('#layers').innerHTML = renderLayers(); placeAbove(box); }
   else if (S.menu && (S.menu.mention!=null || S.menu.slash)){ S.menu = null; $('#layers').innerHTML = renderLayers(); }
 }
-function placeAbove(box){ const m = $('#menu'); if (!m) return; m.style.top = Math.max(8, box.top - m.offsetHeight - 6)+'px'; }
+function placeAbove(box){ const m = $('#menu'); if (!m) return; m.style.top = Math.max(8, box.top - m.offsetHeight - 6)+'px'; m.style.left = Math.max(8, Math.min(box.left+8, innerWidth-m.offsetWidth-8))+'px'; }
 function pickMention(x){ const sid = S.session; const ta = $('#composer'); S.drafts[sid] = (S.drafts[sid]||'').replace(/(^|\s)@[^\s@]*$/, '$1'); S.menu = null; addChip(x.chip); }
 
 document.addEventListener('input', e=>{

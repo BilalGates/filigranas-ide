@@ -224,7 +224,7 @@ function renderHome() {
           <div class="kicker">${stateShape(S.streams[s.id] ? 'run' : 'idle')} Continúa donde lo dejaste${s.last ? ` · ${esc(s.last)}` : ''}${draft ? ' · borrador sin enviar' : ''}</div>
           <h2>${esc(s.kind === 'pm' ? `Project Manager · ${focoNombre}` : s.title)}</h2>
           ${cita ? `<p class="stand">«${esc(cita)}»</p>` : ''}
-          <div class="row-meta"><span>${medal(s.provider, null, 18)} ${esc(p?.name ?? '')}${modelo ? ` · ${esc(modelo)}` : ''}</span>${s.branch ? `<span>${icon('branch')} ${esc(s.branch)}</span>` : ''}<span>${esc(s.wt || '')}</span></div>
+          <div class="row-meta"><span>${plogo(s.provider)} ${esc(p?.name ?? '')}${modelo ? ` · ${esc(modelo)}` : ''}</span>${s.branch ? `<span>${icon('branch')} ${esc(s.branch)}</span>` : ''}<span>${esc(s.wt || '')}</span></div>
           <div class="lead-go"><button class="continue-action" data-act="continue" data-fid="continue"><span>Continuar</span><span class="continue-arrow" aria-hidden="true">→</span></button><span class="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>` : `
           <div class="kicker">${stateShape('idle')} Todavía no hay conversaciones</div>
           <h2>Empieza por un proyecto</h2>

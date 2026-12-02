@@ -351,6 +351,14 @@ export function montarBrain() {
   });
 
   window.addEventListener('filigranas:catalogo', () => { datos.delete(S.project); });
+  // La miga del Artifact nombra un proyecto fijo para el ámbito ajeno.
+  trasPintar(() => {
+    if (S.dest !== 'brain') return;
+    const b = document.querySelector('.crumb b');
+    const n = nombreDe(ambitoPid()); if (b && n && b.textContent !== n) b.textContent = n;
+  });
+
+  window.addEventListener('filigranas:catalogo', () => { datos.delete(S.project); });
   // Al cambiar de proyecto, el ámbito vuelve al propio y se recarga. La paleta
   // del guion abre los recuerdos con el ámbito fijo del Artifact ('filigranas').
   let ultimo: string | null = null;

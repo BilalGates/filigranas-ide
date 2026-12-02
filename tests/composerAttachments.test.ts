@@ -19,7 +19,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { attachmentEcho, splitAttachments } from '../src/chatAttachments.ts';
 
 // Ejecuta el punto de entrada real del puente con transporte y estado aislados.
-const workbench = readFileSync(new URL('../src/puente/workbench.ts', import.meta.url), 'utf8');
+const workbench = readFileSync(new URL('../src/puente/workbench.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const sendSource = workbench.slice(workbench.indexOf('async function send()'), workbench.indexOf('\n\n  window.stopStream')).replace(/;\s*$/, '');
 function composer(fail = false, sid = 's1') {
   const attachment = { kind: 'file', name: 'captura.png', data: 'aGVsbG8=' };

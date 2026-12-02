@@ -2,7 +2,7 @@
 // relaciones guardadas y las inferencias pendientes, con la biblioteca y el
 // Atlas del Artifact. El Brain de otro proyecto se consulta en solo lectura (D05).
 import { brain as brainApi, type BrainEntry, type BrainInference, type BrainKind, type BrainLink, type BrainLinkKind } from '../ipc';
-import { alPintar, pintarPronto } from './ciclo';
+import { alPintar, pintarPronto, trasPintar } from './ciclo';
 import { hace } from './inicio';
 import { M, idSesion, rutaDe } from './modelo';
 import { crudo } from './actividad';

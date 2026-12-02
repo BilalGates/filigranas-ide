@@ -68,7 +68,7 @@ test('los controles pasivos tienen IDs propios; al activarlos vuelven al context
   assert.equal(panelElementId('right', 'permscope', true), 'permscope');
 });
 
-const bridge = readFileSync(new URL('../src/puente/workbench.ts', import.meta.url), 'utf8');
+const bridge = readFileSync(new URL('../src/puente/workbench.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 test('un comando de modelo abre su control local sin enviarse al agente ni tocar otro borrador', async () => {
   const source = bridge.slice(bridge.indexOf('async function send()'), bridge.indexOf('\n\n  window.stopStream')).replace(/;\s*$/, '');
@@ -83,7 +83,7 @@ test('un comando de modelo abre su control local sin enviarse al agente ni tocar
 });
 
 test('el menú de barra conecta modelo y permisos con los controles reales de la sesión', () => {
-  const artifact = readFileSync(new URL('../public/contraluz/especimen.js', import.meta.url), 'utf8');
+  const artifact = readFileSync(new URL('../public/contraluz/especimen.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const source = artifact.slice(artifact.indexOf('function slashItems('), artifact.indexOf('\nfunction onComposerInput'));
   const calls: unknown[] = [], anchor = {};
   const factory = new Function('sess', 'norm', 'prov', 'ACT', 'S', 'stopStream', `return (${source});`);
@@ -151,7 +151,7 @@ test('cada tarjeta de permiso responde a su propia conversación y alcance', asy
 });
 
 test('una sesión cuyo padre ya no está en el catálogo puede mostrarse en un panel', () => {
-  const artifact = readFileSync(new URL('../public/contraluz/especimen.js', import.meta.url), 'utf8');
+  const artifact = readFileSync(new URL('../public/contraluz/especimen.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const source = artifact.slice(artifact.indexOf('function renderThreadSurface('), artifact.indexOf('\nconst composerH'));
   const factory = new Function('S', 'proj', 'WATERMARK', 'esc', 'plogo', 'prov', 'modelName', 'icon', 'renderComposer', `return (${source});`);
   const render = factory({ threads: {}, sessions: {}, unseen: {} }, () => ({ name: 'Proyecto' }), '', (s: string) => s, () => '', () => ({ name: 'Codex' }), () => 'Modelo', () => '', () => '<textarea></textarea>');
@@ -162,7 +162,7 @@ test('una sesión cuyo padre ya no está en el catálogo puede mostrarse en un p
 });
 
 test('el marcado real de las divisiones anidadas no hereda las reglas de las filas del lateral', () => {
-  const source = readFileSync(new URL('../src/puente/paneles.ts', import.meta.url), 'utf8').replace(/^import .*$/gm, '').replace('export function montarPaneles', 'function montarPaneles');
+  const source = readFileSync(new URL('../src/puente/paneles.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n').replace(/^import .*$/gm, '').replace('export function montarPaneles', 'function montarPaneles');
   const S: any = { dest: 'workbench', project: 'p', session: 'a', sessions: Object.fromEntries(['a', 'b', 'c'].map((id) => [id, { id, title: id, project: 'p' }])), archived: {}, lastSession: {}, unread: {} };
   const before: (() => void)[] = [], ACT: any = {};
   const document = { addEventListener() {}, createElement: () => ({ innerHTML: '', content: { querySelectorAll: () => [], querySelector: () => null } }) };

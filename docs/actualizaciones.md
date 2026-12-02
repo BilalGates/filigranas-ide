@@ -4,7 +4,7 @@ Implementación preparada el 27 de noviembre de 2026. La consulta autenticada de
 
 ## Funcionamiento
 
-CI verifica PR y main en macOS y Windows con TypeScript, Vite, pruebas Node, Rust, Clippy y auditorías de dependencias. Release reutiliza esa verificación y vuelve a probar el código seleccionado antes de empaquetar macOS arm64, macOS x86_64 y Windows x86_64 NSIS. Intel se compila desde Apple Silicon mediante el target oficial de Rust. Su ejecución nativa requiere comprobarse en Intel.
+CI verifica cada PR en macOS y Windows con TypeScript, Vite, pruebas Node, Rust, Clippy y auditorías de dependencias. Los pushes a main no lanzan CI por separado: Release la reutiliza en cada push a main, también con RELEASES_ENABLED desactivado, y vuelve a probar el código seleccionado antes de empaquetar macOS arm64, macOS x86_64 y Windows x86_64 NSIS. Intel se compila desde Apple Silicon mediante el target oficial de Rust. Su ejecución nativa requiere comprobarse en Intel.
 
 Tras un push a main, Release genera desarrollo. Una ejecución manual desde main puede promover una Release de desarrollo validada indicando su tag como candidate y el canal stable. Se comprueba que el candidato es una prerelease publicada y pertenece a la historia de main. Se recompila y verifica antes de publicar.
 

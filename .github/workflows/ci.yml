@@ -3,8 +3,8 @@ name: CI
 "on":
   workflow_call:
   pull_request:
-  push:
-    branches: [main]
+  # Los pushes a main no lanzan CI: Release lo reutiliza (verify) en cada push
+  # a main, así cada integración pide una máquina macOS menos.
 
 permissions:
   contents: read

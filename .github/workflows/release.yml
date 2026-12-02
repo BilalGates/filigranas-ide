@@ -117,6 +117,11 @@ jobs:
             security list-keychains -d user -s "$RUNNER_TEMP/release.keychain-db"
             security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$RUNNER_TEMP/release.keychain-db"
           fi
+      # La caché restaura src-tauri/target con los paquetes de la versión
+      # anterior; sin borrarlos, se recogerían y firmarían dos versiones.
+      - name: Remove packages restored from cache
+        shell: bash
+        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
       - name: Build signed updater packages
         shell: bash
         env:

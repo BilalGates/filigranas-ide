@@ -14,6 +14,7 @@ import { fijarTocados } from './herramientas';
 import { alPintar, pintarPronto, trasPintar } from './ciclo';
 import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, sesionCore } from './modelo';
 import { montarAdjuntos } from './adjuntos';
+import { agruparPintado } from '../streamPaint';
 
 type Charla = Conversacion | Coordinador;
 const convs = new Map<string, Charla>();
@@ -115,12 +116,26 @@ function permisoDelArtifact(sid: string, c: Charla, p: Pendiente) {
   };
 }
 
-function volcar(sid: string, c: Charla) {
+/** Sesiones cuyo documento (S.threads) quedó atrasado por no estar a la vista. */
+const atrasadas = new Set<string>();
+const visibles = (): string[] => (S.dest === 'workbench' ? window.visibleChatSessions?.() ?? [S.session] : []).filter(Boolean);
+
+/** Vuelca la conversación en el Artifact. Reconstruir el documento (markdown
+ *  incluido) es lo caro: sin `documento` solo se actualiza lo que se ve fuera
+ *  de la conversación (estado, permisos, hora) y el documento queda atrasado. */
+function volcar(sid: string, c: Charla, documento = true) {
   const s = S.sessions[sid]; if (!s) return;
   for (const p of c.e.pendientes) S.perms[permId(p)] = permisoDelArtifact(sid, c, p);
-  S.threads[sid] = bloques(sid, c);
-  if (c.e.enMarcha) S.streams[sid] = { turn: [...S.threads[sid]].reverse().find((b: any) => b.t === 'agent') ?? {} };
-  else delete S.streams[sid];
+  if (documento) {
+    atrasadas.delete(sid);
+    S.threads[sid] = bloques(sid, c);
+    if (c.e.enMarcha) S.streams[sid] = { turn: [...S.threads[sid]].reverse().find((b: any) => b.t === 'agent') ?? {} };
+    else delete S.streams[sid];
+  } else {
+    atrasadas.add(sid);
+    if (c.e.enMarcha) S.streams[sid] ??= { turn: {} };
+    else delete S.streams[sid];
+  }
   const ultimaHora = Math.max(0, ...Object.values(c.e.horas));
   if (ultimaHora) s.last = hhmm(ultimaHora);
   if (c.e.tokens) s.ctx = { used: c.e.tokens.usados, total: c.e.tokens.total, parts: [['Conversación e instrucciones', c.e.tokens.usados]], at: hhmm(Date.now()) };
@@ -142,6 +157,26 @@ function modeloCodex(sid: string, c: Coordinador) {
   if (actual) s.model = actual;
 }
 
+/** Lo que se ve de una sesión fuera de su conversación (lista, avisos, inicio). */
+const firma = (sid: string) => {
+  const s = S.sessions[sid];
+  return s ? `${s.state}|${!!S.streams[sid]}|${s.last}|${S.unread[sid]}|${s.model}|${(convs.get(sid)?.e.pendientes ?? []).map(permId).join(',')}` : '';
+};
+
+/** Los eventos de las conversaciones se vuelcan agrupados (ver streamPaint). */
+const agrupador = agruparPintado(120, (ids) => {
+  const vista = visibles();
+  let repintar = false;
+  for (const sid of ids) {
+    const c = convs.get(sid); if (!c) continue;
+    if (vista.includes(sid)) { volcar(sid, c); repintar = true; continue; }
+    const antes = firma(sid);
+    volcar(sid, c, false);
+    repintar ||= firma(sid) !== antes;
+  }
+  return repintar;
+}, pintarPronto);
+
 const montando = new Set<string>();
 async function asegurar(sid: string | null) {
   if (!sid || convs.has(sid) || montando.has(sid) || sid.startsWith('n')) return;
@@ -149,7 +184,7 @@ async function asegurar(sid: string | null) {
   try {
     const s = S.sessions[sid]; if (!s) return;
     let c: Charla;
-    const alCambio = (x: Charla) => { volcar(sid, x); pintarPronto(); };
+    const alCambio = (x: Charla) => { if (convs.get(sid) === x) agrupador.marcar(sid); };
     const alFin = () => void recargarCatalogo().catch(() => {});
     if (s.provider === 'codex') {
       // Codex (PM y sesiones directas) conversa por el coordinador del núcleo.
@@ -314,7 +349,13 @@ export function montarWorkbench() {
     render();
   };
   alPintar(() => {
-    if (S.dest === 'workbench') for (const sid of window.visibleChatSessions?.() ?? [S.session]) void asegurar(sid);
+    if (S.dest !== 'workbench') return;
+    for (const sid of window.visibleChatSessions?.() ?? [S.session]) {
+      // Una sesión que pasa a verse recupera su documento antes de pintarse.
+      const c = sid ? convs.get(sid) : null;
+      if (c && atrasadas.has(sid)) volcar(sid, c);
+      void asegurar(sid);
+    }
   });
 
   // Esfuerzo compacto: el botón «Esf.» abre un selector con todos los niveles;
@@ -448,7 +489,7 @@ export function montarWorkbench() {
       if (!vivo) { c.desmontar(); convs.delete(sid); continue; }
       if ((vivo.provider === 'codex') !== (c instanceof Coordinador)) { c.desmontar(); convs.delete(sid); delete S.streams[sid]; continue; }
       const core = sesionCore(sid); if (core && c instanceof Conversacion) c.actualizarSesion(core);
-      volcar(sid, c);
+      volcar(sid, c, visibles().includes(sid));
     }
   });
   void M;

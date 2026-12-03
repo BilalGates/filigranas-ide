@@ -374,9 +374,9 @@ export function montarWorkbench() {
   window.stopStream = function stopStream(sid: string) { void conv(sid)?.interrumpir(); };
 
   window.sessState = function sessState(s: any) {
-    if (S.streams[s.id]) return 'run';
     const c = conv(s.id);
     if (c?.e.pendientes.length) return 'perm';
+    if (S.streams[s.id]) return 'run';
     return s.state;
   };
 

@@ -318,6 +318,15 @@ mockIPC(
       case 'github_login_open':
         mockGithub = { state: 'complete' };
         return null;
+      case 'github_account':
+        return mockGithub?.state === 'complete'
+          ? { login: 'demo', name: 'Demo', avatarUrl: 'https://avatars.githubusercontent.com/u/9919?s=64', profileUrl: 'https://github.com/demo' }
+          : null;
+      case 'github_profile_open':
+        return null;
+      case 'github_logout':
+        mockGithub = null;
+        return null;
       case 'list_dir':
         return listDir(a.path);
       case 'read_text':

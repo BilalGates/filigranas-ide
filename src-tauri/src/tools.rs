@@ -138,7 +138,7 @@ fn first_line(text: &str) -> String {
         .lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with(['┌', '│', '{'])).unwrap_or("").chars().take(120).collect()
 }
 
-fn github_account(text: &str) -> Option<String> {
+pub(crate) fn github_account(text: &str) -> Option<String> {
     text.lines().filter_map(|line| line.split_once("Logged in to github.com account "))
         .filter_map(|(_, rest)| rest.split_whitespace().next())
         .find(|name| !name.is_empty() && name.len() <= 100

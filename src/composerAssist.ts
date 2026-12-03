@@ -46,3 +46,16 @@ export function acceptResult(text: string | null | undefined, state: { value: st
   if (!text || state.running || state.value.trim()) return null;
   return state.dismissed.has(text) ? null : text;
 }
+
+/**
+ * Intro envía; Mayús+Intro (o Alt+Intro) añade una línea. Mientras un IME
+ * compone, Intro confirma la composición y nunca envía: Chromium marca
+ * `isComposing`, WebKit usa `keyCode` 229 y a veces cierra la composición
+ * justo antes del keydown, de ahí el margen tras `compositionend`.
+ */
+export function enterIntent(e: Keyish & { keyCode?: number; repeat?: boolean }, composedAt = -Infinity, now = Date.now()): 'send' | 'hold' | null {
+  if (e.key !== 'Enter' || e.shiftKey || e.altKey) return null;
+  if (e.isComposing || e.keyCode === 229 || now - composedAt < 60) return null;
+  // Mantener Intro pulsado no repite el envío ni llena el borrador de saltos.
+  return e.repeat ? 'hold' : 'send';
+}

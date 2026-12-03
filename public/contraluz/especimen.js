@@ -925,7 +925,7 @@ function renderComposer(s){
         <button class="ib" data-act="bobina" aria-label="Contexto: ${s.ctx?Math.round(s.ctx.used/s.ctx.total*100)+' %':'no disponible'}" title="Contexto de la sesión">${bobina(s)}</button>
         <button class="ib perm-eff" data-act="permmenu" aria-haspopup="menu" title="Permiso efectivo · ${esc(s.mode)}">${icon('shield')}<span class="cl-mode">${esc(s.mode)}</span></button>
         ${busy ? ((draft.trim()||chips.some(c=>c.attachment))?`<button class="ib" data-act="send" style="color:var(--t1)">Encolar</button>`:'')+`<button class="send stop" data-act="stop" aria-label="Detener ejecución" title="Detener">${icon('stop')}</button>`
-          : `<button class="send" data-act="send" id="sendbtn" aria-label="Enviar · ⌘↩" title="Enviar · ⌘↩" ${(draft.trim()||chips.some(c=>c.attachment))&&!down?'':'disabled'}>${icon('up')}</button>`}
+          : `<button class="send" data-act="send" id="sendbtn" aria-label="Enviar · Intro" title="Enviar · ↩" ${(draft.trim()||chips.some(c=>c.attachment))&&!down?'':'disabled'}>${icon('up')}</button>`}
       </div>
     </div>
     ${S.sendErr[s.id]?`<div class="composer-err" role="alert">${icon('warn')} No se pudo enviar este mensaje. El borrador se ha conservado. <button class="lnk" data-act="send">Reintentar</button></div>`:''}
@@ -2756,7 +2756,7 @@ function renderComposer(s){
         <button class="key gauge" data-act="bobina" aria-label="Contexto: ${pct!=null?pct+' %':'no disponible'}" title="Contexto de la sesión">${bobina(s)}</button>
         <button class="key perm-eff ${limited?'limited':''}" data-act="permmenu" aria-haspopup="menu" aria-label="Permiso efectivo: ${esc(s.mode)}${limited?'. Solicitado: '+esc(s.requested)+', limitado por el PM':''}" title="Permiso efectivo · ${esc(s.mode)}${limited?' · solicitado '+esc(s.requested):''}">${icon('shield')}<span class="cl-mode"><span class="lg">${esc(s.mode)}</span><span class="sm">${esc(MODE_SHORT[s.mode]||s.mode)}</span></span>${limited?'<span class="lim" aria-hidden="true">↓</span>':''}</button>
         ${busy ? ((draft.trim()||chips.some(c=>c.attachment))?`<button class="key" data-act="send">Encolar</button>`:'')+`<button class="send stop" data-act="stop" aria-label="Detener ejecución" title="Detener">${icon('stop')}</button>`
-          : `<button class="send" data-act="send" id="sendbtn" aria-label="Enviar · ⌘↩" title="Enviar · ⌘↩" ${(draft.trim()||chips.some(c=>c.attachment))&&!down?'':'disabled'}>${icon('up')}</button>`}
+          : `<button class="send" data-act="send" id="sendbtn" aria-label="Enviar · Intro" title="Enviar · ↩" ${(draft.trim()||chips.some(c=>c.attachment))&&!down?'':'disabled'}>${icon('up')}</button>`}
       </div>
     </div>
     ${S.sendErr[s.id]?`<div class="composer-err" role="alert">${icon('warn')} No se pudo enviar este mensaje. El borrador se ha conservado. <button class="lnk" data-act="send">Reintentar</button></div>`:''}

@@ -30,6 +30,7 @@ import { montarSalud } from './puente/salud';
 import { montarArtefactos } from './puente/artefactos';
 import { montarSesiones } from './puente/sesiones';
 import { montarMovimiento } from './puente/movimiento';
+import { montarLecturaConversacion } from './puente/conversacion';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -48,6 +49,7 @@ async function arrancar() {
   await Promise.all([startPermissionJournal(), startCoordinatorJournal()]).catch(() => {});
   montarPaneles();
   montarWorkbench();
+  montarLecturaConversacion();
   montarInicio();
   montarProveedores();
   montarProyectos();

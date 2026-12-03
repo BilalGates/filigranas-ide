@@ -2,10 +2,11 @@
 //!
 //! Cuatro modos reales:
 //! - `readonly` (Solo lectura): permite consultar e investigar sin modificar archivos ni ejecutar comandos con escritura.
-//! - `ask` (Con autorización, por defecto): solicita confirmación explícita al usuario.
+//! - `ask` (Con autorización): solicita confirmación explícita al usuario.
 //! - `auto` (Automático): aprueba lecturas, ediciones dentro del proyecto y comandos seguros de verificación/lectura dentro del alcance.
-//! - `full` (Full Control): aprueba automáticamente operaciones en el alcance autorizado sin interrupciones,
-//!   manteniendo siempre los guardrails superiores (bloqueo del Project Manager, operaciones destructivas y push/merge remotos).
+//! - `full` (Control total, por defecto): acceso total sin interrupciones, equivalente a omitir los permisos
+//!   del proveedor. Solo conserva los guardrails superiores: bloqueo del Project Manager, operaciones
+//!   catastróficas y publicación remota (push, PR, merge), que exige la aprobación de Entrega.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -19,9 +20,11 @@ use crate::{err, AppState, CmdResult};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
     ReadOnly,
-    #[default]
     Ask,
     Auto,
+    /// Las sesiones arrancan con acceso total: los agentes trabajan sin pedir permiso
+    /// a cada paso. Elegir un modo más restrictivo sigue disponible por sesión y proyecto.
+    #[default]
     Full,
 }
 
@@ -234,9 +237,9 @@ fn is_project_check(t: &[&str]) -> bool {
         | ["cargo", "test" | "check" | "clippy" | "build", ..])
 }
 
-/// Lista positiva de Control total: comandos simples cuyo efecto queda en la
-/// carpeta del proyecto. Publicar, integrar, borrar, cambiar de rama o de
-/// configuración, la red y los intérpretes siguen preguntando.
+/// Comandos simples cuyo efecto queda en la carpeta del proyecto. En Automático
+/// sirve para explicar por qué se pregunta por el resto (publicar, integrar,
+/// borrar, cambiar de rama o de configuración, la red y los intérpretes).
 fn is_full_command(t: &[&str]) -> bool {
     is_query(t) || is_git_query(t) || is_project_check(t)
         || matches!(t.first().copied(), Some("mkdir" | "touch" | "cp" | "mv"))
@@ -319,6 +322,35 @@ fn arg_paths<'a>(args: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
+/// Publicación remota escondida en cualquier forma de orden (compuesta, con comillas,
+/// alias o subshell). Revisa de más a propósito: en Control total es lo único, junto a
+/// lo catastrófico, que no se aprueba solo, y un falso positivo solo cuesta una pregunta.
+pub fn publishes_remotely(cmd: &str) -> Option<&'static str> {
+    let lower = cmd.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || ";|&()<>`'\"{}$".contains(c))
+        .filter(|w| !w.is_empty())
+        .map(|w| w.rsplit(['/', '\\']).next().unwrap_or(w).trim_end_matches(".exe"))
+        .collect();
+    let has = |w: &str| words.contains(&w);
+    if has("git") && words.iter().any(|w| matches!(*w, "push" | "send-pack") || w.contains("=push") || w.contains("push=")) {
+        return Some("Publicar requiere autorización explícita (usa Entrega para publicar con confirmación de SHA).");
+    }
+    if has("gh") {
+        const READS: [&str; 12] = ["view", "list", "status", "checks", "diff", "search", "browse", "auth", "help", "version", "--help", "-h"];
+        let pos = words.iter().position(|w| *w == "gh").unwrap_or(0);
+        let rest: Vec<&str> = words[pos + 1..].iter().copied().filter(|w| !w.starts_with('-') || READS.contains(w)).collect();
+        let api_write = rest.first() == Some(&"api") && words.iter().any(|w| {
+            matches!(*w, "-x" | "--method" | "-f" | "--field" | "--raw-field" | "--input") || w.starts_with("--method=")
+        });
+        let reads = if rest.first() == Some(&"api") { !api_write } else { rest.iter().take(3).any(|w| READS.contains(w)) };
+        if !reads {
+            return Some("Las operaciones de escritura en GitHub requieren aprobación humana explícita.");
+        }
+    }
+    None
+}
+
 /// Evalúa la decisión de permisos efectiva para cualquier proveedor (Claude, Codex, ACP).
 pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: Option<&str>) -> PolicyDecision {
     let ask = |origin: &'static str, reason: &str| PolicyDecision::Ask { origin, reason: Some(reason.into()) };
@@ -330,6 +362,14 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
                 reason: "Operación destructiva bloqueada por política superior de Filigranas.".into(),
             };
         }
+    }
+    // Control total: acceso total (lecturas, ediciones y órdenes de cualquier forma y
+    // alcance). Solo la publicación remota llega al usuario.
+    if mode == Mode::Full {
+        return match command.and_then(publishes_remotely) {
+            Some(reason) if kind == Kind::Exec => PolicyDecision::Ask { origin: "política Control total", reason: Some(reason.into()) },
+            _ => PolicyDecision::Allow,
+        };
     }
     if !paths.iter().all(|p| inside(cwd, p)) && mode != Mode::ReadOnly {
         return ask("alcance del proyecto", "La ruta sale de la carpeta autorizada.");
@@ -355,19 +395,19 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
             Kind::Exec | Kind::Other => deny("La sesión está en modo Solo lectura: solo se permiten consultas e investigación sin escritura."),
         },
         Mode::Ask => PolicyDecision::Ask { origin: "Filigranas (Con autorización)", reason: None },
-        Mode::Auto | Mode::Full => {
-            let full = mode == Mode::Full;
-            let origin = if full { "política Control total" } else { "política Automático" };
+        Mode::Full => PolicyDecision::Allow,
+        Mode::Auto => {
+            let origin = "política Automático";
             match kind {
                 Kind::Read => PolicyDecision::Allow,
                 Kind::Edit if paths.is_empty() => ask("alcance del proyecto", "El proveedor no ha informado las rutas del cambio; no se puede autorizar su alcance."),
-                Kind::Edit if paths.iter().any(|p| guards_execution(cwd, p, !full)) =>
+                Kind::Edit if paths.iter().any(|p| guards_execution(cwd, p, true)) =>
                     ask(origin, "El archivo controla Git, los agentes o la ejecución de herramientas; su cambio requiere confirmación."),
                 Kind::Edit => PolicyDecision::Allow,
                 Kind::Exec => {
                     let cmd = command.unwrap_or_default();
-                    let allowed = if full { simple_tokens(cmd).is_some_and(|t| is_full_command(&t)) } else { is_auto_safe_command(cmd) };
-                    if allowed && writes_protected(cwd, cmd, !full) {
+                    let allowed = is_auto_safe_command(cmd);
+                    if allowed && writes_protected(cwd, cmd, true) {
                         ask(origin, "La orden escribe en un archivo que controla Git, los agentes o la ejecución de herramientas; requiere confirmación.")
                     } else if allowed { PolicyDecision::Allow }
                     else { ask(origin, protected_operation_reason(cmd).unwrap_or("Comando fuera de la política automática (lectura, build, lint y tests locales).")) }
@@ -562,15 +602,26 @@ fn lower(a: Mode, b: Option<Mode>) -> Mode {
     match b { Some(b) if b.rank() < a.rank() => b, _ => a }
 }
 
+/// Aplica el techo `limit` a una hija y lo guarda. Si este proceso aún no la tiene en
+/// memoria, parte de su nivel guardado: el valor por defecto (Control total) no debe
+/// pisar una elección más restrictiva hecha en otro momento.
+fn cap_child(modes: &Modes, conn: &rusqlite::Connection, child: i64, limit: Mode) -> CmdResult<()> {
+    use rusqlite::OptionalExtension;
+    if !modes.has_session(child) {
+        let saved: Option<String> = conn.query_row("SELECT mode FROM session_permission_modes WHERE session_id=?1", [child], |r| r.get(0))
+            .optional().map_err(err)?;
+        modes.set(Scope::Session(child), saved.as_deref().and_then(Mode::parse).unwrap_or_default())?;
+    }
+    modes.cap(child, limit)?;
+    remember(conn, child, modes.get(child))
+}
+
 /// Fija el nivel de una sesión dentro de su techo y lo propaga como techo a sus hijas.
 fn apply_session(modes: &Modes, conn: &rusqlite::Connection, id: i64, wanted: Mode) -> CmdResult<Mode> {
     let effective = lower(wanted, ceiling(modes, conn, id)?);
     modes.set(Scope::Session(id), effective)?;
     remember(conn, id, effective)?;
-    for child in descendants(conn, id)? {
-        modes.cap(child, effective)?;
-        if modes.has_session(child) { remember(conn, child, modes.get(child))?; }
-    }
+    for child in descendants(conn, id)? { cap_child(modes, conn, child, effective)?; }
     Ok(effective)
 }
 
@@ -618,7 +669,7 @@ fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, pro
             let effective = lower(modes.restore(Scope::Session(id), saved)?, ceiling(modes, conn, id)?);
             modes.set(Scope::Session(id), effective)?;
             remember(conn, id, effective)?;
-            for child in descendants(conn, id)? { modes.cap(child, effective)?; if modes.has_session(child) { remember(conn, child, modes.get(child))?; } }
+            for child in descendants(conn, id)? { cap_child(modes, conn, child, effective)?; }
             if crate::chat::is_project_pm(conn, id).map_err(err)? {
                 if let Some(session) = crate::db::session(conn, id).map_err(err)? {
                     modes.restore(Scope::Project(session.project), effective)?;
@@ -633,7 +684,7 @@ fn restore_mode(modes: &Modes, conn: &rusqlite::Connection, id: Option<i64>, pro
             if let Some(pm) = crate::chat::pm_id(conn, &path).map_err(err)? {
                 let pm_mode = modes.restore(Scope::Session(pm), effective)?;
                 remember(conn, pm, pm_mode)?;
-                for child in descendants(conn, pm)? { modes.cap(child, pm_mode)?; if modes.has_session(child) { remember(conn, child, modes.get(child))?; } }
+                for child in descendants(conn, pm)? { cap_child(modes, conn, child, pm_mode)?; }
                 // Si el PM ya estaba más reducido, el proyecto (del que heredan las
                 // delegaciones nuevas) tampoco queda por encima de él.
                 if pm_mode != effective { return modes.restore(Scope::Project(path), pm_mode); }
@@ -660,7 +711,7 @@ pub fn session_get_permission_mode(state: State<AppState>, id: Option<i64>, proj
             let path = crate::workspace::project_path(&*state.db.lock().map_err(err)?, &project)?;
             state.permissions.get_project(&path)
         }
-        (None, None) => Mode::Ask,
+        (None, None) => Mode::default(),
     };
     Ok(mode.as_str().to_string())
 }
@@ -699,14 +750,16 @@ mod tests {
         assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Edit, &["../fuera.txt".into()], None), PolicyDecision::Ask { .. }));
         assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some("curl https://example.com")), PolicyDecision::Ask { .. }));
 
-        // Full Control: aprueba operaciones normales sin preguntar, pero protege push/merge/destructivos.
+        // Control total (por defecto): acceso total sin preguntar, salvo publicación remota y lo catastrófico.
+        assert_eq!(Mode::default(), Mode::Full);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[inside_file], None), PolicyDecision::Allow);
-        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("npm install")), PolicyDecision::Allow);
-        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("git add src")), PolicyDecision::Allow);
-        assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("npm install && pnpm test")), PolicyDecision::Ask { .. }));
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &["../fuera.txt".into()], None), PolicyDecision::Allow);
+        assert_eq!(evaluate(Mode::Full, &dir, Kind::Other, &[], None), PolicyDecision::Allow);
+        for cmd in ["npm install", "git add src", "npm install && pnpm test", "cd src && cargo test 2>&1 | tail -20",
+            "git merge feat/x", "git reset --hard HEAD~1", "curl https://example.com", "python3 -c 'print(1)'", "gh pr view 3"] {
+            assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Allow, "{cmd}");
+        }
         assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("git push origin main")), PolicyDecision::Ask { .. }));
-        assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("git merge feat/x")), PolicyDecision::Ask { .. }));
-        assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("git reset --hard HEAD~1")), PolicyDecision::Ask { .. }));
         assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("rm -rf /")), PolicyDecision::DenyPolicy { .. }));
     }
 
@@ -844,7 +897,8 @@ mod tests {
     #[test]
     fn project_and_session_scopes_and_inheritance() {
         let modes = Modes::default();
-        assert_eq!(modes.get(1), Mode::Ask);
+        assert_eq!(modes.get(1), Mode::Full, "una sesión sin preferencia arranca con acceso total");
+        assert_eq!(modes.get_project("/otro"), Mode::Full);
         modes.set(Scope::Project("/repo".into()), Mode::Full).unwrap();
         modes.inherit_project("/repo", 42);
         assert_eq!(modes.get(42), Mode::Full);
@@ -866,21 +920,29 @@ mod tests {
     }
 
     #[test]
-    fn full_and_auto_never_approve_rewritten_or_out_of_scope_commands() {
+    fn auto_never_approves_rewritten_commands_and_full_only_stops_publication() {
         let dir = tmp();
         for cmd in ["true\ngit push origin main", "(git push origin main)", "echo $(git push origin main)", "true & git push origin main",
             "if true; then git push; fi", "git -c alias.p=push p origin main", "git send-pack origin main", "gh -R o/r pr merge 1",
             "gh api -X PUT repos/o/r/pulls/1/merge", "\\rm -rf src", "git branch -d --force main", "cd .. && touch escaped.txt",
             "echo x >~/.zshrc", "cp secret $HOME/x", "git commit -m x", "git checkout main", "rm src", "curl https://example.com",
             "python3 -c print", "awk BEGIN", "make", "npx something", "cp a /etc/x", "mv a ../b", "git status --output=/tmp/x"] {
-            for mode in [Mode::Full, Mode::Auto] {
-                assert!(matches!(evaluate(mode, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{mode:?} aprobó {cmd:?}");
-            }
+            assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "Auto aprobó {cmd:?}");
+        }
+        // Control total solo frena la publicación remota, también escondida o compuesta.
+        for cmd in ["true\ngit push origin main", "(git push origin main)", "echo $(git push origin main)", "true & git push origin main",
+            "if true; then git push; fi", "git -c alias.p=push p origin main", "git send-pack origin main", "gh -R o/r pr merge 1",
+            "gh api -X PUT repos/o/r/pulls/1/merge", "gh pr create --fill", "cd sub && /usr/bin/git push", "git.exe push"] {
+            assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. }), "Full aprobó {cmd:?}");
+        }
+        for cmd in ["\\rm -rf src", "git commit -m x", "git checkout main", "rm src", "make", "npx something", "cp a /etc/x",
+            "echo x >~/.zshrc", "gh api repos/o/r/pulls", "git log --oneline | grep fix"] {
+            assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Allow, "Full preguntó {cmd:?}");
         }
         for cmd in ["/bin/zsh -lc 'rm -rf /'", "rm -rf $HOME", "rm -rf ~", "sh -c \"rm -fr /*\""] {
             assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::DenyPolicy { .. }), "{cmd:?}");
         }
-        // Lo que sí aprueba Control total: comandos simples dentro del proyecto.
+        // Control total aprueba también los comandos simples dentro del proyecto.
         for cmd in ["cargo test -p x", "pnpm build", "mkdir src/nuevo", "cp src/a.rs src/b.rs", "git diff", "gh pr view 3"] {
             assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Allow, "{cmd}");
         }
@@ -891,9 +953,8 @@ mod tests {
         let dir = tmp();
         let p = |rel: &str| dir.join(rel).to_string_lossy().into_owned();
         for rel in [".git/config", ".claude/settings.json", ".codex/config.toml", ".mcp.json", ".git/hooks/pre-push"] {
-            for mode in [Mode::Auto, Mode::Full] {
-                assert!(matches!(evaluate(mode, &dir, Kind::Edit, &[p(rel)], None), PolicyDecision::Ask { .. }), "{mode:?} {rel}");
-            }
+            assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Edit, &[p(rel)], None), PolicyDecision::Ask { .. }), "{rel}");
+            assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[p(rel)], None), PolicyDecision::Allow, "{rel}");
         }
         // Automático tampoco cambia manifiestos ni scripts que ejecutan sus tests y builds.
         for rel in ["package.json", "src-tauri/build.rs", "Cargo.toml", "vite.config.ts", ".github/workflows/ci.yml", ".env"] {
@@ -913,12 +974,10 @@ mod tests {
         std::os::unix::fs::symlink(dir.join(".git"), dir.join("meta")).unwrap();
         let direct = dir.join(".git/config").to_string_lossy().into_owned();
         let alias = dir.join("meta/config").to_string_lossy().into_owned();
-        for mode in [Mode::Auto, Mode::Full] {
-            let a = evaluate(mode, &dir, Kind::Edit, std::slice::from_ref(&direct), None);
-            let b = evaluate(mode, &dir, Kind::Edit, std::slice::from_ref(&alias), None);
-            assert!(matches!(a, PolicyDecision::Ask { .. }), "{mode:?} directo");
-            assert_eq!(a, b, "{mode:?}: alias y ruta directa deciden igual");
-        }
+        let a = evaluate(Mode::Auto, &dir, Kind::Edit, std::slice::from_ref(&direct), None);
+        let b = evaluate(Mode::Auto, &dir, Kind::Edit, std::slice::from_ref(&alias), None);
+        assert!(matches!(a, PolicyDecision::Ask { .. }), "directo");
+        assert_eq!(a, b, "alias y ruta directa deciden igual");
         // Control positivo: un archivo ordinario sigue aprobándose.
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[dir.join("src/a.rs").to_string_lossy().into_owned()], None), PolicyDecision::Allow);
     }
@@ -929,20 +988,15 @@ mod tests {
         std::fs::create_dir_all(dir.join(".git/hooks")).unwrap();
         std::fs::write(dir.join("src/a.sh"), "").unwrap();
         for cmd in ["cp src/a.sh .git/hooks/pre-commit", "mv src/a.sh .git/hooks/pre-push", "touch .claude/settings.json", "mkdir .githooks", "cp src/a.sh .mcp.json"] {
-            for mode in [Mode::Auto, Mode::Full] {
-                assert!(matches!(evaluate(mode, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{mode:?} {cmd}");
-            }
+            assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{cmd}");
+            assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Allow, "{cmd}");
         }
-        // Automático también protege manifiestos; Control total los admite como en Edit.
-        assert!(matches!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh .git/config")), PolicyDecision::Ask { .. }));
-        assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh package.json")), PolicyDecision::Allow);
+        assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some("cp src/a.sh package.json")), PolicyDecision::Ask { .. }));
         // El destino también puede ir dentro de una opción (revisión de F02).
         for cmd in ["cp --target-directory=.git/hooks src/a.sh", "cp -t.git/hooks src/a.sh", "cp -avt.git/hooks src/a.sh", "mv --target-directory=.claude src/a.sh", "cp -t .git/hooks src/a.sh",
             "cp -- src/a.sh --x/../.git/hooks/pre-commit", "mkdir -- --x/../.githooks",
             "cp -t/tmp src/a.sh", "mv -t/tmp src/a.sh", "cp -- src/a.sh --x/../../../tmp/z", "cp --target-directory=/tmp src/a.sh"] {
-            for mode in [Mode::Auto, Mode::Full] {
-                assert!(matches!(evaluate(mode, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{mode:?} {cmd}");
-            }
+            assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some(cmd)), PolicyDecision::Ask { .. } | PolicyDecision::DenyPolicy { .. }), "{cmd}");
         }
         // Controles positivos: copias ordinarias dentro del proyecto siguen aprobándose.
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("cp src/a.sh src/b.sh")), PolicyDecision::Allow);
@@ -966,12 +1020,13 @@ mod tests {
     }
 
     #[test]
-    fn codex_requests_without_a_plain_command_always_reach_the_user() {
+    fn codex_requests_without_a_plain_command_reach_the_user_below_full_control() {
         let dir = tmp();
         for params in [json!({ "command": null }), json!({ "kind": "humanCommand", "command": "ls" }), json!({ "kind": "writeStdin" })] {
             let (kind, _, cmd) = codex_request("item/commandExecution/requestApproval", &params);
             assert!(cmd.is_none());
-            assert!(matches!(evaluate(Mode::Full, &dir, kind, &[], cmd.as_deref()), PolicyDecision::Ask { .. }));
+            assert!(matches!(evaluate(Mode::Auto, &dir, kind, &[], cmd.as_deref()), PolicyDecision::Ask { .. }));
+            assert_eq!(evaluate(Mode::Full, &dir, kind, &[], cmd.as_deref()), PolicyDecision::Allow);
         }
         let (_, _, cmd) = codex_request("item/commandExecution/requestApproval", &json!({ "command": ["cargo", "test"] }));
         assert_eq!(cmd.as_deref(), Some("cargo test"));

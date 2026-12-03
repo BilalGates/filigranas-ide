@@ -299,8 +299,8 @@ export function montarAjustes() {
     } }]);
   ACT.jevrestore = ACT.jevkey;
   ACT.rolemode = (el) => {
-    const ruta = rutaDe(S.project); if (!ruta) return; const cur = D.pmModo.get(ruta) ?? 'Con autorización';
-    window.openMenu(el, ['Solo lectura', 'Con autorización', 'Editar automáticamente'].map((m) => ({ l: m, check: cur === m, fn: () => {
+    const ruta = rutaDe(S.project); if (!ruta) return; const cur = D.pmModo.get(ruta) ?? 'Control total';
+    window.openMenu(el, ['Solo lectura', 'Con autorización', 'Editar automáticamente', 'Control total'].map((m) => ({ l: m, check: cur === m, fn: () => {
       const apply = () => sesionesApi.permissionMode(null, MODO_ID[m], ruta).then(() => { D.pmModo.set(ruta, m); toast(`Project Manager: ${m}`); }, (e) => toast(`No se pudo cambiar: ${e}`)).finally(pintarPronto);
       if (MODE_RANK[m] > MODE_RANK[cur]) window.openSheet(`Ampliar permiso del Project Manager a ${m}`, `<p>Afecta a ${esc(proyecto()?.name ?? '')} y a las sesiones que cree a partir de ahora. Las hijas nunca superan el permiso efectivo de su padre.</p>`, [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Ampliar permiso', primary: true, fn: () => { window.closeSheet(); void apply(); } }]);
       else void apply();

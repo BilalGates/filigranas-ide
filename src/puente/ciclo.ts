@@ -15,6 +15,16 @@ let instalado = false;
 export function instalarCiclo() {
   if (instalado) return;
   instalado = true;
+  // Un repintado completo sustituye el DOM: si cae entre pulsar y soltar, el
+  // clic se pierde. Los repintados diferidos esperan a que se suelte el botón.
+  window.addEventListener('pointerdown', () => {
+    pulsado = true;
+    if (pendiente) { cancelAnimationFrame(pendiente); pendiente = 0; diferido = true; }
+  }, true);
+  const soltar = () => { pulsado = false; if (diferido) { diferido = false; pintarPronto(); } };
+  window.addEventListener('pointerup', soltar, true);
+  window.addEventListener('pointercancel', soltar, true);
+  window.addEventListener('blur', soltar);
   const pintar: (...a: unknown[]) => unknown = window.render;
   window.render = function render(this: unknown, ...args: unknown[]) {
     for (const f of antes) f();
@@ -25,8 +35,12 @@ export function instalarCiclo() {
 }
 
 let pendiente = 0;
-/** Repinta en el siguiente fotograma; varias llamadas seguidas pintan una vez. */
+let pulsado = false;
+let diferido = false;
+/** Repinta en el siguiente fotograma; varias llamadas seguidas pintan una vez.
+ *  Con un botón del puntero pulsado, espera a que se suelte. */
 export function pintarPronto() {
+  if (pulsado) { diferido = true; return; }
   if (pendiente) return;
   pendiente = requestAnimationFrame(() => { pendiente = 0; window.render(); });
 }

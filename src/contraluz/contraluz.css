@@ -2110,3 +2110,72 @@ svg.shape{stroke-width:1.7}
 .at-node:hover .at-l,.at-node:focus-visible .at-l{opacity:1}
 
 /* Carta legible: el recuerdo activo y sus conexiones guían la exploración. */
+
+/* ——— Inicio V: retomar a la izquierda, «Te esperan» a la derecha ———
+   Misma tinta que el cuaderno de trama: firma con su hilo, reglas dobles,
+   serif editorial y filetes de puntos. Sin lámina ni columnas de índice. */
+.h5-in{max-width:1180px;margin:0 auto;padding:26px 44px 36px;position:relative}
+.h5-mast{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;padding-bottom:6px}
+.h5-sign{position:relative;display:inline-block;margin:0;padding:0 16px 0 6px;font-family:var(--serif);font-weight:400;font-size:46px;line-height:1;letter-spacing:-.025em;color:var(--t1);cursor:default;user-select:none}
+.h5-sign span{position:relative;z-index:1}
+.h5-sign .mh-thread{left:-8px;width:calc(100% + 16px);top:6px}
+.h5-sign .mh-thread .mt-k{r:3}
+.h5-date{display:grid;justify-items:end;gap:3px;font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--t3);padding-bottom:4px;text-align:right}
+.h5-date > span:last-child{color:var(--t2)}
+.home5 .mh-rule{margin-top:0}
+.h5-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);gap:0;margin-top:24px;align-items:start}
+.h5-grid > *{min-width:0}
+.h5-resume{padding-right:30px}
+.home5 .h5-wait{grid-column:auto;padding:0 0 0 30px!important;border-left:.5px solid var(--hair)!important}
+.h5-lead{position:relative;padding:18px 22px 2px;border-top:2.5px solid var(--t1);border-bottom:.5px solid var(--t1);background:linear-gradient(180deg, color-mix(in srgb, var(--paper) 55%, transparent), transparent 70%)}
+.h5-lead::before{content:"";position:absolute;left:0;right:0;top:3px;height:.5px;background:var(--t1);opacity:.6}
+.h5-lead h2{font-size:calc(54px*var(--ts));margin:12px 0 12px}
+.h5-lead .stand{max-width:62ch}
+.h5-draft{color:var(--warn, var(--t1))}
+.h5-also{margin-top:20px}
+.h5-also h3,.h5-index h3{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--t3);font-weight:500;margin:0 0 4px;padding-bottom:6px;border-bottom:.5px solid var(--hair)}
+.h5-row{grid-template-columns:24px minmax(0,1fr) 14px auto;padding:9px 0}
+.h5-row .tx .mono{font-family:var(--mono);font-size:11px}
+.h5-t{font-family:var(--mono);font-size:11px;color:var(--t3);white-space:nowrap;text-align:right;min-width:52px}
+.h5-wait h3{align-items:center}
+.h5-wait h3 .num{display:inline-grid;place-items:center;min-width:20px;height:18px;padding:0 6px;border-radius:9px;border:.5px solid var(--t2);color:var(--t1);letter-spacing:0}
+.h5-item{border-bottom:.5px dashed var(--hair);padding-bottom:2px}
+.h5-item .drow{border-bottom:0;grid-template-columns:16px minmax(0,1fr) auto}
+.h5-item .drow .tx b{white-space:normal}
+.h5-wait section.perm.h5-perm{border:0;border-radius:0;background:none;box-shadow:none;margin:0;padding:0;overflow:visible}
+.h5-code{display:block;margin:0 0 8px 26px;padding:6px 10px;font-family:var(--mono);font-size:12px;color:var(--t1);background:var(--subtle);border:.5px solid var(--hair);border-left:2px solid var(--t2);border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.h5-acts{display:flex;gap:8px;align-items:center;margin:0 0 10px 26px;flex-wrap:wrap}
+.h5-acts .btn .i{width:12px;height:12px}
+.h5-calm{font-family:var(--serif);font-style:italic;font-size:16px;color:var(--t2);margin:10px 0 4px}
+.h5-since{display:flex;align-items:baseline;gap:8px;margin:14px 0 0;font-size:12.5px;color:var(--t2);line-height:1.45}
+.h5-since > .i{flex:none;width:13px;height:13px;color:var(--t3);align-self:center}
+.h5-since > span{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.h5-since-k{font-family:var(--serif);font-style:italic;font-size:14px;color:var(--t1);margin-right:2px}
+.h5-since .lnk{flex:none;text-decoration:underline;text-underline-offset:2px;color:var(--t2)}
+.h5-index{display:grid;gap:12px;margin-top:34px;padding-top:12px;border-top:.5px solid var(--t1)}
+.h5-ix{display:grid;grid-template-columns:110px minmax(0,1fr);gap:12px;align-items:baseline}
+.h5-ix h3{border:0;padding:0;margin:0}
+.h5-chips{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center}
+.h5-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 0;font-size:12.5px;color:var(--t1);cursor:pointer;background:none;border:0;border-bottom:.5px dashed transparent;max-width:100%}
+.h5-chip .i,.h5-chip .shape{width:12px;height:12px;color:var(--t3);flex:none}
+.h5-chip b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.h5-chip i{font-style:italic;font-family:var(--serif);font-size:13px;color:var(--t3);white-space:nowrap}
+.h5-chip:hover,.h5-chip:focus-visible{border-bottom-color:var(--t2);outline:none}
+.h5-chips .lnk{font-size:12px;color:var(--t3);text-decoration:underline;text-underline-offset:2px}
+.home5 .h4-colophon{margin-top:22px}
+@media (max-width:900px){
+  .h5-in{padding:18px 20px 28px}
+  .h5-grid{grid-template-columns:minmax(0,1fr)}
+  .home5 .h5-wait{order:-1;padding:0 0 22px!important;border-left:0!important}
+  .h5-resume{padding:0}
+  .h5-lead h2{font-size:calc(40px*var(--ts))}
+}
+@media (max-width:600px){
+  .h5-mast{flex-wrap:wrap;align-items:flex-start}
+  .h5-date{justify-items:start;text-align:left}
+  .h5-date > span:first-child{display:none}
+  .h5-ix{grid-template-columns:1fr;gap:4px}
+  .h5-lead{padding:14px 14px 2px}
+  .h5-lead h2{overflow-wrap:anywhere}
+  .h5-lead .lead-go{flex-wrap:wrap}
+}

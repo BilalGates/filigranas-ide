@@ -565,12 +565,19 @@ mockIPC(
         mockSessions.splice(mockSessions.findIndex((x) => x.id === a.id), 1);
         void emit('sessions-changed', { project: mockSessions[0]?.project ?? `${ROOT}/bitacola` });
         return null;
-      case 'session_pause':
+      case 'session_pause': {
+        // Como el núcleo: la pausa queda en el catálogo hasta retomarla.
+        const paused = mockSessions.find((x) => x.id === a.id);
+        if (paused) paused.paused = a.reason ?? 'Pausado por ti';
         void emit('session', { id: a.id, msg: { type: 'paused', reason: 'pausa manual' } });
         return null;
-      case 'session_resume':
+      }
+      case 'session_resume': {
+        const resumed = mockSessions.find((x) => x.id === a.id);
+        if (resumed) resumed.paused = null;
         void demoSession(a.id);
         return null;
+      }
       case 'session_handoff': {
         const from = mockSessions.find((x) => x.id === a.id);
         const used = mockSessions.filter((x) => x.project === from.project).map((x) => x.name);

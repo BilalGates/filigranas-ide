@@ -1,11 +1,11 @@
-// Inicio con datos reales. El marcado es el de `renderHome` del Artifact
-// (versión final, IV.2); solo cambian los textos de ejemplo por los del
-// núcleo: el resumen de cada proyecto, las sesiones recientes y la actividad.
+// Inicio B: retomar y bandeja con la tipografía, el hilo y las texturas del
+// Artifact. El núcleo aporta proyectos, sesiones recientes y actividad.
 import { listen } from '@tauri-apps/api/event';
 import { api, sessions as sesionesApi, type HomeActivityItem, type HomeSummary, type RecentSession } from '../ipc';
 import { permissionJournal } from '../permissionJournal';
 import { pintarPronto } from './ciclo';
-import { M, alCambiarModelo, base, cuando, esPm, idPm, idSesion, numSesion, sesionCore } from './modelo';
+import { accionDirecta, decisiones, elegirAlternativas, lineaNovedades } from '../inicioVista';
+import { M, alCambiarModelo, cuando, esPm, idPm, idSesion, numSesion, sesionCore } from './modelo';
 
 const H = {
   resumen: new Map<string, HomeSummary>(),
@@ -75,7 +75,7 @@ async function cargarCita(sid: string) {
     const llano = texto.replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>|-]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!llano) return;
     H.cita.set(sid, llano.length > 150 ? `${llano.slice(0, 150).replace(/\s+\S*$/, '')}…` : llano);
-    if (S.dest === 'home') pintarPronto();
+    if (S.dest === 'inicio') pintarPronto();
   } catch { /* sin resultado todavía */ }
 }
 
@@ -83,25 +83,28 @@ async function cargarCita(sid: string) {
 
 function atencion() {
   const a: any[] = [];
-  const vistas = new Set<string>();
   for (const s of Object.values(S.sessions as Record<string, any>)) {
     if (S.archived[s.id]) continue;
-    const st = window.sessState(s);
+    // Un turno en marcha que espera permiso sigue «en ejecución» para el resto
+    // de la app, pero aquí lo que importa es que espera tu decisión.
+    const vivo = Object.values(S.perms as Record<string, any>).some((p) => p.session === s.id && p.state === 'pending');
+    const st = vivo ? 'perm' : window.sessState(s);
     const proj = nombreProyecto(s.project);
     if (st === 'perm') {
       const ps = permisosDe(s.id); const p = ps[0];
       const quien = PROVIDERS[s.provider]?.name ?? 'El agente';
       const t = p?.verb ? `${quien} solicita ${p.verb}` : ps.length > 1 ? `${quien} espera ${ps.length} permisos` : `${quien} espera tu permiso`;
-      a.push({ proj, icon: 'lock', t, s: s.title, act: 'session', id: s.id });
-      vistas.add(s.id);
+      // Solo un permiso montado (con su petición viva) se puede contestar desde aquí.
+      const perm = p?.requestId && ps.length === 1 && S.perms[p.id] === p ? p : null;
+      a.push({ proj, icon: 'lock', t, s: s.title, act: 'session', id: s.id, perm, code: perm?.files?.[0] ?? '', at: p?.llegada ?? null });
     } else if (st === 'pause' && s.paused) {
-      a.push({ proj, icon: 'pause', t: `${s.title} · pausada`, s: s.paused, act: 'session', id: s.id });
+      a.push({ proj, icon: 'pause', t: `${s.title} · pausada`, s: s.paused, act: 'session', id: s.id, reanudable: numSesion(s.id) != null });
     }
   }
   for (const p of PROJECTS) {
     const r = H.resumen.get(p.ruta); if (!r) continue;
     for (const t of r.tasks.filter((x) => x.status === 'review')) {
-      a.push({ proj: p.name, icon: 'review', t: `Ejecución terminada. T-${t.id} espera revisión.`, s: t.title, act: 'task', id: `T-${t.id}` });
+      a.push({ proj: p.name, project: p.id, icon: 'review', t: `Ejecución terminada. T-${t.id} espera revisión.`, s: t.title, act: 'iniciotask', id: `T-${t.id}` });
     }
     if (r.ci?.checksState === 'failure') {
       a.push({ proj: p.name, icon: 'warn', t: `CI falló en #${r.ci.number}`, s: `CI rojo en #${r.ci.number}`, act: 'openproj', id: p.id });
@@ -159,7 +162,7 @@ export function cargarInicio(): Promise<void> {
     aplicarProyectos();
   })().finally(() => {
     cargando = null;
-    if (S.dest === 'home') pintarPronto();
+    if (S.dest === 'inicio') pintarPronto();
     if (otra) { otra = false; void cargarInicio(); }
   });
   return cargando;
@@ -170,8 +173,31 @@ export function cargarInicio(): Promise<void> {
 export function montarInicio() {
   window.attention = atencion;
 
-  ACT.continue = () => {
-    const id = sesionPrincipal(); if (!id) { if (PROJECTS[0]) window.openProject(PROJECTS[0].id); return; }
+  // No se responde a otra petición si la tarjeta quedó obsoleta al repintar.
+  const responderInicio = (el: HTMLElement, permitir: boolean) => {
+    const sec = el.closest<HTMLElement>('section.h5-perm');
+    const p = sec?.dataset.perm ? S.perms[sec.dataset.perm] : null;
+    if (!p || p.state !== 'pending' || p.session !== sec?.dataset.session || p.requestId !== sec?.dataset.request) return;
+    // El texto promete una sola ejecución, incluso si se eligió otro alcance en el chat.
+    p.scopeSel = 'once';
+    (permitir ? ACT.permallow : ACT.permdeny)(el);
+  };
+  ACT.iniciopermallow = (el) => responderInicio(el, true);
+  ACT.iniciopermdeny = (el) => responderInicio(el, false);
+  ACT.inicioresume = (el) => {
+    const s = S.sessions[el.dataset.id!];
+    if (!s || !s.paused || window.sessState(s) !== 'pause' || S.hilos.pending[s.id]) return;
+    ACT.hpause(el);
+  };
+  ACT.iniciotask = (el) => {
+    const p = PROJECTS.find((p) => p.id === el.dataset.project);
+    if (!p || !H.resumen.get(p.ruta)?.tasks.some((t) => `T-${t.id}` === el.dataset.id && t.status === 'review')) return;
+    S.project = p.id;
+    window.openTask(el.dataset.id!);
+  };
+
+  ACT.continue = (el) => {
+    const id = sesionPrincipal(); if (!id) { if (PROJECTS[0]) window.openProject(PROJECTS[0].id); else ACT.openfolder(el); return; }
     S.project = S.sessions[id].project; S._flashRow = id; S._focus = '#composer'; window.selectSession(id);
   };
 
@@ -196,110 +222,96 @@ export function montarInicio() {
   };
 
   window.renderHome = renderHome;
-  window.drawPlate = drawPlate;
+  // La lámina del telar ya no está en el inicio; el ciclo del Artifact la sigue llamando.
+  window.drawPlate = () => {};
 
   alCambiarModelo(() => { void cargarInicio(); });
   void listen('tasks-changed', () => { void cargarInicio(); }).catch(() => {});
 }
 
+
+// ── Composición: retomar a la izquierda, «Te esperan» a la derecha ───────
+
+const HILO = 'M-10 80C150 60 330 92 500 74S830 58 1010 76';
+const firma = () => `<h1 class="h5-sign" data-act="reweave" title="Doble clic: otro tejido"><span>filigranas</span><svg class="mh-thread back" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path class="mt" d="${HILO}"/></svg><svg class="mh-thread front" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path class="mt-s" d="${HILO}"/><path class="mt" d="${HILO}"/><path class="mt-l" d="${HILO}"/><circle class="mt-k" cx="502" cy="74" r="4.5"/></svg></h1>`;
+
+const forma = (ic: string) => ic === 'lock' ? 'perm' : ic === 'warn' ? 'fail' : ic === 'pause' ? 'pause' : ic === 'pr' ? 'block' : 'done';
+
+function itemEspera(x: any) {
+  const { stateShape } = window;
+  const accion = accionDirecta(x);
+  const cuandoFue = x.at ? hace(x.at) : '';
+  const cabeza = `<button class="drow" data-act="${x.act}" data-id="${esc(x.id)}" data-project="${esc(x.project ?? '')}">${stateShape(forma(x.icon))}<span class="tx"><b>${esc(x.t)}</b><span>${esc(x.s ?? '')}</span></span>${cuandoFue ? `<span class="num h5-t">${esc(cuandoFue)}</span>` : icon('chev')}</button>`;
+  if (accion === 'permiso') {
+    const pend = x.perm.state === 'requesting';
+    // `section.perm[data-perm]` es lo que buscan `permallow` y `permdeny` del Workbench.
+    return `<article class="h5-item">${cabeza}<section class="perm h5-perm" data-perm="${esc(x.perm.id)}" data-session="${esc(x.id)}" data-request="${esc(x.perm.requestId)}" aria-label="Decisión de permiso">${x.code ? `<code class="h5-code">${esc(x.code)}</code>` : ''}<div class="h5-acts"><button class="btn sm primary ${pend ? 'pending' : ''}" data-act="iniciopermallow" ${pend ? 'disabled' : ''}>${pend ? '<span class="spin"></span> Solicitando…' : 'Permitir una vez'}</button><button class="btn sm" data-act="iniciopermdeny" ${pend ? 'disabled' : ''}>Rechazar</button></div></section></article>`;
+  }
+  if (accion === 'reanudar') {
+    const pend = S.hilos.pending[x.id] === 'resuming';
+    return `<article class="h5-item">${cabeza}<div class="h5-acts"><button class="btn sm" data-act="inicioresume" data-id="${esc(x.id)}" ${pend ? 'disabled' : ''}>${pend ? 'Retomando…' : 'Reanudar'}</button></div></article>`;
+  }
+  return `<article class="h5-item">${cabeza}</article>`;
+}
+
+function filaRetoma(id: string) {
+  const { medal, stateShape, sessState } = window;
+  const s = S.sessions[id]; const st = sessState(s);
+  const rec = H.recientes.find((r) => idDeReciente(r) === id);
+  const titulo = s.kind === 'pm' ? `Project Manager · ${nombreProyecto(s.project)}` : s.title;
+  const sub = [nombreProyecto(s.project), s.branch].filter(Boolean).join(' · ');
+  return `<button class="loom-r h5-row" data-act="session" data-id="${esc(id)}">${medal(s.provider, st === 'run' ? 'run' : null, 22)}<span class="tx"><b>${esc(titulo)}</b><span class="mono">${esc(sub)}</span></span>${stateShape(st)}<span class="num h5-t">${esc(rec ? hace(rec.lastActiveMs) : s.last ?? '')}</span></button>`;
+}
+
 function renderHome() {
-  const { medal, stateShape, hiloRoots, hiloLead, hiloVerb, sessState } = window;
+  const { stateShape, sessState } = window;
   const a = atencion();
   const sid = sesionPrincipal();
   const s = sid ? S.sessions[sid] : null;
   const draft = sid ? S.drafts[sid] : null;
-  const foco = s?.project ?? S.project ?? PROJECTS[0]?.id ?? null;
-  const focoNombre = foco ? nombreProyecto(foco) : '';
-  const fil = a.filter((x) => x.proj === focoNombre);
+  const focoNombre = s ? nombreProyecto(s.project) : '';
   const running = Object.values(S.sessions as Record<string, any>).filter((x) => sessState(x) === 'run');
-  const roots = foco ? hiloRoots(foco) : [];
-  const ev = H.actividad.slice(0, 4).map((x) => [cuando(x.timestampMs), x.detail ? `${x.title} · ${x.detail}` : x.title]);
+  const otras = elegirAlternativas(H.recientes.filter((r) => !r.closed).map(idDeReciente), sid, (id) => !!S.sessions[id] && !S.archived[id]);
   if (sid) void cargarCita(sid);
   const cita = sid ? H.cita.get(sid) : '';
   const ahora = new Date();
-  const deck = fil.length ? `${['Una decisión', 'Dos decisiones', 'Tres decisiones', 'Cuatro decisiones'][fil.length - 1] || fil.length + ' decisiones'} ${fil.length === 1 ? 'te espera' : 'te esperan'}` : 'Nada te espera';
   const p = s ? PROVIDERS[s.provider] : null;
   const modelo = s && p ? (p.models.find((m: any) => m.id === s.model) || {}).n : '';
   const lead = s ? `
-          <div class="kicker">${stateShape(S.streams[s.id] ? 'run' : 'idle')} Continúa donde lo dejaste${s.last ? ` · ${esc(s.last)}` : ''}${draft ? ' · borrador sin enviar' : ''}</div>
+          <div class="kicker">${stateShape(S.streams[s.id] ? 'run' : 'idle')} Continúa donde lo dejaste${s.last ? ` · ${esc(s.last)}` : ''}</div>
           <h2>${esc(s.kind === 'pm' ? `Project Manager · ${focoNombre}` : s.title)}</h2>
           ${cita ? `<p class="stand">«${esc(cita)}»</p>` : ''}
-          <div class="row-meta"><span>${plogo(s.provider)} ${esc(p?.name ?? '')}${modelo ? ` · ${esc(modelo)}` : ''}</span>${s.branch ? `<span>${icon('branch')} ${esc(s.branch)}</span>` : ''}<span>${esc(s.wt || '')}</span></div>
+          <div class="row-meta"><span>${plogo(s.provider)} ${esc(p?.name ?? '')}${modelo ? ` · ${esc(modelo)}` : ''}</span>${s.branch ? `<span>${icon('branch')} ${esc(s.branch)}</span>` : ''}${s.wt ? `<span>${esc(s.wt)}</span>` : ''}${draft ? `<span class="h5-draft">${icon('edit')} borrador sin enviar</span>` : ''}</div>
           <div class="lead-go"><button class="continue-action" data-act="continue" data-fid="continue"><span>Continuar</span><span class="continue-arrow" aria-hidden="true">→</span></button><span class="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>` : `
           <div class="kicker">${stateShape('idle')} Todavía no hay conversaciones</div>
           <h2>Empieza por un proyecto</h2>
           <p class="stand">Abre un proyecto y escribe a su Project Manager: él reparte el trabajo en sesiones.</p>
           <div class="lead-go"><button class="continue-action" data-act="continue" data-fid="continue"><span>Empezar</span><span class="continue-arrow" aria-hidden="true">→</span></button></div>`;
-  return `<div class="home4" data-scroll="home">
-    <div class="h4-in">
-      <header class="masthead">
-        <div class="mh-top"><span>Cuaderno de trama · nº ${diaDelAno(ahora)}</span><span class="mh-c">${fechaLarga(ahora)}</span><span class="num">${dos(ahora.getHours())}:${dos(ahora.getMinutes())} · ${running.length} ${running.length === 1 ? 'lanzadera' : 'lanzaderas'} en marcha</span></div>
-        <h1 class="mh-title" data-act="reweave" title="Doble clic: otro tejido"><span>filigranas</span><svg class="mh-thread back" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path class="mt" d="M-10 80C150 60 330 92 500 74S830 58 1010 76"/></svg><svg class="mh-thread front" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path class="mt-s" d="M-10 80C150 60 330 92 500 74S830 58 1010 76"/><path class="mt" d="M-10 80C150 60 330 92 500 74S830 58 1010 76"/><path class="mt-l" d="M-10 80C150 60 330 92 500 74S830 58 1010 76"/><circle class="mt-k" cx="502" cy="74" r="4.5"/></svg></h1>
-        <div class="mh-rule"><span>Trabajo continuo</span><i></i><span>${esc(deck)}${focoNombre ? ` en ${esc(focoNombre)}` : ''}</span></div>
+  const grupos = Object.entries(a.reduce((m: Record<string, any[]>, x) => ((m[x.proj] = m[x.proj] || []).push(x), m), {}));
+  const proyectos = PROJECTS.concat(S.extraProjects);
+  return `<div class="home4 home5" data-scroll="home">
+    <div class="h5-in">
+      <header class="h5-mast">
+        ${firma()}
+        <div class="h5-date"><span>Cuaderno de trama · nº ${diaDelAno(ahora)}</span><span>${fechaLarga(ahora)} · <span class="num">${dos(ahora.getHours())}:${dos(ahora.getMinutes())}</span> · ${running.length} ${running.length === 1 ? 'lanzadera' : 'lanzaderas'} en marcha</span></div>
       </header>
-      <div class="h4-grid">
-        <article class="h4-lead">${lead}
-          <div class="since"><h3>Mientras no mirabas</h3>${ev.map(([tm, txt]) => `<div class="since-r"><span class="num">${esc(tm)}</span><span>${esc(txt)}</span></div>`).join('') || '<p class="muted">Sin novedades desde tu última visita.</p>'}</div>
-        </article>
-        <figure class="h4-plate">
-          <canvas id="h4plate" width="380" height="330" aria-label="Lámina: cada hilo es una sesión de ${esc(focoNombre)}; los nudos son decisiones pendientes"></canvas>
-          <figcaption><b>Lámina I.</b> El telar de ${ahora.getHours() >= 20 || ahora.getHours() < 6 ? 'esta noche' : 'hoy'}. Cada hilo es una sesión; los nudos, lo que espera tu decisión.</figcaption>
-        </figure>
-        <aside class="h4-wait" aria-label="Te esperan">
+      <div class="mh-rule"><span>Trabajo continuo</span><i></i><span>${esc(decisiones(a.length))}</span></div>
+      <div class="h5-grid">
+        <section class="h5-resume" aria-label="Continúa donde lo dejaste">
+          <article class="h4-lead h5-lead">${lead}</article>
+          ${otras.length ? `<div class="h5-also"><h3>O retoma</h3>${otras.map(filaRetoma).join('')}</div>` : ''}
+        </section>
+        <aside class="h4-wait h5-wait" aria-label="Te esperan">
           <h3>Te esperan <span class="num">${a.length}</span></h3>
-          ${Object.entries(a.reduce((m: Record<string, any[]>, x) => ((m[x.proj] = m[x.proj] || []).push(x), m), {})).map(([pn, items]) => `<div class="grp-label">${esc(pn)}</div>${items.map((x) => `<button class="drow" data-act="${x.act}" data-id="${x.id}">${stateShape(x.icon === 'lock' ? 'perm' : x.icon === 'warn' ? 'fail' : x.icon === 'pause' ? 'pause' : x.icon === 'pr' ? 'block' : 'done')}<span class="tx"><b>${esc(x.t)}</b><span>${esc(x.s)}</span></span>${icon('chev')}</button>`).join('')}`).join('') || '<p class="muted">Nada requiere tu intervención.</p>'}
+          ${grupos.map(([pn, items]) => `<div class="grp-label">${esc(pn)}</div>${items.map(itemEspera).join('')}`).join('') || '<p class="h5-calm">Nada requiere tu intervención. El telar sigue solo.</p>'}
+          <p class="h5-since">${icon('clock')}<span><span class="h5-since-k">Mientras no mirabas</span> ${esc(lineaNovedades(H.actividad))}${H.actividad[0] ? ` · <span class="num">${esc(cuando(H.actividad[0].timestampMs))}</span>` : ''}</span>${H.actividad.length ? '<button class="lnk" data-act="go" data-dest="actividad">ver actividad</button>' : ''}</p>
         </aside>
       </div>
-      <div class="h4-cols">
-        <section aria-label="En el telar"><h3>En el telar</h3>
-          ${roots.slice(0, 5).map((r: any) => { const l = hiloLead(r); const st = sessState(l); return `<button class="loom-r" data-act="session" data-id="${r.id}">${medal(l.provider, st === 'run' ? 'run' : null, 22)}<span class="tx"><b>${esc(r.title)}</b><span>${esc(hiloVerb(l))}</span></span>${stateShape(st)}</button>`; }).join('') || '<p class="muted">Ninguna sesión en este proyecto.</p>'}
-        </section>
-        <section aria-label="Proyectos"><h3>Proyectos</h3>
-          ${PROJECTS.concat(S.extraProjects).map((p: any) => `<div class="prow" data-act="openproj" data-id="${p.id}" data-ctx="project" role="button" tabindex="0" aria-label="Abrir ${esc(p.name)}"><span class="pmark">${p.stale ? stateShape('fail') : p.branch ? icon('branch') : icon('folder')}</span><span class="tx"><b>${esc(p.name)}</b><span class="mono">${esc(p.path)}</span></span><span class="ps">${esc(p.state)}<i>${esc(p.last)}</i></span></div>`).join('')}
-          <div class="home-actions"><button class="key" data-act="openfolder">${icon('folder')} Abrir carpeta…</button><button class="key" data-act="clone">${icon('branch')} Clonar…</button></div>
-        </section>
-        <section aria-label="Artefactos"><h3>Artefactos</h3><div class="h4-arts">${ARTIFACTS.slice(0, 3).map((x: any) => window.artCard(x)).join('')}</div>${ARTIFACTS.length ? '' : '<p class="muted">Los planes de trabajo y las capturas de Studio aparecerán aquí.</p>'}</section>
-      </div>
+      <section class="h5-index" aria-label="Proyectos y artefactos">
+        <div class="h5-ix"><h3>Proyectos</h3><div class="h5-chips">${proyectos.map((x: any) => `<span class="h5-chip" data-act="openproj" data-id="${esc(x.id)}" data-ctx="project" role="button" tabindex="0" aria-label="Abrir ${esc(x.name)}" title="${esc(x.path ?? '')}${x.state ? ` · ${esc(x.state)}` : ''}">${x.stale ? stateShape('fail') : x.branch ? icon('branch') : icon('folder')}<b>${esc(x.name)}</b>${x.state && x.state !== 'Al día' && x.state !== 'Sin sesiones' ? `<i>${esc(x.state)}</i>` : ''}</span>`).join('')}<button class="lnk" data-act="openfolder">Abrir carpeta…</button><button class="lnk" data-act="clone">Clonar…</button></div></div>
+        ${ARTIFACTS.length ? `<div class="h5-ix"><h3>Artefactos</h3><div class="h5-chips">${ARTIFACTS.slice(0, 4).map((x: any) => `<button class="h5-chip" data-act="openart" data-id="${esc(x.id)}" data-src="art-${x.id}" aria-label="${esc(x.title)} · ${esc(x.kind)} ${esc(x.ver)}">${icon('file')}<b>${esc(x.title)}</b><i>${esc(x.kind)} · ${esc(x.ver)}</i></button>`).join('')}</div></div>` : ''}
+      </section>
       <footer class="h4-colophon"><span>Compuesto en grafito sobre papel mineral</span><i></i><span>${plural(PROJECTS.length, 'proyecto', 'proyectos')} · ${plural(M.catalogo.length, 'sesión', 'sesiones')}</span></footer>
     </div>
   </div>`;
 }
-
-// Lámina I: el dibujo del Artifact con las sesiones del proyecto en foco.
-function drawPlate() {
-  const { isDark, rng, sessState } = window;
-  const c = document.querySelector<HTMLCanvasElement>('#h4plate'); if (!c) return;
-  const sid = sesionPrincipal();
-  const foco = (sid ? S.sessions[sid]?.project : null) ?? S.project ?? PROJECTS[0]?.id;
-  const nombre = foco ? nombreProyecto(foco) : '';
-  const dpr = Math.min(2, devicePixelRatio || 1), w = 380, h = 330;
-  c.width = w * dpr; c.height = h * dpr; c.style.width = '100%'; c.style.aspectRatio = `${w}/${h}`;
-  const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const dark = isDark(); const ink = dark ? '238,234,228' : '34,33,31'; const paper = dark ? '#26272a' : '#F6F3EE';
-  g.fillStyle = paper; g.fillRect(0, 0, w, h);
-  g.lineWidth = .55;
-  for (let k = -h; k < w; k += 3.2) { const d = (k + h) / (w + h); if (d < .42) continue;
-    g.strokeStyle = `rgba(${ink},${Math.min(.22, (d - .42) * .5)})`; g.beginPath(); g.moveTo(k, h); g.lineTo(k + h, 0); g.stroke(); }
-  g.strokeStyle = `rgba(${ink},.7)`; g.lineWidth = 1.2; g.strokeRect(22, 30, w - 44, h - 70);
-  g.lineWidth = 3; g.beginPath(); g.moveTo(14, 30); g.lineTo(w - 14, 30); g.moveTo(14, h - 40); g.lineTo(w - 14, h - 40); g.stroke();
-  g.lineWidth = .6; for (let x = 30; x < w - 26; x += 8) { g.strokeStyle = `rgba(${ink},.32)`; g.beginPath(); g.moveTo(x, 30); g.lineTo(x, h - 40); g.stroke(); }
-  const ses = Object.values(S.sessions as Record<string, any>).filter((s) => s.project === foco && !S.archived[s.id] && s.kind !== 'pm');
-  const knots: [number, number][] = []; const r = rng(31);
-  ses.forEach((s: any, i: number) => { const st = sessState(s); const y0 = 52 + i * ((h - 110) / Math.max(1, ses.length - 1)); const amp = 5 + r() * 9; const ph = r() * 6;
-    const f = (x: number) => y0 + Math.sin(x * .035 + ph) * amp;
-    const run = st === 'run', wait = st === 'perm';
-    const end = run ? w * 0.55 + r() * w * .3 : (st === 'idle' || st === 'done') ? w - 26 : w * 0.4 + r() * w * .4;
-    for (let x0 = 26; x0 < end; x0 += 8) { const over = ((x0 / 8 | 0) + i) % 2 === 0; if (!over) { g.strokeStyle = `rgba(${ink},.42)`; }
-      g.beginPath(); for (let x = x0; x <= Math.min(x0 + 8, end); x += 2) { if (x === x0) g.moveTo(x, f(x)); else g.lineTo(x, f(x)); }
-      g.strokeStyle = `rgba(0,0,0,${dark ? .5 : .12})`; g.lineWidth = run ? 3.2 : 2.2; g.save(); g.translate(.6, 1.2); g.stroke(); g.restore();
-      g.strokeStyle = `rgba(${ink},${over ? (run ? .95 : .72) : .42})`; g.lineWidth = run ? 2.4 : 1.6; g.stroke(); }
-    if (run) { const x = end, y = f(end); g.fillStyle = `rgba(${ink},.9)`; g.beginPath(); g.ellipse(x + 9, y, 11, 3.4, 0, 0, 6.283); g.fill(); g.fillStyle = paper; g.beginPath(); g.ellipse(x + 9, y, 5, 1.2, 0, 0, 6.283); g.fill(); }
-    if (wait) knots.push([end, f(end)]);
-    if (st === 'pause' || st === 'block') { g.strokeStyle = `rgba(${ink},.8)`; g.lineWidth = 1.2; g.beginPath(); g.moveTo(end + 4, f(end) - 5); g.lineTo(end + 10, f(end) + 5); g.stroke(); }
-  });
-  knots.forEach(([x, y]) => { g.fillStyle = `rgba(${ink},1)`; g.beginPath(); g.arc(x, y, 4.2, 0, 6.283); g.fill(); g.strokeStyle = `rgba(${ink},.8)`; g.lineWidth = .8; g.beginPath(); g.arc(x, y, 8, 0, 6.283); g.stroke(); });
-  for (let y = 36; y < 120; y += 6) for (let x = 28; x < 150; x += 6) { const d = Math.hypot(x - 28, y - 36) / 140; if (d > 1) continue; g.fillStyle = dark ? `rgba(255,252,245,${.10 * (1 - d)})` : `rgba(255,255,255,${.7 * (1 - d)})`; g.beginPath(); g.arc(x, y, 2.4 * (1 - d), 0, 6.283); g.fill(); }
-  g.fillStyle = `rgba(${ink},.75)`; g.font = 'italic 11px "Instrument Serif", Georgia, serif'; g.fillText(`fig. 1 — telar de ${nombre || base(rutaFoco(foco))}`, 24, h - 18);
-  g.textAlign = 'right'; g.fillText(`${ses.length} pasadas · ${knots.length} ${knots.length === 1 ? 'nudo' : 'nudos'}`, w - 24, h - 18);
-}
-const rutaFoco = (pid: string | null | undefined) => (pid ? (PROJECTS.find((p) => p.id === pid)?.ruta ?? '') : '');

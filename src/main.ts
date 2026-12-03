@@ -27,6 +27,7 @@ import { montarEnlaces } from './puente/enlaces';
 import { montarExtras } from './puente/extras';
 import { montarSalud } from './puente/salud';
 import { montarArtefactos } from './puente/artefactos';
+import { montarSesiones } from './puente/sesiones';
 import { montarMovimiento } from './puente/movimiento';
 
 const html = document.documentElement;
@@ -58,6 +59,7 @@ async function arrancar() {
   montarExtras(plataforma, nativo);
   montarSalud();
   montarArtefactos();
+  montarSesiones();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

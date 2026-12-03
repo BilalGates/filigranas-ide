@@ -233,7 +233,9 @@ export function montarExtras(plataforma: string, nativo: boolean) {
       { l: 'Capacidades…', i: 'shield', disabled: numSesion(id) == null, why: numSesion(id) == null ? 'El Project Manager no carga extensiones' : '', fn: () => { void capacidades(id); } },
       { l: 'Copiar referencia', i: 'copy', fn: () => window.copyText(`session://${PROJECTS.find((p: any) => p.id === s.project)?.name ?? ''}/${id}`) },
       { sep: true },
-      { l: 'Archivar', i: 'archive', d: 'Oculta de la lista. El historial se conserva.', fn: () => window.archiveSession(id) },
+      window.sessionArchived?.(id)
+        ? { l: 'Devolver a la lista', i: 'archive', d: 'Se archivó al entregarse. Vuelve a la lista activa.', fn: () => window.restoreSession(id) }
+        : { l: 'Archivar', i: 'archive', d: 'Oculta de la lista. El historial se conserva.', fn: () => window.archiveSession(id) },
       { l: 'Eliminar historial…', i: 'trash', danger: true, fn: () => borrarHistorial(id) },
     ];
     if (s.kind === 'pm') items.splice(1, 1);

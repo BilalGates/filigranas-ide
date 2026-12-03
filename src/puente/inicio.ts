@@ -94,7 +94,7 @@ function atencion() {
       const t = p?.verb ? `${quien} solicita ${p.verb}` : ps.length > 1 ? `${quien} espera ${ps.length} permisos` : `${quien} espera tu permiso`;
       a.push({ proj, icon: 'lock', t, s: s.title, act: 'session', id: s.id });
       vistas.add(s.id);
-    } else if (st === 'pause' && s.paused) {
+    } else if (st === 'pause' && s.paused && !window.sessionArchived?.(s.id)) {
       a.push({ proj, icon: 'pause', t: `${s.title} · pausada`, s: s.paused, act: 'session', id: s.id });
     }
   }

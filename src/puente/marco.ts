@@ -13,6 +13,7 @@ export function montarMarco(plataforma: string) {
   const html = document.documentElement;
   html.dataset.native = 'true';
   S.zoomed = true;
+  if (S.mx) S.mx.frame = false;
 
   ACT.wmin = () => void win.minimize();
   ACT.wzoom = () => void win.toggleMaximize();

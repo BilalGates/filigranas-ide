@@ -9,6 +9,9 @@
  * Es decorativo: nunca intercepta las acciones de la ventana nativa. */
 html[data-native] #desk { pointer-events: none; }
 
+/* El orillo decorativo del borde exterior de la ventana se retira por petición del usuario. */
+html[data-native] #selvage { display: none !important; }
+
 /*
  * macOS: el semáforo es el nativo. Se conserva el hueco del dibujado y se
  * ensancha hasta cubrir el grupo nativo según la norma del semáforo

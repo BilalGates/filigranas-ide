@@ -1069,6 +1069,8 @@ const mockStashes: { name: string; subject: string }[] = [{ name: 'stash@{0}', s
 // Respuesta de ejemplo de una sesión de Claude Code, con los mensajes que
 // emite `claude -p --output-format stream-json`.
 async function demoSession(id: number) {
+  const session = mockSessions.find((s) => s.id === id);
+  if (session) session.status = 'trabajando';
   const ev = (msg: object) => emit('session', { id, msg });
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   await ev({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' });
@@ -1080,17 +1082,20 @@ async function demoSession(id: number) {
   const path = `${ROOT}/bitacola/src/lib/autonomy.ts`;
   await ev({ type: 'assistant', message: { id: `m${n}`, content: [{ type: 'text', text: 'Voy a añadir el caso de política deshabilitada.' }, { type: 'tool_use', id: `t${n}`, name: 'Edit', input: { file_path: path } }] } });
   const decision = await new Promise<string>((resolve) => {
+    if (session) session.status = 'esperando';
     sessionAnswers.set(`r${n}`, resolve);
     void ev({ type: 'control_request', request_id: `r${n}`, request: { subtype: 'can_use_tool', tool_name: 'Edit', input: { file_path: path }, tool_use_id: `t${n}` } });
   });
   sessionAnswers.delete(`r${n}`);
   const ok = decision !== 'decline';
+  if (session) session.status = 'trabajando';
   await ev({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `t${n}`, is_error: !ok, content: ok ? 'ok' : 'rechazado' }] } });
   await ev({ type: 'assistant', message: { id: `m${n}b`, content: [{ type: 'text', text: ok ? 'Hecho: la validación rechaza clientes sin política.' : 'Entendido, no toco el archivo.' }] } });
   await ev({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: {
     five_hour: { utilization: 0.31, resetsAt: Date.now() / 1000 + 9000 },
     seven_day: { utilization: 0.58, resetsAt: Date.now() / 1000 + 450000 },
   } } });
+  if (session) session.status = 'terminada';
   await ev({ type: 'result', subtype: 'success', is_error: false, result: '', modelUsage: { 'claude-opus-5-5': { inputTokens: 1200, cacheCreationInputTokens: 9000, cacheReadInputTokens: 64000, outputTokens: 3100 } } });
 }
 

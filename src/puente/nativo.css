@@ -65,3 +65,8 @@ html[data-cargando] #app { visibility: hidden; }
 /* Los controles no participan en la selección de los mensajes. */
 .composer-zone,.status,.tray,.tray-strip,.rail,.explorer,.menu { user-select: none; -webkit-user-select: none; }
 .composer-zone textarea,.composer-zone input,.menu input,.explorer input { user-select: text; -webkit-user-select: text; }
+
+/* Cuenta de GitHub en la cabecera: avatar redondo del tamaño de un icono. */
+.titlebar .gh-account { padding: 0 4px; }
+.gh-avatar { width: 20px; height: 20px; border-radius: 50%; display: block; flex: none; object-fit: cover; box-shadow: 0 0 0 1px var(--hair); background: var(--selected); }
+.mi .gh-avatar { width: 24px; height: 24px; }

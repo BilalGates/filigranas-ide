@@ -182,9 +182,114 @@ pub(crate) async fn github_login_open(app: AppHandle) -> CmdResult<()> {
     }).await.map_err(err)?
 }
 
+/// Cuenta activa de GitHub CLI, para el avatar de la cabecera.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Account {
+    login: String,
+    name: Option<String>,
+    avatar_url: String,
+    profile_url: String,
+}
+
+fn valid_login(login: &str) -> bool {
+    !login.is_empty() && login.len() <= 100 && !login.starts_with('-') && login.bytes().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+}
+
+impl Account {
+    fn new(login: &str) -> Self {
+        Self {
+            login: login.to_owned(),
+            name: None,
+            avatar_url: format!("https://avatars.githubusercontent.com/{login}?s=64"),
+            profile_url: format!("https://github.com/{login}"),
+        }
+    }
+}
+
+/// Fila `login\tnombre\tavatar` de `gh api user`. El avatar solo se acepta
+/// del dominio de avatares de GitHub, el único que permite la CSP.
+fn parse_user(line: &str, login: &str) -> Account {
+    let mut account = Account::new(login);
+    let mut fields = line.trim_end_matches(['\r', '\n']).split('\t');
+    if fields.next() != Some(login) {
+        return account;
+    }
+    account.name = fields.next().map(str::trim).filter(|n| !n.is_empty()).map(|n| n.chars().take(80).collect());
+    if let Some(url) = fields.next().map(str::trim).filter(|u| u.starts_with("https://avatars.githubusercontent.com/")) {
+        account.avatar_url = url.to_owned();
+    }
+    account
+}
+
+/// Salida de `gh auth status` si hay una cuenta activa de github.com.
+fn active_status() -> Option<String> {
+    match crate::tools::run_for("gh", &["auth", "status", "--hostname", "github.com", "--active"], Duration::from_secs(15)) {
+        Some((true, text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// Si GitHub CLI tiene una sesión válida en github.com, sin depender del repositorio.
+pub(crate) fn authenticated() -> bool {
+    active_status().is_some()
+}
+
+#[tauri::command]
+pub(crate) async fn github_account() -> CmdResult<Option<Account>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(text) = active_status() else { return Ok(None) };
+        let Some(login) = crate::tools::github_account(&text).filter(|l| valid_login(l)) else { return Ok(None) };
+        // Sin red, el perfil se queda con el avatar público del usuario.
+        let user = crate::tools::run_for("gh", &["api", "user", "--jq", r#"[.login, (.name // ""), .avatar_url] | @tsv"#], Duration::from_secs(15));
+        Ok(Some(match user {
+            Some((true, text)) => parse_user(text.lines().next().unwrap_or(""), &login),
+            _ => Account::new(&login),
+        }))
+    }).await.map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn github_profile_open(login: String) -> CmdResult<()> {
+    if !valid_login(&login) {
+        return Err("cuenta de GitHub no válida".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || crate::pr::open_browser(&format!("https://github.com/{login}"))).await.map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) async fn github_logout(login: String) -> CmdResult<()> {
+    if !valid_login(&login) {
+        return Err("cuenta de GitHub no válida".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        match crate::tools::run_for("gh", &["auth", "logout", "--hostname", "github.com", "--user", &login], Duration::from_secs(20)) {
+            Some((true, _)) => Ok(()),
+            Some((false, text)) => Err(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("GitHub CLI no cerró la sesión").chars().take(200).collect()),
+            None => Err("no se pudo abrir GitHub CLI".into()),
+        }
+    }).await.map_err(err)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_profile_of_the_active_account() {
+        let account = parse_user("morent1\tMarc M\thttps://avatars.githubusercontent.com/u/1?v=4\n", "morent1");
+        assert_eq!(account.name.as_deref(), Some("Marc M"));
+        assert_eq!(account.avatar_url, "https://avatars.githubusercontent.com/u/1?v=4");
+        assert_eq!(account.profile_url, "https://github.com/morent1");
+        // Otra cuenta, un avatar fuera de la CSP o una salida vacía: avatar público.
+        assert_eq!(parse_user("otro\t\thttps://avatars.githubusercontent.com/u/2", "morent1"), Account::new("morent1"));
+        let foreign = parse_user("morent1\t\thttps://example.com/a.png", "morent1");
+        assert_eq!(foreign.avatar_url, "https://avatars.githubusercontent.com/morent1?s=64");
+        assert_eq!(foreign.name, None);
+        assert_eq!(parse_user("", "morent1"), Account::new("morent1"));
+        assert!(valid_login("morent1") && valid_login("a-b_c"));
+        assert!(!valid_login("") && !valid_login("a b") && !valid_login("a/b") && !valid_login("--hostname"));
+    }
 
     #[test]
     fn returns_only_the_oauth_code() {

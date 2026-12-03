@@ -768,7 +768,12 @@ export const githubLogin = {
   status: () => invoke<GithubLoginStatus | null>('github_login_status'),
   cancel: () => invoke<void>('github_login_cancel'),
   open: () => invoke<void>('github_login_open'),
+  /** Cuenta activa de GitHub CLI; `null` si no hay sesión. */
+  account: () => invoke<GithubAccount | null>('github_account'),
+  logout: (login: string) => invoke<void>('github_logout', { login }),
+  profile: (login: string) => invoke<void>('github_profile_open', { login }),
 };
+export type GithubAccount = { login: string; name: string | null; avatarUrl: string; profileUrl: string };
 
 export type HealthFinding = {
   fingerprint: string; path: string | null; line: number | null; rule: string; title: string | null; severity: string;

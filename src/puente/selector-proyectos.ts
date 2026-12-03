@@ -10,10 +10,11 @@ export function montarSelectorProyectos() {
   dialog.setAttribute('role', 'dialog');
   dialog.setAttribute('aria-labelledby', 'project-picker-title');
   dialog.innerHTML = `
+    <span class="pp-notch" aria-hidden="true"></span>
     <header class="pp-head">
-      <div class="pp-heading"><div><p class="pp-kicker">Espacio de trabajo</p><h2 id="project-picker-title">Proyectos</h2></div><button class="ib pp-close" aria-label="Cerrar selector">${icon('x')}</button></div>
+      <div class="pp-heading"><h2 id="project-picker-title">Proyectos</h2><span class="pp-count" role="status" aria-live="polite"></span><button class="ib pp-close" aria-label="Cerrar selector">${icon('x')}</button></div>
       <label class="pp-search">${icon('search')}<input id="project-picker-query" type="search" placeholder="Buscar proyecto, grupo o ruta…" aria-label="Buscar proyecto, grupo o ruta" aria-controls="project-picker-results" autocomplete="off" spellcheck="false" /></label>
-      <div class="pp-guide"><span>↑ ↓ recorrer · Intro abrir · Esc cerrar</span><span class="pp-count" role="status" aria-live="polite"></span></div>
+      <div class="pp-guide">↑ ↓ recorrer · Intro abrir · Esc cerrar</div>
     </header>
     <div id="project-picker-results" class="pp-results" aria-label="Proyectos disponibles"></div>
     <div class="pp-path">${icon('folder')}<span></span></div>
@@ -27,7 +28,7 @@ export function montarSelectorProyectos() {
   let candidate: string | null = null;
   let signature = '';
   let composing = false;
-  let anchor = { left: 12, bottom: 48 };
+  let anchor = { left: 12, bottom: 48, center: 32 };
 
   const projects = (): PickerProject[] => PROJECTS.concat(S.extraProjects ?? []).map(p => ({
     id: p.id, name: p.name, path: p.path ?? p.ruta ?? '', group: p.group,
@@ -35,12 +36,13 @@ export function montarSelectorProyectos() {
   const trigger = () => document.querySelector<HTMLElement>('[data-act="projmenu"]');
   function position() {
     const rect = trigger()?.getBoundingClientRect();
-    if (rect?.width) anchor = { left: rect.left, bottom: rect.bottom };
+    if (rect?.width) anchor = { left: rect.left, bottom: rect.bottom, center: rect.left + rect.width / 2 };
     const width = Math.min(640, window.innerWidth - 24);
     const left = Math.max(12, Math.min(anchor.left, window.innerWidth - width - 12));
     const top = Math.max(8, Math.min(anchor.bottom + 8, window.innerHeight - 200));
     dialog.style.setProperty('--pp-left', `${left}px`);
     dialog.style.setProperty('--pp-top', `${top}px`);
+    dialog.style.setProperty('--pp-anchor-x', `${Math.max(18, Math.min(anchor.center - left, width - 18))}px`);
     dialog.style.setProperty('--pp-height', `${Math.max(120, window.innerHeight - top - 12)}px`);
   }
   const syncTrigger = () => {

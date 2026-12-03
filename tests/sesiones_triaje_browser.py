@@ -70,14 +70,11 @@ with sync_playwright() as p:
     captura(page, '03-archivadas-desplegado.png')
 
     # El estado plegado se recuerda al volver a abrir la app (otra pestaña, mismo almacenamiento).
-    # Los errores del arranque con la última vista en Workbench son previos a este cambio
-    # (renderTray antes de cargar los proyectos); aquí solo cuentan los posteriores.
     page.close()
     page = ctx.new_page()
     page.on('pageerror', lambda e: errors.append(str(e) + ' ' + (e.stack or '')))
     page.goto(URL)
     page.wait_for_function("typeof S !== 'undefined' && !!S.sessions.c901 && document.documentElement.dataset.cargando === undefined", timeout=30000)
-    errors.clear()
     page.evaluate("window.openProject(S.sessions.c901.project)")
     page.wait_for_selector('.ses-lista')
     assert page.locator('[data-act=sesgrupo][data-g=trabajando]').get_attribute('aria-expanded') == 'true'

@@ -37,6 +37,8 @@ html.dataset.platform = plataforma;
 const nativo = isTauri();
 
 async function arrancar() {
+  // Los montajes también pueden pedir un pintado antes de cargar el catálogo.
+  html.dataset.cargando = 'true';
   instalarCiclo();
   montarMarco(plataforma);
   montarMovimiento();

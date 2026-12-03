@@ -17,6 +17,7 @@ export function instalarCiclo() {
   instalado = true;
   const pintar: (...a: unknown[]) => unknown = window.render;
   window.render = function render(this: unknown, ...args: unknown[]) {
+    if (document.documentElement.dataset.cargando !== undefined) return;
     for (const f of antes) f();
     const r = pintar.apply(this, args);
     for (const f of despues) f();

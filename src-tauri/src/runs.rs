@@ -334,6 +334,7 @@ pub fn usage(conn: &Connection, run: i64, values: Usage) -> rusqlite::Result<()>
 pub struct Quota {
     short: Option<(f64, i64)>,
     long: Option<(f64, i64)>,
+    blocked: bool,
 }
 
 fn window(value: &Value, key: &str, minutes: Option<i64>, scale: f64) -> Option<(f64, i64)> {
@@ -344,18 +345,31 @@ fn window(value: &Value, key: &str, minutes: Option<i64>, scale: f64) -> Option<
 
 impl Quota {
     pub fn exhausted(&self) -> bool {
-        self.short.is_some_and(|(p, _)| p >= 99.5) || self.long.is_some_and(|(p, _)| p >= 99.5)
+        self.blocked || self.short.is_some_and(|(p, _)| p >= 99.5) || self.long.is_some_and(|(p, _)| p >= 99.5)
     }
 
     pub fn codex(limits: &Value) -> Self {
+        let blocked = limits["ordinaryUsageAllowed"] == Value::Bool(false)
+            || limits["spendControlReached"] == Value::Bool(true)
+            || limits["rateLimitReachedType"].as_str().is_some_and(|s| !s.is_empty());
         Self { short: window(&limits["primary"], "usedPercent", None, 1.0),
-            long: window(&limits["secondary"], "usedPercent", None, 1.0) }
+            long: window(&limits["secondary"], "usedPercent", None, 1.0),
+            blocked }
     }
 
     pub fn claude(limits: &Value) -> Self {
         let windows = &limits["unifiedWindows"];
-        Self { short: window(&windows["five_hour"], "utilization", Some(300), 100.0),
-            long: window(&windows["seven_day"], "utilization", Some(10080), 100.0) }
+        let own = limits["rateLimitType"].as_str();
+        let rejected = limits["status"] == "rejected";
+        let mut short = window(&windows["five_hour"], "utilization", Some(300), 100.0);
+        if short.is_none() && own == Some("five_hour") {
+            short = window(limits, "utilization", Some(300), 100.0).or_else(|| rejected.then_some((100.0, 300)));
+        }
+        let mut long = window(&windows["seven_day"], "utilization", Some(10080), 100.0);
+        if long.is_none() && own == Some("seven_day") {
+            long = window(limits, "utilization", Some(10080), 100.0).or_else(|| rejected.then_some((100.0, 10080)));
+        }
+        Self { short, long, blocked: rejected }
     }
 }
 
@@ -801,7 +815,10 @@ mod tests {
         let acp = Usage::acp(&json!({"used": 100, "size": 1000}));
         assert_eq!((acp.context, acp.input, acp.cost), (Some(100), None, None));
         assert_eq!(Quota::codex(&json!({"primary":{"usedPercent":0,"windowDurationMins":300}})).short, Some((0.0, 300)));
+        assert!(Quota::codex(&json!({"ordinaryUsageAllowed":false,"primary":null,"secondary":null})).exhausted());
         assert_eq!(Quota::claude(&json!({"unifiedWindows":{"seven_day":{"utilization":0.25}}})).long, Some((25.0, 10080)));
+        assert_eq!(Quota::claude(&json!({"rateLimitType":"five_hour","utilization":0.87})).short, Some((87.0, 300)));
+        assert!(Quota::claude(&json!({"rateLimitType":"five_hour","status":"rejected"})).exhausted());
         assert_eq!(Quota::claude(&Value::Null).long, None);
     }
 }

@@ -12,14 +12,25 @@ export const alPintar = (f: () => void) => { antes.push(f); };
 export const trasPintar = (f: () => void) => { despues.push(f); };
 
 let instalado = false;
+let pintando = false;
 export function instalarCiclo() {
   if (instalado) return;
   instalado = true;
+  // Sustituir el DOM no es una salida voluntaria del campo de renombrado.
+  document.addEventListener('focusout', (event) => {
+    if (pintando && (event.target as HTMLElement)?.id === 'rename-in') event.stopImmediatePropagation();
+  }, true);
   const pintar: (...a: unknown[]) => unknown = window.render;
   window.render = function render(this: unknown, ...args: unknown[]) {
     if (document.documentElement.dataset.cargando !== undefined) return;
     for (const f of antes) f();
-    const r = pintar.apply(this, args);
+    const nombre = document.querySelector<HTMLInputElement>('#rename-in')?.value;
+    let r: unknown;
+    pintando = true;
+    try { r = pintar.apply(this, args); }
+    finally { pintando = false; }
+    const campo = document.querySelector<HTMLInputElement>('#rename-in');
+    if (nombre !== undefined && campo) campo.value = nombre;
     for (const f of despues) f();
     return r;
   };

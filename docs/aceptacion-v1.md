@@ -164,6 +164,10 @@ En el repaso previo (2026-11-19, `b8c49a0`) se ejecutaron en macOS cuatro prueba
 - **Pendiente.** Comprobación visual en ventana nativa e instalación de esta versión; las medidas del semáforo se mantienen.
 
 
+- **3 de diciembre de 2026, Windows 11.** El avatar de la cabecera no existía en el código. Ahora aparece a la derecha de Atención, con la cuenta activa de `gh auth status`, nombre y avatar de `gh api user`. El menú abre el perfil o cierra la sesión con confirmación (`gh auth logout --user`). Sin cuenta, un icono de persona lleva a **Conectar GitHub…**. Ajustes muestra la cuenta conectada.
+- **Causa del inicio de sesión que «no funcionaba».** El panel de PR mostraba «GitHub sin conectar» ante cualquier fallo: sin `origin`, con un remoto ajeno a github.com o con un error de la consulta. Iniciar sesión no lo cambiaba. Ahora la sesión se comprueba con `gh auth status` y el panel muestra el motivo real. Solo cuentan como desconexión los errores de sesión de `gh`.
+- **Comprobado.** Recorrido en modo desarrollo con WebView2. Con la sesión real se vieron el avatar, su menú y la fila de Ajustes. Con `GH_CONFIG_DIR` vacío se vieron el estado desconectado y el código de dispositivo. La autorización en el navegador queda pendiente: requiere al usuario.
+
 ## Sesión de trabajo compartida y PR hacia main
 
 20 de noviembre de 2026 · árbol de trabajo de macOS, con otros cambios concurrentes del proyecto.

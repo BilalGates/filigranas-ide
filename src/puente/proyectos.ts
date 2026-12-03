@@ -1,4 +1,5 @@
 import { montarRamas } from './ramas';
+import { montarSelectorProyectos } from './selector-proyectos';
 // Menú de proyecto y acciones de carpeta con el núcleo. Las entradas y su
 // orden son las del Artifact; cambian los efectos.
 import { api } from '../ipc';
@@ -43,6 +44,7 @@ export function montarProyectos() {
   // Abrir carpeta: añade al espacio de trabajo una carpeta elegida en el sistema.
   ACT.openfolder = () => { void abrirCarpeta(); };
   ACT.clone = () => toast('Clonar desde GitHub llega con la conexión de GitHub');
+  montarSelectorProyectos();
 }
 
 function organizarGrupos() {

@@ -2,6 +2,8 @@
 
 Prototipos de diseño autónomos, sin conexión con Filigranas ni acceso al disco. Abrir cualquier HTML directamente; incluye CSS, JavaScript, fuente y SVG. No se ha modificado la aplicación.
 
+**Decisión posterior:** el usuario eligió 03 y pidió implementarla anclada al botón de proyectos. Véase [implementación y verificación](../selector-proyectos-implementacion.md). Los cuatro HTML de esta carpeta conservan las propuestas originales.
+
 | Alternativa | Estructura e interacción | Compromiso |
 | --- | --- | --- |
 | [01 · Menú compacto](01-menu-compacto.html) | Popover anclado, lista agrupada y acciones al pie. Todos los grupos presentes. | Conserva el gesto actual; una colección grande requiere desplazamiento vertical. |

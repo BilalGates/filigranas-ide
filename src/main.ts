@@ -5,6 +5,7 @@
 import './contraluz/host.css';
 import './contraluz/contraluz.css';
 import './puente/nativo.css';
+import './puente/proveedores-logos.css';
 import { isTauri } from '@tauri-apps/api/core';
 import { instalarCiclo } from './puente/ciclo';
 import { montarMarco } from './puente/marco';

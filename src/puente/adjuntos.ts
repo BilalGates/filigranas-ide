@@ -1,8 +1,8 @@
 // Archivos reales del compositor, conservados en el borrador de cada sesión.
 import type { ChatAttachment } from '../ipc';
-import { trasPintar } from './ciclo.ts';
+import { adjuntarFicha } from './compositor.ts';
 
-export type ArchivoAdjunto = { label: string; icon: string; attachment: ChatAttachment; bytes: number; preview?: string };
+export type ArchivoAdjunto = { label: string; icon: string; kind: 'image' | 'file'; attachment: ChatAttachment; bytes: number; preview?: string };
 const MAX_COUNT = 8, MAX_FILE = 10 * 1024 * 1024, MAX_TOTAL = 20 * 1024 * 1024;
 
 export function validarAdjuntos(actuales: { bytes?: number; attachment?: unknown }[], archivos: { name: string; size: number; type: string }[]) {
@@ -23,7 +23,8 @@ export function leerAdjunto(file: File): Promise<ArchivoAdjunto> {
     reader.onabort = () => reject(new Error(`Se canceló la lectura de «${file.name}».`));
     reader.onload = () => {
       const url = String(reader.result), data = url.slice(url.indexOf(',') + 1);
-      resolve({ label: file.name, icon: 'file', bytes: file.size, attachment: { kind: 'file', name: file.name, data }, preview: file.type.startsWith('image/') ? url : undefined });
+      const imagen = file.type.startsWith('image/');
+      resolve({ label: file.name, icon: 'file', kind: imagen ? 'image' : 'file', bytes: file.size, attachment: { kind: 'file', name: file.name, data }, preview: imagen ? url : undefined });
     };
     reader.readAsDataURL(file);
   });
@@ -40,10 +41,10 @@ export function montarAdjuntos() {
       // El usuario puede cambiar de conversación mientras se leen los archivos.
       if (!S.sessions[sid]) return;
       validarAdjuntos(S.chipsBy[sid] ?? [], archivos);
-      S.chipsBy[sid] = [...(S.chipsBy[sid] ?? []), ...nuevos];
-      S.sugg[sid] = null;
-      if (S.session === sid) S._focus = '#composer';
+      // Cada archivo deja su token en el cursor, uno tras otro.
+      for (const ficha of nuevos) adjuntarFicha(sid, ficha, undefined, false);
       render();
+      (S.chipsBy[sid] ?? []).forEach((c: { isNew?: boolean }) => { c.isNew = false; });
     }).catch((err) => toast(String(err instanceof Error ? err.message : err)));
   };
   const elegir = () => {
@@ -70,13 +71,5 @@ export function montarAdjuntos() {
     const files = Array.from(ev.clipboardData?.files ?? []);
     if (!files.length) return;
     ev.preventDefault(); agregar(S.session, files);
-  });
-  trasPintar(() => {
-    const chips = S.chipsBy[S.session] ?? [];
-    document.querySelectorAll('#composer-box .chip').forEach((el, i) => {
-      const c = chips[i]; if (!c?.preview || el.querySelector('img')) return;
-      const img = document.createElement('img'); img.src = c.preview; img.alt = c.label; img.className = 'attachment-preview';
-      el.querySelector('svg')?.remove(); el.prepend(img);
-    });
   });
 }

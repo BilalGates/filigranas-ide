@@ -425,8 +425,23 @@ pub fn task_parallel_limit(state: State<AppState>, project: String, limit: Optio
     parallel_limit(&conn, &project).map_err(err)
 }
 
+/// Ventana en la que se agrupan los avisos de cambio de tareas.
+const CHANGED_WINDOW: std::time::Duration = std::time::Duration::from_millis(250);
+static CHANGED_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Avisa a la interfaz de que tareas y turnos cambiaron. Cada aviso relanza en ella
+/// varias consultas (inicio con Git de todos los proyectos, flujo y artefactos), y con
+/// varios agentes trabajando llegan decenas por segundo (cada herramienta aprobada
+/// registra su fase). Se agrupan en un solo aviso por ventana para no saturarla.
 pub fn changed(app: &AppHandle) {
-    let _ = app.emit("tasks-changed", ());
+    use std::sync::atomic::Ordering;
+    if CHANGED_PENDING.swap(true, Ordering::SeqCst) { return; }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(CHANGED_WINDOW);
+        CHANGED_PENDING.store(false, Ordering::SeqCst);
+        let _ = app.emit("tasks-changed", ());
+    });
 }
 
 #[tauri::command]

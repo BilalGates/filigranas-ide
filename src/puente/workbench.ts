@@ -4,7 +4,7 @@ import { userMessageParts } from '../chatAttachments';
 // las tarjetas de permiso son los del Artifact; aquí solo se les dan datos
 // reales (S.threads, S.streams, S.perms) y se sustituyen las acciones
 // simuladas (send, stopStream, permallow…) por órdenes al núcleo.
-import type { CItem, Decision } from '../ipc';
+import type { ChatAttachment, CItem, Decision } from '../ipc';
 import { chats, sessions as sesionesApi } from '../ipc';
 import { Conversacion, type Pendiente } from '../nucleo/conversacion';
 import { Coordinador } from '../nucleo/coordinador';
@@ -14,6 +14,8 @@ import { fijarTocados } from './herramientas';
 import { alPintar, pintarPronto, trasPintar } from './ciclo';
 import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, sesionCore } from './modelo';
 import { montarAdjuntos } from './adjuntos';
+import { montarCompositor } from './compositor';
+import { composeOutgoing } from '../composerRefs';
 
 type Charla = Conversacion | Coordinador;
 const convs = new Map<string, Charla>();
@@ -205,15 +207,13 @@ async function crearReal(sid: string): Promise<string | null> {
 
 const ESFUERZO: Record<string, string> = { Bajo: 'low', Medio: 'medium', Alto: 'high', Máximo: 'max' };
 
-/** Las referencias del compositor (archivos, selecciones, hunks) viajan en el mensaje. */
-function conReferencias(texto: string, chips: any[]): string {
-  if (!chips.length) return texto;
-  const lineas = chips.map((c) => {
-    const ref = c.full ?? c.label;
-    return c.sel ? `- ${ref}:\n\n\`\`\`\n${c.sel}\n\`\`\`` : `- ${ref}`;
-  });
-  return `${texto}\n\nReferencias:\n${lineas.join('\n')}`;
+/** Las referencias del compositor (adjuntos, archivos, selecciones, citas) viajan en el mensaje, cada una en su sitio. */
+function conReferencias(escrito: string, chips: any[]): { text: string; attachments: ChatAttachment[] } {
+  return composeOutgoing(escrito, chips);
 }
+
+/** Sesiones con un envío en curso hasta entregarlo a la conversación: Intro repetido no duplica. */
+const enviando = new Set<string>();
 
 /** Archivos que ha leído o modificado una sesión, según su conversación. */
 function archivosTocados(sid: string) {
@@ -289,6 +289,7 @@ async function cambiarTipo(id: string, kind: 'pm' | 'direct') {
 }
 
 export function montarWorkbench() {
+  montarCompositor();
   montarAdjuntos();
   window.sessionKindMenu = (id: string, el: HTMLElement | null) => {
     const s = S.sessions[id]; if (!s) return;
@@ -344,14 +345,18 @@ export function montarWorkbench() {
         return;
       }
     }
+    if (enviando.has(sid)) return;
     const chips = [...(S.chipsBy[sid] ?? [])];
-    const adjuntos = chips.flatMap((c) => c.attachment ? [c.attachment] : []);
-    if (!escrito && !adjuntos.length) return;
-    const texto = conReferencias(escrito, chips.filter((c) => !c.attachment));
+    const { text: texto, attachments: adjuntos } = conReferencias(escrito, chips);
+    if (!texto && !adjuntos.length) return;
+    enviando.add(sid);
     S.drafts[sid] = ''; S.chipsBy[sid] = []; S.sugg[sid] = null; S.improve[sid] = null; S.sendErr[sid] = false;
     S.scroll['thread-' + sid] = 1e9; (S.tail = S.tail || {})[sid] = true;
     EGG.sends[sid] = (EGG.sends[sid] || 0) + 1;
     if (EGG.sends[sid] === 10) setTimeout(() => toast('Décima pasada en esta sesión · el tejido ya se sostiene solo'), 700);
+    // El compositor se vacía ya: el texto enviado no puede volver a enviarse.
+    render();
+    const original = sid;
     try {
       if (sid.startsWith('n')) {
         const borrador = sid;
@@ -362,12 +367,16 @@ export function montarWorkbench() {
       let c = conv(sid);
       if (!c) { await asegurar(sid); c = conv(sid); }
       if (!c) throw new Error('No se pudo abrir la conversación.');
-      await c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos);
+      const envio = c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos);
+      enviando.delete(original);
+      await envio;
       if (c.e.error) throw new Error(c.e.error);
     } catch (err) {
       S.drafts[sid] = [escrito, S.drafts[sid]].filter(Boolean).join('\n\n');
       S.chipsBy[sid] = [...chips, ...(S.chipsBy[sid] ?? [])];
       S.sendErr[sid] = true; toast(`No se pudo enviar: ${err}`); render();
+    } finally {
+      enviando.delete(original);
     }
   };
 

@@ -102,8 +102,8 @@ test('cambiar de panel durante la apertura del transporte no desvía el mensaje 
   const opened = new Promise<void>((resolve) => { release = () => { ready = true; resolve(); }; });
   const calls: unknown[][] = [];
   const conversation = { e: {}, enviar: async (...args: unknown[]) => { calls.push(args); } };
-  const factory = new Function('S', 'conReferencias', 'EGG', 'toast', 'render', 'crearReal', 'conv', 'asegurar', 'ESFUERZO', `return (${stripTypeScriptTypes(source)});`);
-  const send = factory(S, (s: string) => s, { sends: {} }, () => {}, () => {}, assert.fail, (sid: string) => sid === 'a' && ready ? conversation : null, () => opened, { Medio: 'medium' });
+  const factory = new Function('S', 'conReferencias', 'enviando', 'EGG', 'toast', 'render', 'crearReal', 'conv', 'asegurar', 'ESFUERZO', `return (${stripTypeScriptTypes(source)});`);
+  const send = factory(S, (text: string) => ({ text, attachments: [] }), new Set<string>(), { sends: {} }, () => {}, () => {}, assert.fail, (sid: string) => sid === 'a' && ready ? conversation : null, () => opened, { Medio: 'medium' });
   const sending = send();
   S.session = 'b';
   release(); await sending;

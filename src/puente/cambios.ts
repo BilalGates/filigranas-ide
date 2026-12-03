@@ -9,7 +9,7 @@ import { ambito, archivoDiff, cambiosDe, diffHtml, estadoDe, hunks, invalidarCam
 import { crudo } from './actividad';
 import { saludHtml } from './salud';
 
-type Repo = { cargando: boolean; log: LogRow[] | null; pulls: PullSummary[] | null; detalle: Map<number, PullDetail | 'cargando' | string>; error?: string; autenticado?: boolean; en: number };
+type Repo = { cargando: boolean; log: LogRow[] | null; pulls: PullSummary[] | null; detalle: Map<number, PullDetail | 'cargando' | string>; error?: string; autenticado?: boolean; aviso?: string | null; en: number };
 const repos = new Map<string, Repo>();
 const commits = new Map<string, CommitDetail | 'cargando' | string>();
 const diffsCommit = new Map<string, any>();
@@ -29,7 +29,9 @@ async function cargarRepo(pid: string) {
   r.log = log.status === 'fulfilled' ? log.value : [];
   if (log.status === 'rejected') r.error = String(log.reason);
   r.pulls = pulls.status === 'fulfilled' ? pulls.value.pulls : [];
-  r.autenticado = pulls.status === 'fulfilled' ? pulls.value.authenticated : false;
+  // Un fallo al consultar no significa que falte la sesión de GitHub.
+  r.autenticado = pulls.status === 'fulfilled' ? pulls.value.authenticated : undefined;
+  r.aviso = pulls.status === 'fulfilled' ? pulls.value.error ?? null : String(pulls.reason);
   pintarPronto();
 }
 
@@ -198,7 +200,7 @@ function renderStageDetail() {
       return `<div class="detail-in">${stageHead(esc(corto(c.hash)), `${esc(c.author)} · ${esc(fecha(c.date))}${refsDe(c).length ? ' · ' + esc(refsDe(c).join(' · ')) : ''}`)}<div class="prompt-box">${esc(c.subject)}${d?.body ? '\n\n' + esc(d.body) : ''}</div><div style="margin-top:8px"><button class="btn sm" data-act="selcommit" data-sha="${esc(c.hash)}" data-ver="historial">${icon('commit')} Ver en el historial</button></div></div>`;
     }
     case 'pr': {
-      if (!pr) return `<div class="detail-in">${stageHead('PR', r?.autenticado === false ? 'GitHub sin conectar' : `Sin PR para ${esc(rama ?? 'esta rama')}`)}<p style="font-size:13px;color:var(--t2);max-width:62ch">${r?.autenticado === false ? 'Conecta GitHub en Ajustes para ver las PR, sus comprobaciones y su integración.' : 'Cuando la rama tenga una PR, aquí verás su head, sus comprobaciones y lo que falta para integrarla.'}</p><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${r?.autenticado === false ? '<button class="btn sm" data-act="ghconnect">Conectar GitHub…</button>' : `<button class="btn sm" data-act="prdraft">${icon('pr')} Preparar PR…</button>`}</div></div>`;
+      if (!pr) return `<div class="detail-in">${stageHead('PR', r?.autenticado === false ? 'GitHub sin conectar' : `Sin PR para ${esc(rama ?? 'esta rama')}`)}<p style="font-size:13px;color:var(--t2);max-width:62ch">${r?.autenticado === false ? 'Conecta GitHub en Ajustes para ver las PR, sus comprobaciones y su integración.' : r?.aviso ? `No se pudieron consultar las PR: ${esc(r.aviso)}` : 'Cuando la rama tenga una PR, aquí verás su head, sus comprobaciones y lo que falta para integrarla.'}</p><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${r?.autenticado === false ? '<button class="btn sm" data-act="ghconnect">Conectar GitHub…</button>' : `<button class="btn sm" data-act="prdraft">${icon('pr')} Preparar PR…</button>`}</div></div>`;
       return `<div class="detail-in">${stageHead(`PR #${pr.number} · ${esc(pr.title)}`, esc(det?.repository ?? ''))}
       <div class="pr-card"><div class="t">${esc(pr.branch)} → ${esc(pr.base)}</div>
       <dl class="kv" style="grid-template-columns:120px 1fr"><dt>Head</dt><dd style="text-align:left" class="mono">${esc(corto(pr.headOid))}</dd><dt>Base</dt><dd style="text-align:left" class="mono">${esc(pr.base)}</dd><dt>CI conocida</dt><dd style="text-align:left">${det ? `${det.checksPassed} correctas · ${det.checksFailed} fallidas · ${det.checksPending} en curso` : 'Consultando…'}</dd><dt>Revisión</dt><dd style="text-align:left">${esc(det?.reviewDecision ? ({ APPROVED: 'aprobada', CHANGES_REQUESTED: 'cambios pedidos', REVIEW_REQUIRED: 'pendiente' } as Record<string, string>)[det.reviewDecision] ?? det.reviewDecision : 'sin revisión')}</dd></dl>

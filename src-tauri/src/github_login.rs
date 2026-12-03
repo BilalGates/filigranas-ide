@@ -182,6 +182,19 @@ pub(crate) async fn github_login_open(app: AppHandle) -> CmdResult<()> {
     }).await.map_err(err)?
 }
 
+/// Salida de `gh auth status` si hay una cuenta activa de github.com.
+fn active_status() -> Option<String> {
+    match crate::tools::run_for("gh", &["auth", "status", "--hostname", "github.com", "--active"], Duration::from_secs(15)) {
+        Some((true, text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// Si GitHub CLI tiene una sesión válida en github.com, sin depender del repositorio.
+pub(crate) fn authenticated() -> bool {
+    active_status().is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

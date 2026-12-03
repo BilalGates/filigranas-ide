@@ -54,7 +54,7 @@ fn run(name: &str, args: &[&str]) -> Option<(bool, String)> {
     run_for(name, args, Duration::from_secs(25))
 }
 
-fn run_for(name: &str, args: &[&str], limit: Duration) -> Option<(bool, String)> {
+pub(crate) fn run_for(name: &str, args: &[&str], limit: Duration) -> Option<(bool, String)> {
     let mut cmd = crate::cli::command(resolve(name));
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if name == "gh" {

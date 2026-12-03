@@ -19,7 +19,7 @@ export class Coordinador {
   /** Identificador local (negativo) para enlazar sus permisos; no es una sesión del núcleo. */
   readonly id = siguienteId--;
   readonly e: EstadoConversacion = {
-    items: [], pendientes: [], horas: {}, enMarcha: false, arrancando: false, modelo: null, contexto: null, tokens: null, pausa: null, error: null, autoaprobadas: [], envios: {},
+    items: [], pendientes: [], horas: {}, enMarcha: false, arrancando: false, modelo: null, contexto: null, tokens: null, tokensAt: null, pausa: null, error: null, autoaprobadas: [], envios: {},
   };
   info: Opened | null = null;
   private hilo: string | null = null;
@@ -84,7 +84,7 @@ export class Coordinador {
       }
       case 'thread/tokenUsage/updated': {
         const usado = params.tokenUsage?.last?.totalTokens; const total = params.tokenUsage?.modelContextWindow;
-        if (typeof usado === 'number' && typeof total === 'number' && total > 0) { this.e.contexto = Math.max(0, 1 - usado / total); this.e.tokens = { usados: usado, total }; }
+        if (typeof usado === 'number' && typeof total === 'number' && total > 0) { this.e.contexto = Math.max(0, 1 - usado / total); this.e.tokens = { usados: usado, total }; this.e.tokensAt = Date.now(); }
         break;
       }
       case 'model/selected': if (typeof params.model === 'string') this.e.modelo = params.model; break;
@@ -118,6 +118,9 @@ export class Coordinador {
     try {
       const [o, previo] = await Promise.all([coordinator.open(this.proyecto, this.sesion), chats.history(this.proyecto, this.sesion).catch(() => [] as CItem[])]);
       this.info = o; this.hilo = o.threadId;
+      if (o.rateLimits && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('filigranas:codex-rate-limits', { detail: o.rateLimits }));
+      }
       const turnos = o.turns.flatMap((t) => t.items);
       const ids = new Set(turnos.map((it) => it.id));
       this.e.items = [...previo.filter((it) => !ids.has(it.id)), ...turnos, ...this.e.items.filter((it) => !ids.has(it.id))];

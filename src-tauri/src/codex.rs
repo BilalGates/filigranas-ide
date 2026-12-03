@@ -1183,7 +1183,47 @@ pub async fn codex_rate_limits(app: AppHandle) -> CmdResult<Value> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let rpc = state.codex.rpc(&app)?;
-        read_rate_limits(&rpc)
+        let limits = match read_rate_limits(&rpc) {
+            Ok(limits) => limits,
+            Err(error) => {
+                if let Ok(account) = rpc.request("account/read", json!({}), SHORT) {
+                    if account.get("account").is_none_or(Value::is_null) && account["requiresOpenaiAuth"] == json!(true) {
+                        let old = crate::providers::health(&*state.db.lock().map_err(err)?, "codex");
+                        let _ = crate::providers::observe(&app, crate::providers::Health {
+                            id: "codex".into(),
+                            connected: Some(false),
+                            observed_at: crate::providers::now(),
+                            message: "Sin sesión iniciada en Codex · ejecuta `codex login`".into(),
+                            account_id: None,
+                            ..old
+                        });
+                        return Err("Codex no tiene sesión iniciada".into());
+                    }
+                }
+                return Err(error);
+            }
+        };
+        if let Ok(mut shared) = state.codex.shared.lock() {
+            shared.quota = runs::Quota::codex(&limits);
+        }
+        if let Some(account_hash) = limits["accountHash"].as_str() {
+            let old = crate::providers::health(&*state.db.lock().map_err(err)?, "codex");
+            if old.connected != Some(true) || old.account_id.as_deref() != Some(account_hash) {
+                let message = if old.message.is_empty() || old.connected == Some(false) { "Sesión iniciada en Codex".into() } else { old.message };
+                let _ = crate::providers::observe(&app, crate::providers::Health {
+                    id: "codex".into(),
+                    connected: Some(true),
+                    observed_at: crate::providers::now(),
+                    message,
+                    config: old.config,
+                    capabilities: old.capabilities,
+                    quota_model: old.quota_model,
+                    quota_observed_at: old.quota_observed_at,
+                    account_id: Some(account_hash.into()),
+                });
+            }
+        }
+        Ok(limits)
     }).await.map_err(err)?
 }
 
@@ -1195,6 +1235,12 @@ fn read_rate_limits(rpc: &Rpc) -> CmdResult<Value> {
     }
     if let Some(allowed) = response["ordinaryUsageAllowed"].as_bool() {
         limits["ordinaryUsageAllowed"] = json!(allowed);
+    }
+    if response["rateLimitsByLimitId"].is_object() {
+        limits["rateLimitsByLimitId"] = response["rateLimitsByLimitId"].take();
+    }
+    if let Some(account_id) = response["accountId"].as_str().filter(|s| !s.is_empty()) {
+        limits["accountHash"] = json!(crate::providers::account_hash(account_id));
     }
     Ok(limits)
 }

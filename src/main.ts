@@ -30,6 +30,8 @@ import { montarSalud } from './puente/salud';
 import { montarArtefactos } from './puente/artefactos';
 import { montarSesiones } from './puente/sesiones';
 import { montarMovimiento } from './puente/movimiento';
+import { montarLecturaConversacion } from './puente/conversacion';
+import { montarNotificaciones } from './puente/notificaciones';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -48,6 +50,7 @@ async function arrancar() {
   await Promise.all([startPermissionJournal(), startCoordinatorJournal()]).catch(() => {});
   montarPaneles();
   montarWorkbench();
+  montarLecturaConversacion();
   montarInicio();
   montarProveedores();
   montarProyectos();
@@ -63,6 +66,7 @@ async function arrancar() {
   montarSalud();
   montarArtefactos();
   montarSesiones();
+  montarNotificaciones();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

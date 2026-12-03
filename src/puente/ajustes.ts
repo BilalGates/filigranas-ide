@@ -66,12 +66,20 @@ function setProviders() {
   if (!D.salud) cargarSalud(); if (!D.jev) cargarJev();
   const pr = (k: string) => {
     const p = PROVIDERS[k]; const h = salud(k); const t = D.prueba[k];
-    const down = h?.connected === false; const unknown = p.quota == null;
+    const q = p.quotaSummary as import('../quotaSync').QuotaSummary | undefined;
+    const down = h?.connected === false || q?.status === 'disconnected';
+    const cuotasTexto = down
+      ? 'No conectado · cuota oculta'
+      : q?.windows?.length
+        ? q.windows.map((w) => `${w.label}${w.modelScope && !w.label.toLowerCase().includes(w.modelScope.toLowerCase()) ? ` (${w.modelScope})` : ''}: ${Math.round(w.usedPercent)} % usado (${Math.max(0, 100 - Math.round(w.usedPercent))} % libre)`).join(' · ')
+          + (q.observedAt ? ` · actualizado ${hora(q.observedAt)}${q.stale ? ' (desactualizado)' : ''}` : '')
+        : q?.reason ?? (p.quota == null ? 'Uso no disponible' : `Cuota ${p.quota} % · ${p.period ?? ''}`);
     return `<div class="prov-row">${plogo(k, true)}<div style="min-width:0"><div style="font-weight:600">${esc(p.name)}${down ? ' · <span style="font-weight:400">No conectado</span>' : h?.connected ? '' : ' · <span style="font-weight:400">Sin comprobar</span>'}</div>
       <div class="h" style="font-size:12px;color:var(--t2)">${h ? esc(h.message || (h.connected ? 'Sesión iniciada en su CLI' : 'Sin comprobar todavía')) : D.salud ? 'Sin comprobar todavía' : 'Consultando…'}${h?.observedAt ? ` · ${hora(h.observedAt)}` : ''}</div>
-      <div class="h" style="font-size:12px;color:var(--t2)">${unknown ? 'Uso no disponible' : `Cuota ${p.quota} % · ${esc(p.period ?? '')}`}${p.efforts ? '' : ' · Esfuerzo: catálogo no disponible'}</div>
+      <div class="h" style="font-size:12px;color:var(--t2)">${esc(cuotasTexto)}${p.efforts ? '' : ' · Esfuerzo: catálogo no disponible'}</div>
+      ${q?.lastError ? `<div class="h" style="font-size:12px;color:var(--t1);margin-top:2px">Error al actualizar cuota: ${esc(q.lastError)}</div>` : ''}
       ${t ? `<div class="h" style="font-size:12px;color:var(--t1);margin-top:2px">${t === 'run' ? 'Probando conexión…' : esc(t)}</div>` : ''}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="btn sm" data-act="ptest" data-p="${k}" ${t === 'run' ? 'disabled' : ''}>Probar conexión</button><button class="btn sm ghost" data-act="pusage" data-p="${k}">Ver uso ${icon('ext')}</button></div></div>`;
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${k === 'codex' ? `<button class="btn sm" data-act="qrefresh" data-p="codex" ${p.refreshing ? 'disabled' : ''}>${p.refreshing ? 'Actualizando…' : 'Actualizar cuota'}</button>` : ''}<button class="btn sm" data-act="ptest" data-p="${k}" ${t === 'run' ? 'disabled' : ''}>Probar conexión</button><button class="btn sm ghost" data-act="pusage" data-p="${k}">Ver uso ${icon('ext')}</button></div></div>`;
   };
   const j = D.jev; const modo = j?.settings.mode;
   const origen = modo === 'active' ? 'API de Jev' : modo === 'shadow' ? 'En sombra' : 'Reglas locales';

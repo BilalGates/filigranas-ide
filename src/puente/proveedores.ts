@@ -119,7 +119,8 @@ export async function aplicarOpcionesIniciales(desde: any, nuevo: string) {
   const s = S.sessions[nuevo]; if (!s) return;
   const n = numSesion(nuevo);
   if (n != null && desde.provider === 'claude' && desde.model) await sesionesApi.setOption(n, 'model', desde.model).catch(() => {});
-  if (desde.mode && desde.mode !== 'Con autorización') await aplicarModo(s, desde.mode);
+  // El núcleo arranca cada sesión en Control total; solo se aplica otra elección.
+  if (desde.mode && desde.mode !== 'Control total') await aplicarModo(s, desde.mode);
   s.effort = desde.effort ?? s.effort;
 }
 
@@ -212,7 +213,7 @@ export function montarProveedores() {
     const pm = S.sessions[`pm-${p.id}`];
     const k = pm?.provider === 'codex' ? 'codex' : 'claude';
     S.sessions[id] = { id, project: p.id, title: 'Sesión sin título', num: null, kind, provider: k, model: PROVIDERS[k].models[0]?.id ?? '', effort: 'Medio',
-      mode: p.pm === 'Solo lectura' ? 'Solo lectura' : 'Con autorización', state: 'idle', last: 'ahora', branch: p.branch, wt: null, fresh: true };
+      mode: p.pm === 'Solo lectura' ? 'Solo lectura' : 'Control total', state: 'idle', last: 'ahora', branch: p.branch, wt: null, fresh: true };
     S.threads[id] = []; S._flashRow = id; S._focus = '#composer';
     window.selectSession(id);
   };

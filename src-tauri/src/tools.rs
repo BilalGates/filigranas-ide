@@ -176,6 +176,65 @@ fn check(spec: &Spec) -> Tool {
     tool
 }
 
+fn claude_account_id(text: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(text.trim()).ok()?;
+    if v["loggedIn"] != true {
+        return None;
+    }
+    let method = v["authMethod"].as_str().unwrap_or("");
+    let org = v["orgId"].as_str().unwrap_or("");
+    let sub = v["subscriptionType"].as_str().or_else(|| v["planTier"].as_str()).unwrap_or("");
+    if method.is_empty() && org.is_empty() && sub.is_empty() {
+        return None;
+    }
+    Some(crate::providers::account_hash(&format!("claude:{method}:{org}:{sub}")))
+}
+
+pub(crate) struct ProviderProbe {
+    pub connected: Option<bool>,
+    pub message: String,
+    pub account_id: Option<String>,
+}
+
+pub(crate) fn probe_provider(id: &str) -> Option<ProviderProbe> {
+    let spec = SPECS.iter().find(|s| s.id == id && matches!(id, "claude" | "codex"))?;
+    let Some((_, ver_raw)) = run(spec.id, &["--version"]) else {
+        return Some(ProviderProbe {
+            connected: Some(false),
+            message: format!("No se encontró la CLI de {} en este equipo", spec.name),
+            account_id: None,
+        });
+    };
+    let ver = first_line(&ver_raw);
+    let Some(args) = spec.status else {
+        return Some(ProviderProbe {
+            connected: None,
+            message: if ver.is_empty() { format!("CLI de {} disponible", spec.name) } else { format!("CLI {ver}") },
+            account_id: None,
+        });
+    };
+    let Some((ok, text)) = run(spec.id, args) else {
+        return Some(ProviderProbe {
+            connected: None,
+            message: format!("La CLI de {} no respondió al comprobar la sesión", spec.name),
+            account_id: None,
+        });
+    };
+    let yes = logged_in(spec.id, ok, &text);
+    if yes {
+        let account_id = if spec.id == "claude" { claude_account_id(&text) } else { None };
+        let msg = if ver.is_empty() { "Sesión iniciada en su CLI".into() } else { format!("Sesión iniciada · {ver}") };
+        Some(ProviderProbe { connected: Some(true), message: msg, account_id })
+    } else {
+        let login_hint = spec.login.map(|cmd| format!(" · ejecuta `{cmd}`")).unwrap_or_default();
+        Some(ProviderProbe {
+            connected: Some(false),
+            message: format!("Sin sesión iniciada en {}{}", spec.name, login_hint),
+            account_id: None,
+        })
+    }
+}
+
 /// Comprueba en paralelo las CLI del panel Herramientas.
 #[tauri::command]
 pub async fn tools_status(app: AppHandle) -> CmdResult<Vec<Tool>> {
@@ -183,12 +242,32 @@ pub async fn tools_status(app: AppHandle) -> CmdResult<Vec<Tool>> {
         let handles: Vec<_> = SPECS.iter()
             .filter(|s| matches!(s.id, "codex" | "claude" | "agy" | "gh"))
             .map(|s| { let app = app.clone(); std::thread::spawn(move || {
+                if matches!(s.id, "claude" | "codex") {
+                    let mut tool = check(s);
+                    if let Some(p) = probe_provider(s.id) {
+                        let old = crate::providers::health(&*app.state::<AppState>().db.lock().map_err(err)?, s.id);
+                        let same_account = p.account_id.is_some() && p.account_id == old.account_id;
+                        let _ = crate::providers::observe(&app, crate::providers::Health {
+                            id: s.id.into(),
+                            connected: p.connected,
+                            observed_at: crate::providers::now(),
+                            message: p.message,
+                            config: old.config,
+                            capabilities: old.capabilities,
+                            quota_model: if p.connected == Some(false) || (!same_account && p.account_id.is_some()) { None } else { old.quota_model },
+                            quota_observed_at: if p.connected == Some(false) || (!same_account && p.account_id.is_some()) { None } else { old.quota_observed_at },
+                            account_id: if p.connected == Some(false) { None } else { p.account_id.or(old.account_id) },
+                        });
+                        if let Some(conn) = p.connected { tool.logged_in = Some(conn); }
+                    }
+                    return Ok::<_, String>(tool);
+                }
                 let mut tool = check(s);
                 if s.id == "agy" && tool.installed {
                     if let Ok(health) = crate::providers::diagnose(&app) { tool.logged_in = health.connected; tool.detail = format!("{} · {}",tool.detail,health.message); }
-                } else if matches!(s.id,"claude"|"codex"|"agy") {
+                } else if s.id == "agy" {
                     let old = crate::providers::health(&*app.state::<AppState>().db.lock().map_err(err)?,s.id);
-                    let _ = crate::providers::observe(&app,crate::providers::Health{id:s.id.into(),connected:if tool.installed { tool.logged_in } else {Some(false)},observed_at:crate::providers::now(),..old});
+                    let _ = crate::providers::observe(&app,crate::providers::Health{id:s.id.into(),connected:Some(false),observed_at:crate::providers::now(),message:"No se encontró la CLI de Antigravity en este equipo".into(),quota_model:None,quota_observed_at:None,account_id:None,..old});
                 }
                 Ok::<_,String>(tool)
             }) })

@@ -23,6 +23,8 @@ pub const PROVIDERS: [Provider; 3] = [
 #[tauri::command]
 pub fn provider_catalog() -> &'static [Provider] { &PROVIDERS }
 
+use sha2::{Digest, Sha256};
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Health {
@@ -35,6 +37,13 @@ pub struct Health {
     pub quota_model: Option<String>,
     #[serde(default)]
     pub quota_observed_at: Option<i64>,
+    #[serde(default)]
+    pub account_id: Option<String>,
+}
+
+pub fn account_hash(raw: &str) -> String {
+    let hex = format!("{:x}", Sha256::digest(raw.as_bytes()));
+    hex.chars().take(16).collect()
 }
 
 pub fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 }
@@ -71,14 +80,21 @@ fn probe(app: &AppHandle, id: &str) -> CmdResult<Health> {
     if id == "agy" { return diagnose(app); }
     let Some(p) = PROVIDERS.iter().find(|p| p.id == id) else { return Err(format!("proveedor desconocido: {id}")) };
     let old = health(&*app.state::<AppState>().db.lock().map_err(err)?, id);
-    let out = crate::cli::command(crate::cli::program(id)).arg("--version").stdin(std::process::Stdio::null()).output();
-    let value = match out {
-        Ok(o) if o.status.success() => {
-            let v = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().to_string();
-            Health { id: id.into(), observed_at: now(), message: if v.is_empty() { format!("CLI de {} disponible", p.name) } else { format!("CLI {v}") }, ..old }
+    let value = if let Some(status) = crate::tools::probe_provider(id) {
+        let same_account = status.account_id.is_some() && status.account_id == old.account_id;
+        Health {
+            id: id.into(),
+            connected: status.connected,
+            observed_at: now(),
+            message: status.message,
+            config: old.config,
+            capabilities: old.capabilities,
+            quota_model: if status.connected == Some(false) || (!same_account && status.account_id.is_some()) { None } else { old.quota_model },
+            quota_observed_at: if status.connected == Some(false) || (!same_account && status.account_id.is_some()) { None } else { old.quota_observed_at },
+            account_id: if status.connected == Some(false) { None } else { status.account_id.or(old.account_id) },
         }
-        Ok(_) => Health { id: id.into(), connected: None, observed_at: now(), message: format!("La CLI de {} respondió con un error", p.name), ..old },
-        Err(_) => Health { id: id.into(), connected: Some(false), observed_at: now(), message: format!("No se encontró la CLI de {} en este equipo", p.name), ..old },
+    } else {
+        Health { id: id.into(), connected: None, observed_at: now(), message: format!("La CLI de {} respondió con un error", p.name), ..old }
     };
     observe(app, value.clone())?;
     Ok(value)
@@ -120,8 +136,11 @@ pub fn diagnose(app: &AppHandle) -> CmdResult<Health> {
     rpc.close_input();
     crate::cli::finish_child(&mut child);
     let value = match result {
-        Ok((init,session)) => Health {id:"agy".into(),connected:Some(true),observed_at:now(),message:"Cuenta conectada mediante ACP".into(),config:session["configOptions"].clone(),capabilities:init["agentCapabilities"].clone(),quota_model:old.quota_model,quota_observed_at:old.quota_observed_at},
-        Err(e) => Health {id:"agy".into(),connected: if e.contains("Authentication required") {Some(false)} else {None},observed_at:now(),message:if e.contains("Authentication required") {"Inicia sesión con agy acp --login"} else {"No se pudo conectar mediante ACP; comprueba la CLI y la conexión"}.into(),..Health::default()},
+        Ok((init,session)) => Health {id:"agy".into(),connected:Some(true),observed_at:now(),message:"Cuenta conectada mediante ACP".into(),config:session["configOptions"].clone(),capabilities:init["agentCapabilities"].clone(),quota_model:old.quota_model,quota_observed_at:old.quota_observed_at,account_id:old.account_id},
+        Err(e) => {
+            let unauth = e.contains("Authentication required");
+            Health {id:"agy".into(),connected: if unauth {Some(false)} else {None},observed_at:now(),message:if unauth {"Inicia sesión con agy acp --login"} else {"No se pudo conectar mediante ACP; comprueba la CLI y la conexión"}.into(),quota_model:if unauth {None} else {old.quota_model},quota_observed_at:if unauth {None} else {old.quota_observed_at},..Health::default()}
+        },
     };
     observe(app,value.clone())?;
     Ok(value)

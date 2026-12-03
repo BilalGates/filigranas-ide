@@ -4,7 +4,7 @@ import { userMessageParts } from '../chatAttachments';
 // las tarjetas de permiso son los del Artifact; aquí solo se les dan datos
 // reales (S.threads, S.streams, S.perms) y se sustituyen las acciones
 // simuladas (send, stopStream, permallow…) por órdenes al núcleo.
-import type { CItem, Decision } from '../ipc';
+import type { ChatAttachment, CItem, Decision } from '../ipc';
 import { chats, sessions as sesionesApi } from '../ipc';
 import { Conversacion, type Pendiente } from '../nucleo/conversacion';
 import { Coordinador } from '../nucleo/coordinador';
@@ -14,6 +14,9 @@ import { fijarTocados } from './herramientas';
 import { alPintar, pintarPronto, trasPintar } from './ciclo';
 import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, sesionCore } from './modelo';
 import { montarAdjuntos } from './adjuntos';
+import { agruparPintado } from '../streamPaint';
+import { montarCompositor } from './compositor';
+import { composeOutgoing } from '../composerRefs';
 
 type Charla = Conversacion | Coordinador;
 const convs = new Map<string, Charla>();
@@ -115,12 +118,26 @@ function permisoDelArtifact(sid: string, c: Charla, p: Pendiente) {
   };
 }
 
-function volcar(sid: string, c: Charla) {
+/** Sesiones cuyo documento (S.threads) quedó atrasado por no estar a la vista. */
+const atrasadas = new Set<string>();
+const visibles = (): string[] => (S.dest === 'workbench' ? window.visibleChatSessions?.() ?? [S.session] : []).filter(Boolean);
+
+/** Vuelca la conversación en el Artifact. Reconstruir el documento (markdown
+ *  incluido) es lo caro: sin `documento` solo se actualiza lo que se ve fuera
+ *  de la conversación (estado, permisos, hora) y el documento queda atrasado. */
+function volcar(sid: string, c: Charla, documento = true) {
   const s = S.sessions[sid]; if (!s) return;
   for (const p of c.e.pendientes) S.perms[permId(p)] = permisoDelArtifact(sid, c, p);
-  S.threads[sid] = bloques(sid, c);
-  if (c.e.enMarcha) S.streams[sid] = { turn: [...S.threads[sid]].reverse().find((b: any) => b.t === 'agent') ?? {} };
-  else delete S.streams[sid];
+  if (documento) {
+    atrasadas.delete(sid);
+    S.threads[sid] = bloques(sid, c);
+    if (c.e.enMarcha) S.streams[sid] = { turn: [...S.threads[sid]].reverse().find((b: any) => b.t === 'agent') ?? {} };
+    else delete S.streams[sid];
+  } else {
+    atrasadas.add(sid);
+    if (c.e.enMarcha) S.streams[sid] ??= { turn: {} };
+    else delete S.streams[sid];
+  }
   const ultimaHora = Math.max(0, ...Object.values(c.e.horas));
   if (ultimaHora) s.last = hhmm(ultimaHora);
   if (c.e.tokens) s.ctx = { used: c.e.tokens.usados, total: c.e.tokens.total, parts: [['Conversación e instrucciones', c.e.tokens.usados]], at: hhmm(Date.now()) };
@@ -142,6 +159,26 @@ function modeloCodex(sid: string, c: Coordinador) {
   if (actual) s.model = actual;
 }
 
+/** Lo que se ve de una sesión fuera de su conversación (lista, avisos, inicio). */
+const firma = (sid: string) => {
+  const s = S.sessions[sid];
+  return s ? `${s.state}|${!!S.streams[sid]}|${s.last}|${S.unread[sid]}|${s.model}|${(convs.get(sid)?.e.pendientes ?? []).map(permId).join(',')}` : '';
+};
+
+/** Los eventos de las conversaciones se vuelcan agrupados (ver streamPaint). */
+const agrupador = agruparPintado(120, (ids) => {
+  const vista = visibles();
+  let repintar = false;
+  for (const sid of ids) {
+    const c = convs.get(sid); if (!c) continue;
+    if (vista.includes(sid)) { volcar(sid, c); repintar = true; continue; }
+    const antes = firma(sid);
+    volcar(sid, c, false);
+    repintar ||= firma(sid) !== antes;
+  }
+  return repintar;
+}, pintarPronto);
+
 const montando = new Set<string>();
 async function asegurar(sid: string | null) {
   if (!sid || convs.has(sid) || montando.has(sid) || sid.startsWith('n')) return;
@@ -149,7 +186,7 @@ async function asegurar(sid: string | null) {
   try {
     const s = S.sessions[sid]; if (!s) return;
     let c: Charla;
-    const alCambio = (x: Charla) => { volcar(sid, x); pintarPronto(); };
+    const alCambio = (x: Charla) => { if (convs.get(sid) === x) agrupador.marcar(sid); };
     const alFin = () => void recargarCatalogo().catch(() => {});
     if (s.provider === 'codex') {
       // Codex (PM y sesiones directas) conversa por el coordinador del núcleo.
@@ -205,15 +242,13 @@ async function crearReal(sid: string): Promise<string | null> {
 
 const ESFUERZO: Record<string, string> = { Bajo: 'low', Medio: 'medium', Alto: 'high', Máximo: 'max' };
 
-/** Las referencias del compositor (archivos, selecciones, hunks) viajan en el mensaje. */
-function conReferencias(texto: string, chips: any[]): string {
-  if (!chips.length) return texto;
-  const lineas = chips.map((c) => {
-    const ref = c.full ?? c.label;
-    return c.sel ? `- ${ref}:\n\n\`\`\`\n${c.sel}\n\`\`\`` : `- ${ref}`;
-  });
-  return `${texto}\n\nReferencias:\n${lineas.join('\n')}`;
+/** Las referencias del compositor (adjuntos, archivos, selecciones, citas) viajan en el mensaje, cada una en su sitio. */
+function conReferencias(escrito: string, chips: any[]): { text: string; attachments: ChatAttachment[] } {
+  return composeOutgoing(escrito, chips);
 }
+
+/** Sesiones con un envío en curso hasta entregarlo a la conversación: Intro repetido no duplica. */
+const enviando = new Set<string>();
 
 /** Archivos que ha leído o modificado una sesión, según su conversación. */
 function archivosTocados(sid: string) {
@@ -289,6 +324,7 @@ async function cambiarTipo(id: string, kind: 'pm' | 'direct') {
 }
 
 export function montarWorkbench() {
+  montarCompositor();
   montarAdjuntos();
   window.sessionKindMenu = (id: string, el: HTMLElement | null) => {
     const s = S.sessions[id]; if (!s) return;
@@ -314,7 +350,13 @@ export function montarWorkbench() {
     render();
   };
   alPintar(() => {
-    if (S.dest === 'workbench') for (const sid of window.visibleChatSessions?.() ?? [S.session]) void asegurar(sid);
+    if (S.dest !== 'workbench') return;
+    for (const sid of window.visibleChatSessions?.() ?? [S.session]) {
+      // Una sesión que pasa a verse recupera su documento antes de pintarse.
+      const c = sid ? convs.get(sid) : null;
+      if (c && atrasadas.has(sid)) volcar(sid, c);
+      void asegurar(sid);
+    }
   });
 
   // Esfuerzo compacto: el botón «Esf.» abre un selector con todos los niveles;
@@ -344,14 +386,18 @@ export function montarWorkbench() {
         return;
       }
     }
+    if (enviando.has(sid)) return;
     const chips = [...(S.chipsBy[sid] ?? [])];
-    const adjuntos = chips.flatMap((c) => c.attachment ? [c.attachment] : []);
-    if (!escrito && !adjuntos.length) return;
-    const texto = conReferencias(escrito, chips.filter((c) => !c.attachment));
+    const { text: texto, attachments: adjuntos } = conReferencias(escrito, chips);
+    if (!texto && !adjuntos.length) return;
+    enviando.add(sid);
     S.drafts[sid] = ''; S.chipsBy[sid] = []; S.sugg[sid] = null; S.improve[sid] = null; S.sendErr[sid] = false;
     S.scroll['thread-' + sid] = 1e9; (S.tail = S.tail || {})[sid] = true;
     EGG.sends[sid] = (EGG.sends[sid] || 0) + 1;
     if (EGG.sends[sid] === 10) setTimeout(() => toast('Décima pasada en esta sesión · el tejido ya se sostiene solo'), 700);
+    // El compositor se vacía ya: el texto enviado no puede volver a enviarse.
+    render();
+    const original = sid;
     try {
       if (sid.startsWith('n')) {
         const borrador = sid;
@@ -362,21 +408,25 @@ export function montarWorkbench() {
       let c = conv(sid);
       if (!c) { await asegurar(sid); c = conv(sid); }
       if (!c) throw new Error('No se pudo abrir la conversación.');
-      await c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos);
+      const envio = c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos);
+      enviando.delete(original);
+      await envio;
       if (c.e.error) throw new Error(c.e.error);
     } catch (err) {
       S.drafts[sid] = [escrito, S.drafts[sid]].filter(Boolean).join('\n\n');
       S.chipsBy[sid] = [...chips, ...(S.chipsBy[sid] ?? [])];
       S.sendErr[sid] = true; toast(`No se pudo enviar: ${err}`); render();
+    } finally {
+      enviando.delete(original);
     }
   };
 
   window.stopStream = function stopStream(sid: string) { void conv(sid)?.interrumpir(); };
 
   window.sessState = function sessState(s: any) {
-    if (S.streams[s.id]) return 'run';
     const c = conv(s.id);
     if (c?.e.pendientes.length) return 'perm';
+    if (S.streams[s.id]) return 'run';
     return s.state;
   };
 
@@ -448,7 +498,7 @@ export function montarWorkbench() {
       if (!vivo) { c.desmontar(); convs.delete(sid); continue; }
       if ((vivo.provider === 'codex') !== (c instanceof Coordinador)) { c.desmontar(); convs.delete(sid); delete S.streams[sid]; continue; }
       const core = sesionCore(sid); if (core && c instanceof Conversacion) c.actualizarSesion(core);
-      volcar(sid, c);
+      volcar(sid, c, visibles().includes(sid));
     }
   });
   void M;

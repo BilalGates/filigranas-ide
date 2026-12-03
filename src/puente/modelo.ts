@@ -83,7 +83,7 @@ function construirProyectos() {
     return {
       id, name: p.name || base(p.path), path: rutaCorta(p.path), ruta: p.path,
       group: p.groupId != null ? grupos.get(p.groupId) ?? '' : '',
-      branch: previo?.branch ?? null, wt: null, last: previo?.last ?? '', state: previo?.state ?? '', pm: previo?.pm ?? 'Con autorización',
+      branch: previo?.branch ?? null, wt: null, last: previo?.last ?? '', state: previo?.state ?? '', pm: previo?.pm ?? 'Control total',
     };
   });
   PROJECTS.splice(0, PROJECTS.length, ...lista);
@@ -113,7 +113,7 @@ function construirSesiones() {
     nuevas[id] = {
       ...previa, id, core: s.id, project: pid, title: s.title || s.name || `Sesión ${s.id}`, num: s.id, kind: M.chatKinds[`session:${s.id}`] ?? 'direct', provider: proveedor, engine: s.engine,
       // La elección de la interfaz manda; el núcleo guarda el último esfuerzo enviado («high»).
-      model: modeloEnProveedor(proveedor, previa.model ?? null), effort: previa.effort ?? ETIQUETA_ESFUERZO[s.effort ?? ''] ?? null, mode: previa.mode ?? 'Con autorización',
+      model: modeloEnProveedor(proveedor, previa.model ?? null), effort: previa.effort ?? ETIQUETA_ESFUERZO[s.effort ?? ''] ?? null, mode: previa.mode ?? 'Control total',
       state: estadoSesion(s), last: previa.last ?? '', branch: s.branch, wt: s.worktree ? base(s.worktree) : null,
       parent: s.parentSession != null ? idSesion(s.parentSession) : undefined, paused: s.paused, brief: s.task ?? undefined,
     };

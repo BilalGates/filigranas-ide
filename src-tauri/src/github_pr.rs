@@ -402,6 +402,12 @@ fn fetch_merge_settings(repo: &Path, slug: &str) -> MergeSettings {
     }
 }
 
+/// Errores de `gh` que significan que falta la sesión o que ya no es válida.
+fn auth_error(message: &str) -> bool {
+    message.contains("gh auth login") || message.contains("not logged into")
+        || message.contains("HTTP 401") || message.contains("Bad credentials")
+}
+
 fn has_release_workflow(repo: &Path) -> bool {
     repo.join(".github/workflows/release.yml").exists() || repo.join(".github/workflows/release.yaml").exists()
 }
@@ -416,9 +422,12 @@ pub async fn pr_list_repo(app: AppHandle, project: String) -> CmdResult<RepoPull
         let slug = match repo_slug(dir) {
             Ok(s) => s,
             Err(e) => {
+                // Un repositorio sin remoto de GitHub no dice nada de la sesión:
+                // marcarlo como «sin conectar» pedía un inicio de sesión que no
+                // cambiaba nada.
                 return Ok(RepoPulls {
                     repository: None,
-                    authenticated: false,
+                    authenticated: crate::github_login::authenticated(),
                     error: Some(e),
                     fetched_at: now_ts(),
                     pulls: Vec::new(),
@@ -459,7 +468,7 @@ pub async fn pr_list_repo(app: AppHandle, project: String) -> CmdResult<RepoPull
                 })
             }
             Err(e) => {
-                let auth_err = e.contains("gh auth login") || e.contains("not logged into");
+                let auth_err = auth_error(&e);
                 Ok(RepoPulls {
                     repository: Some(slug),
                     authenticated: !auth_err,
@@ -1007,6 +1016,15 @@ pub async fn pr_merge_number(app: AppHandle, project: String, number: u64, metho
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_session_errors_mean_github_is_disconnected() {
+        assert!(auth_error("To get started with GitHub CLI, please run:  gh auth login"));
+        assert!(auth_error("You are not logged into any GitHub hosts. To log in, run: gh auth login"));
+        assert!(auth_error("HTTP 401: Bad credentials (https://api.github.com/graphql)"));
+        assert!(!auth_error("GraphQL: Could not resolve to a Repository with the name 'a/b'."));
+        assert!(!auth_error("el repositorio no tiene remoto origin"));
+    }
 
     #[test]
     fn parses_actions_run_and_job_ids() {

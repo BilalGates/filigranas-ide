@@ -1,4 +1,5 @@
 // Varios chats, un único espacio de herramientas y terminales por proyecto.
+import { enterIntent } from '../composerAssist.ts';
 import { chatComposerHeight, chatPanes, closeChatPane, mapChatNodes, panelElementId, restoreChatLayout, selectPanelSession, splitChatPane, terminalChatMode, type ChatLayout, type ChatNode } from '../chatPanels.ts';
 import { alPintar, pintarPronto, trasPintar } from './ciclo';
 
@@ -153,13 +154,18 @@ export function montarPaneles() {
   for (const name of ['pointerdown', 'focusin', 'click', 'keydown', 'input', 'change', 'paste', 'contextmenu', 'submit']) window.addEventListener(name, contextualize, true);
   window.addEventListener('pointerup', () => { setTimeout(() => { pointerDown = false; if (focusChanged) { focusChanged = false; pintarPronto(); } }, 0); }, true);
   window.addEventListener('pointercancel', () => { pointerDown = false; if (focusChanged) { focusChanged = false; pintarPronto(); } }, true);
+  // Intro envía y Mayús+Intro añade una línea, en todos los compositores.
+  let composedAt = -Infinity;
+  window.addEventListener('compositionend', () => { composedAt = Date.now(); }, true);
   window.addEventListener('keydown', (event) => {
     const target = event.target as HTMLTextAreaElement;
-    if (target.id !== 'composer' || !target.closest('.chat-panel.is-terminal') || event.key !== 'Enter' || event.shiftKey || event.isComposing || S.sheet) return;
+    if (target.id !== 'composer' || S.sheet) return;
+    const intent = enterIntent(event, composedAt);
+    if (!intent) return;
     // Los menús de / y @ conservan su navegación y selección con Enter.
     if (S.menu || S.pop || S.palette || S.attnOpen) return;
     event.preventDefault(); event.stopImmediatePropagation();
-    void window.send();
+    if (intent === 'send') void window.send();
   }, true);
 
   const resize = (key: string, ratio: number) => {
@@ -200,7 +206,7 @@ export function montarPaneles() {
     if (composer) {
       composer.dataset.fullPlaceholder ??= composer.placeholder;
       composer.placeholder = compact ? 'Mensaje · / comandos' : composer.dataset.fullPlaceholder;
-      composer.setAttribute('aria-description', compact ? 'Enter para enviar. Mayúsculas y Enter para nueva línea. Barra para cambiar modelo, permisos u otras opciones.' : '');
+      composer.setAttribute('aria-description', `Intro para enviar. Mayúsculas e Intro para nueva línea.${compact ? ' Barra para cambiar modelo, permisos u otras opciones.' : ''}`);
       window.autosize(composer);
     }
   };

@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inicio · Retomar y bandeja</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;
+--desk1:light-dark(#CFCAC2,#202226);--desk2:light-dark(#B7B1A7,#0B0C0E);
+--rail:light-dark(#DEDBD6,#151619);--frame:light-dark(#E6E3DE,#18191C);--content:light-dark(#F7F5F1,#1F2023);
+--paper:light-dark(#FBFAF8,#26272A);--raised:light-dark(#FEFDFB,#2D2E32);--selected:light-dark(#D5D1CB,#333438);
+--t1:light-dark(#232322,#F1EFEB);--t2:light-dark(#47443F,#C4C1BD);--t3:light-dark(#6A665F,#8F8C87);
+--hair:light-dark(#C6C2BB,#3A3B40);--hs:light-dark(rgba(70,62,52,.13),rgba(255,255,255,.07));
+--fill:light-dark(#292825,#E5E2DD);--ink:light-dark(#FBFAF8,#232322);
+--danger:light-dark(#902D28,#F4ACAB);--warn:light-dark(#754900,#F0CB87);--ok:light-dark(#235A3A,#B3DBBC);
+--warnbg:light-dark(rgba(117,73,0,.1),rgba(240,203,135,.12));
+--code:light-dark(#5B4A7A,#C9B8EA);--codebg:light-dark(rgba(91,74,122,.08),rgba(201,184,234,.09));
+--cC:light-dark(#C8613F,#E07A55);--cCx:light-dark(#3A6FB5,#A9C7F0);
+--sans:"Geist",-apple-system,"SF Pro Text",system-ui,sans-serif;--mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;--serif:"Instrument Serif","New York",Georgia,serif}
+:root[data-theme=light]{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--frame);color:var(--t1);font:14px/1.5 var(--sans);overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
+svg{display:block}
+.num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.win{height:100%;display:flex;flex-direction:column;background:var(--frame)}
+/* Barra de título: semáforo a 16/16, 14 px, 23 px entre centros (norma del semáforo) */
+.bar{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 0;position:relative}
+.lights{position:absolute;left:16px;top:16px;display:flex;gap:9px}
+.lights i{width:14px;height:14px;border-radius:50%;background:var(--hair)}
+.bar .lead{width:268px;flex:none;display:flex;align-items:center;justify-content:flex-end;gap:6px;padding-right:12px;padding-left:92px}
+.ib{height:30px;min-width:30px;padding:0 8px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;gap:6px;color:var(--t2);background:var(--paper);box-shadow:inset 0 0 0 .5px var(--hs)}
+.ws{font-weight:500;color:var(--t1);margin-right:auto}
+.cmd{flex:0 1 460px;margin:0 auto;height:30px;border-radius:9px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--t3);background:var(--paper);box-shadow:inset 0 0 0 .5px var(--hs)}
+.cmd kbd{margin-left:auto;font:11px var(--mono);color:var(--t3);padding:1px 6px;border-radius:5px;box-shadow:inset 0 0 0 .5px var(--hair)}
+.bell b{font-weight:500;color:var(--t1)}
+.body{flex:1;display:flex;min-height:0}
+.side{width:268px;flex:none;display:flex;flex-direction:column;padding:4px 10px 10px}
+.side .nav{display:flex;flex-direction:column;gap:1px;margin-bottom:10px}
+.side .nav a{display:flex;align-items:center;gap:9px;height:30px;padding:0 9px;border-radius:9px;color:var(--t2);text-decoration:none;font-size:13.5px}
+.side .nav a[aria-current]{background:var(--paper);color:var(--t1);box-shadow:inset 0 0 0 .5px var(--hs)}
+.side .nav a .cnt{margin-left:auto;font:11.5px var(--mono);color:var(--warn)}
+.list{flex:1;overflow:hidden}
+.gh{display:flex;align-items:center;gap:8px;margin:14px 8px 6px;font-weight:500;font-size:13px;color:var(--t2)}
+.gh small{margin-left:auto;color:var(--t3);font:12px var(--mono)}
+.row{width:100%;display:flex;align-items:center;gap:10px;padding:5px 8px;border-radius:10px;text-align:left}
+.row .tx{flex:1;overflow:hidden}
+.row b{display:block;font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row small{display:block;font-size:11.5px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono)}
+.gl{width:26px;height:26px;flex:none;border-radius:8px;display:grid;place-items:center;color:var(--pc);background:color-mix(in srgb,var(--pc) 17%,var(--frame));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--pc) 25%,transparent)}
+.gl svg{width:58%;height:58%}
+.gl.sm{width:16px;height:16px;background:none;box-shadow:none}.gl.sm svg{width:100%;height:100%}
+.gl.p-C{--pc:var(--cC)}.gl.p-Cx{--pc:var(--cCx)}
+.spin{width:13px;height:13px;flex:none;border-radius:50%;border:1.6px solid color-mix(in srgb,var(--warn) 28%,transparent);border-top-color:var(--warn);animation:r 1.1s linear infinite}
+.wait{width:13px;height:13px;flex:none;color:var(--t1);display:grid;place-items:center}
+@keyframes r{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+.main{flex:1;margin:0 10px 0 0;background:var(--content);border-radius:12px 12px 0 0;box-shadow:inset 0 0 0 .5px var(--hs);overflow:auto;position:relative;scrollbar-width:thin}
+.status{height:28px;flex:none;display:flex;align-items:center;gap:18px;padding:0 16px;font-size:12px;color:var(--t3);background:var(--frame)}
+.status .r{margin-left:auto;display:flex;gap:16px}
+.status .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px;vertical-align:1px}
+/* Botones del contenido */
+.btn{height:32px;padding:0 13px;border-radius:9px;display:inline-flex;align-items:center;gap:8px;font-weight:500;font-size:13px;color:var(--t1);background:var(--raised);box-shadow:inset 0 0 0 .5px var(--hair)}
+.btn.pri{background:var(--fill);color:var(--ink);box-shadow:none}
+.btn.ghost{background:none;box-shadow:none;color:var(--t2)}
+.btn kbd{font:11px var(--mono);opacity:.6}
+.code{font:12.5px/1.5 var(--mono);color:var(--code);background:var(--codebg);border-radius:8px;padding:8px 11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kick{font:11.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--t3)}
+.serif{font-family:var(--serif);font-weight:400;letter-spacing:-.005em}
+.muted{color:var(--t3)}
+/* Nota de diseño */
+.note{position:fixed;right:22px;bottom:40px;width:330px;padding:14px 16px 12px;border-radius:12px;background:color-mix(in srgb,var(--raised) 92%,transparent);backdrop-filter:blur(10px);box-shadow:0 14px 34px rgba(0,0,0,.35),inset 0 0 0 .5px var(--hair);font-size:12.5px;line-height:1.5;color:var(--t2);z-index:5}
+.note h4{margin:0 0 6px;font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--warn)}
+.note p{margin:0 0 6px}.note b{color:var(--t1);font-weight:500}
+@media(max-width:1180px){.side{display:none}.bar .lead{width:auto;padding-right:0}.main{margin-left:10px}}
+@media(max-width:900px){.note{position:static;width:auto;margin:24px 16px}.status .r{display:none}.cmd{display:none}}
+
+
+.b{max-width:1180px;margin:0 auto;padding:40px 40px 80px}
+.b .top{display:flex;align-items:flex-end;gap:16px;padding-bottom:14px;border-bottom:1px solid var(--hair);margin-bottom:28px}
+.b .word{font-size:34px;line-height:1;position:relative}
+.b .word svg{position:absolute;left:-6px;right:-6px;bottom:4px;width:calc(100% + 12px);height:14px;opacity:.7}
+.b .top .r{margin-left:auto;color:var(--t3);font-size:13px}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:28px;align-items:start}
+.hero{background:var(--paper);border-radius:14px;padding:26px 28px 22px;box-shadow:inset 0 0 0 .5px var(--hs),0 1px 2px rgba(0,0,0,.15)}
+.hero h2{font-size:42px;line-height:1.05;margin:10px 0 10px}
+.hero q{display:block;color:var(--t2);font-size:15px;line-height:1.55;quotes:"«" "»";max-width:56ch}
+.hero .meta{display:flex;flex-wrap:wrap;gap:14px;color:var(--t3);font-size:12.5px;margin:14px 0 20px}.hero .meta span{display:inline-flex;gap:6px;align-items:center}
+.hero .go{display:flex;align-items:center;gap:14px}
+.hero .go .btn.pri{height:40px;padding:0 18px;font-size:14px}
+.hero .go small{color:var(--t3);font-size:12.5px}
+.also{margin-top:22px}
+.also .row{padding:8px 10px;border-radius:10px}
+.also .row:hover{background:var(--paper)}
+.also .row .w{color:var(--t3);font:12px var(--mono)}
+.wait-col h3{display:flex;align-items:center;gap:10px;margin:0 0 12px;font-weight:500;font-size:15px}
+.wait-col h3 .n{font:12px var(--mono);color:var(--ink);background:var(--warn);border-radius:20px;padding:1px 8px}
+.item{display:flex;gap:12px;padding:13px 14px;border-radius:12px;background:var(--paper);box-shadow:inset 0 0 0 .5px var(--hs);margin-bottom:8px;align-items:flex-start}
+.item .wait{margin-top:4px}
+.item .tx{flex:1;overflow:hidden}
+.item b{display:block;font-weight:500}
+.item .s{color:var(--t3);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .code{margin-top:8px;font-size:12px;padding:6px 9px}
+.item .acts{display:flex;gap:6px;margin-top:10px}
+.item .acts .btn{height:28px;font-size:12.5px;padding:0 11px}
+.item .t{font:11.5px var(--mono);color:var(--t3);white-space:nowrap}
+.done-line{display:flex;gap:10px;align-items:center;color:var(--t3);font-size:12.5px;margin-top:14px;padding-left:4px}
+@media(max-width:1000px){.grid{grid-template-columns:1fr}.wait-col{order:-1}.b{padding:28px 16px 60px}.hero h2{font-size:34px}}
+</style>
+</head>
+<body>
+<div class="win">
+  <header class="bar">
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="lead"><span class="ib ws">filigranas</span><button class="ib" aria-label="Barra lateral"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button></div>
+    <div class="cmd"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4"/><path d="m10 10 3 3"/></svg> Ir, buscar o ejecutar <kbd>⌘K</kbd></div>
+    <button class="ib bell" aria-label="Avisos"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3zM6.5 14h3"/></svg> <b>3</b></button>
+  </header>
+  <div class="body">
+  <aside class="side" aria-label="Barra lateral">
+    <nav class="nav">
+      <a aria-current="page"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7 8 2.5 13.5 7v6.5h-4v-4h-3v4h-4z"/></svg> Inicio <span class="cnt">3</span></a>
+      <a><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z"/></svg> Conversaciones</a>
+      <a><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M5.5 4.5 10.5 7.5M5.5 11.5l5-3"/></svg> Hilos</a>
+      <a><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h4a1 1 0 0 1 1 1v9a1.5 1.5 0 0 0-1.5-1.5H3zM13 3H9a1 1 0 0 0-1 1v9a1.5 1.5 0 0 1 1.5-1.5H13z"/></svg> Artefactos</a>
+    </nav>
+    <div class="list">
+      <div class="gh"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5V4a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg> filigranas-ide <small>5</small></div>
+      <div class="row"><span class="gl p-C"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l.9 4.4L12.6 3l-2.5 3.8 4.4.3-4.3 1.2 3.4 2.9-4.1-1.6.6 4.4L8 10.2 5.9 14l.6-4.4-4.1 1.6 3.4-2.9L1.5 7.1l4.4-.3L3.4 3l3.7 2.9z"/></svg></span><span class="tx"><b>Project Manager</b><small>fix/lote-correcciones</small></span></div>
+      <div class="row"><span class="gl p-C"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l.9 4.4L12.6 3l-2.5 3.8 4.4.3-4.3 1.2 3.4 2.9-4.1-1.6.6 4.4L8 10.2 5.9 14l.6-4.4-4.1 1.6 3.4-2.9L1.5 7.1l4.4-.3L3.4 3l3.7 2.9z"/></svg></span><span class="tx"><b>Rediseño panel de sesiones</b><small>feat/panel-t3</small></span><span class="wait" title="Te espera"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 13.5 8 8 13.5 2.5 8z"/></svg></span></div>
+      <div class="row"><span class="gl p-C"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l.9 4.4L12.6 3l-2.5 3.8 4.4.3-4.3 1.2 3.4 2.9-4.1-1.6.6 4.4L8 10.2 5.9 14l.6-4.4-4.1 1.6 3.4-2.9L1.5 7.1l4.4-.3L3.4 3l3.7 2.9z"/></svg></span><span class="tx"><b>Arreglar inicio de sesión de GitHub</b><small>fix/login-gh</small></span><span class="wait" title="Te espera"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 13.5 8 8 13.5 2.5 8z"/></svg></span></div>
+      <div class="row"><span class="gl p-C"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l.9 4.4L12.6 3l-2.5 3.8 4.4.3-4.3 1.2 3.4 2.9-4.1-1.6.6 4.4L8 10.2 5.9 14l.6-4.4-4.1 1.6 3.4-2.9L1.5 7.1l4.4-.3L3.4 3l3.7 2.9z"/></svg></span><span class="tx"><b>sesión 1</b><small>cuota agotada</small></span><span class="wait" title="Pausada"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v8M10 4v8"/></svg></span></div>
+      <div class="row"><span class="gl p-Cx"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.6" r="3"/><circle cx="5.6" cy="9.8" r="3"/><circle cx="10.4" cy="9.8" r="3"/></svg></span><span class="tx"><b>Compositor: adjuntos referenciados</b><small>feat/adjuntos</small></span><span class="spin" title="En marcha"></span></div>
+      <div class="gh"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5V4a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg> dashboard-suministros <small>1</small></div>
+      <div class="row"><span class="gl p-Cx"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.6" r="3"/><circle cx="5.6" cy="9.8" r="3"/><circle cx="10.4" cy="9.8" r="3"/></svg></span><span class="tx"><b>Exportar consumos a CSV</b><small>feat/export-csv</small></span><span class="spin" title="En marcha"></span></div>
+      <div class="gh"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5V4a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg> FocusApp <small>—</small></div>
+      <div class="gh"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5V4a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg> Bitacola <small>—</small></div>
+      <div class="gh"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5V4a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg> Boda <small>—</small></div>
+    </div>
+  </aside>
+  <main class="main">
+
+<div class="b">
+  <div class="top">
+    <div class="word serif">filigranas<svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true"><path d="M0 9C40 5 80 12 100 8S160 4 200 8" fill="none" stroke="currentColor" stroke-width="1"/><circle cx="100" cy="8" r="2.2" fill="currentColor"/></svg></div>
+    <span class="r">Jueves, 3 de diciembre · 13:49 · 2 en marcha</span>
+  </div>
+  <div class="grid">
+    <section aria-label="Continúa donde lo dejaste">
+      <div class="hero">
+        <div class="kick">Continúa donde lo dejaste · 13:42</div>
+        <h2 class="serif">Project Manager · filigranas-ide</h2>
+        <q>He integrado las ramas de paneles; falta pasar los tests de shortcutScope y revisar el diff del compositor antes de subir el lote.</q>
+        <div class="meta"><span><span class="gl p-C sm"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l.9 4.4L12.6 3l-2.5 3.8 4.4.3-4.3 1.2 3.4 2.9-4.1-1.6.6 4.4L8 10.2 5.9 14l.6-4.4-4.1 1.6 3.4-2.9L1.5 7.1l4.4-.3L3.4 3l3.7 2.9z"/></svg></span> Claude · Opus 5.5</span><span><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3.8" r="1.5"/><circle cx="5" cy="12.2" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5.3v5.4M11 7c0 2.5-3 2.6-5.4 4"/></svg> fix/lote-correcciones</span><span style="color:var(--warn)"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h3l7-7-3-3-7 7z"/></svg> borrador sin enviar</span></div>
+        <div class="go"><button class="btn pri">Continuar <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button><small>La conversación, sus terminales y Hilos vuelven tal como estaban.</small></div>
+      </div>
+      <div class="also">
+        <div class="kick" style="margin:0 10px 6px">O retoma</div>
+        <div class="row"><span class="gl p-Cx"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.6" r="3"/><circle cx="5.6" cy="9.8" r="3"/><circle cx="10.4" cy="9.8" r="3"/></svg></span><span class="tx"><b>Compositor: adjuntos referenciados</b><small>filigranas-ide · feat/adjuntos</small></span><span class="spin" title="En marcha"></span><span class="w">12 min</span></div>
+        <div class="row"><span class="gl p-Cx"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="5.6" r="3"/><circle cx="5.6" cy="9.8" r="3"/><circle cx="10.4" cy="9.8" r="3"/></svg></span><span class="tx"><b>Exportar consumos a CSV</b><small>dashboard-suministros · feat/export-csv</small></span><span class="spin" title="En marcha"></span><span class="w">25 min</span></div>
+        <div class="row"><span class="gl p-C"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l.9 4.4L12.6 3l-2.5 3.8 4.4.3-4.3 1.2 3.4 2.9-4.1-1.6.6 4.4L8 10.2 5.9 14l.6-4.4-4.1 1.6 3.4-2.9L1.5 7.1l4.4-.3L3.4 3l3.7 2.9z"/></svg></span><span class="tx"><b>Project Manager · FocusApp</b><small>FocusApp · main</small></span><span class="w">ayer, 18:40</span></div>
+      </div>
+    </section>
+    <section class="wait-col" aria-label="Te esperan">
+      <h3>Te esperan <span class="n">3</span></h3>
+      <article class="item"><span class="wait" title="Te espera"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 13.5 8 8 13.5 2.5 8z"/></svg></span><div class="tx"><b>Claude quiere ejecutar un comando</b><div class="s">Rediseño panel de sesiones (estilo T3)</div><div class="code">pnpm build &amp;&amp; pnpm vitest run src/chatPanels</div><div class="acts"><button class="btn pri">Permitir</button><button class="btn">Denegar</button></div></div><span class="t">4 min</span></article>
+      <article class="item"><span class="wait" title="Te espera"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 13.5 8 8 13.5 2.5 8z"/></svg></span><div class="tx"><b>Claude quiere usar PowerShell</b><div class="s">Arreglar inicio de sesión de GitHub</div><div class="code">gh auth status; gh auth refresh -h github.com</div><div class="acts"><button class="btn pri">Permitir</button><button class="btn">Denegar</button></div></div><span class="t">7 min</span></article>
+      <article class="item"><span class="wait" title="Pausada"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v8M10 4v8"/></svg></span><div class="tx"><b>sesión 1 · en pausa</b><div class="s">Cuota de Claude agotada · se renueva a las 15:00</div><div class="acts"><button class="btn">Reanudar a las 15:00</button><button class="btn ghost">Abrir <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button></div></div><span class="t">13:42</span></article>
+      <div class="done-line"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.5M8 10.8v.1"/></svg><span>Mientras no mirabas: T-8 y T-10 fallaron · <u>ver actividad</u></span></div>
+    </section>
+  </div>
+</div>
+  </main>
+  </div>
+  <footer class="status"><span><i class="dot"></i>Local · este equipo</span><span>2 en marcha · 3 te esperan</span><span class="r"><span class="num">Claude 24 %</span><span class="num">Codex 25 %</span><span>Jev · reglas locales</span></span></footer>
+</div>
+<aside class="note"><h4>Propuesta B · Retomar y bandeja</h4>
+<p><b>Quita:</b> logotipo gigante (queda una firma pequeña con su hilo), lámina, «Proyectos», «Artefactos» y «En el telar». «Mientras no mirabas» se reduce a una línea.</p>
+<p><b>Prioriza:</b> dos bloques y nada más: a la izquierda retomar (con 3 sesiones alternativas), a la derecha lo que te espera con acción directa.</p>
+<p><b>Por qué:</b> conserva la escena actual que el usuario ya conoce, con un tercio de los elementos. Es el cambio de menor riesgo sobre <code>renderHome</code>.</p></aside>
+</body>
+</html>

@@ -6,6 +6,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { extensions as extApi, instructions as instrApi, jev as jevApi, providers as provApi, sessions as sesionesApi, skills as skillsApi, type Extension, type JevStatus, type ProviderHealth, type ExtensionPolicyCell, type InstructionSource, type SkillAssignment, type SkillRole, type CapabilityPolicy } from '../ipc';
 import { alPintar, pintarPronto } from './ciclo';
 import { M, rutaDe } from './modelo';
+import { cuentaGithub } from './github';
 
 type Actualizacion = { current: string; channel: string; version: string | null; notes: string | null; downloaded: boolean };
 const D = {
@@ -83,7 +84,7 @@ function setProviders() {
       ${j.supported ? '' : `<div class="notice">${icon('info')}<div class="grow">Este equipo no tiene un almacén de credenciales compatible.<small>Jev funciona solo con reglas locales.</small></div></div>`}`;
   return `<h1>Proveedores y Jev</h1><div class="scope">Global · credenciales personales, nunca en prompts, logs ni Brain</div>
     <div class="set-group"><h3>Proveedores</h3>${['claude', 'codex', 'antigravity'].map(pr).join('')}</div>
-    <div class="set-group"><h3>GitHub</h3>${window.srow('Cuenta de GitHub', 'PR, comprobaciones e integración. La sesión la guarda GitHub CLI en el almacén del sistema.', '<button class="btn sm" data-act="ghconnect">Conectar…</button>')}</div>
+    <div class="set-group"><h3>GitHub</h3>${filaGithub()}</div>
     <div class="set-group"><h3>Jev · origen de decisión</h3>${jevBody}</div>`;
 }
 
@@ -299,8 +300,8 @@ export function montarAjustes() {
     } }]);
   ACT.jevrestore = ACT.jevkey;
   ACT.rolemode = (el) => {
-    const ruta = rutaDe(S.project); if (!ruta) return; const cur = D.pmModo.get(ruta) ?? 'Con autorización';
-    window.openMenu(el, ['Solo lectura', 'Con autorización', 'Editar automáticamente'].map((m) => ({ l: m, check: cur === m, fn: () => {
+    const ruta = rutaDe(S.project); if (!ruta) return; const cur = D.pmModo.get(ruta) ?? 'Control total';
+    window.openMenu(el, ['Solo lectura', 'Con autorización', 'Editar automáticamente', 'Control total'].map((m) => ({ l: m, check: cur === m, fn: () => {
       const apply = () => sesionesApi.permissionMode(null, MODO_ID[m], ruta).then(() => { D.pmModo.set(ruta, m); toast(`Project Manager: ${m}`); }, (e) => toast(`No se pudo cambiar: ${e}`)).finally(pintarPronto);
       if (MODE_RANK[m] > MODE_RANK[cur]) window.openSheet(`Ampliar permiso del Project Manager a ${m}`, `<p>Afecta a ${esc(proyecto()?.name ?? '')} y a las sesiones que cree a partir de ahora. Las hijas nunca superan el permiso efectivo de su padre.</p>`, [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Ampliar permiso', primary: true, fn: () => { window.closeSheet(); void apply(); } }]);
       else void apply();
@@ -323,4 +324,11 @@ export function montarAjustes() {
   ACT.updinstall = () => window.openSheet('Instalar la actualización', '<p>Filigranas se cierra y vuelve a abrirse con la versión nueva. Las sesiones en marcha se detienen; los borradores se conservan.</p>',
     [{ l: 'Cancelar', fn: window.closeSheet }, { l: 'Instalar y reiniciar', primary: true, fn: () => { window.closeSheet(); invoke('update_install', { confirmed: true }).catch((e) => toast(`No se pudo instalar: ${e}`)); } }]);
   window.addEventListener('filigranas:catalogo', () => { D.asignaciones.clear(); D.pmModo.clear(); D.instr.clear(); });
+}
+
+function filaGithub() {
+  const c = cuentaGithub();
+  const base = 'PR, comprobaciones e integración. La sesión la guarda GitHub CLI en el almacén del sistema.';
+  if (!c) return window.srow('Cuenta de GitHub', c === null ? `Sin conectar. ${base}` : base, '<button class="btn sm" data-act="ghconnect">Conectar…</button>');
+  return window.srow('Cuenta de GitHub', `Conectada como @${esc(c.login)}${c.name ? ` · ${esc(c.name)}` : ''}. ${base}`, '<button class="btn sm" data-act="ghlogout">Cerrar sesión…</button>');
 }

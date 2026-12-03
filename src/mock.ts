@@ -65,6 +65,30 @@ const mockBranches = new Map<string, string>();
 const mockSessions: any[] = [
   { id: 900, project: '/Users/demo/repositorios/calaix', engine: 'claude', name: 'diseño', providerSession: 'm', effort: null, worktree: '/tmp/wt/diseno', branch: 'ide/diseno', base: 'main', baseCommit: '84ab176', integrated: null, task: null, handoffFrom: null, paused: null },
 ];
+// `?escenario=sesiones`: muchas sesiones en calaix para ver la lista por necesidad,
+// con una PR abierta, una fusionada, una rama fusionada en main y una integrada.
+const escenarioSesiones = typeof location !== 'undefined' && new URLSearchParams(location.search).get('escenario') === 'sesiones';
+if (escenarioSesiones) {
+  const calaix = `${ROOT}/calaix`;
+  const s = (id: number, name: string, engine: string, branch: string, status: string | null, extra: Record<string, unknown> = {}) => ({
+    id, project: calaix, engine, name, title: name, providerSession: `m${id}`, effort: null, worktree: `/tmp/wt/${id}`, branch, base: 'main',
+    baseCommit: '84ab176', integrated: null, task: null, handoffFrom: null, paused: null, status, ...extra,
+  });
+  mockSessions.push(
+    s(901, 'Permisos del compositor', 'claude', 'ide/permisos', 'esperando'),
+    s(902, 'Cuotas de Codex en la barra', 'codex', 'ide/cuotas', 'terminada'),
+    s(903, 'Indexar el grafo de Brain', 'claude', 'ide/brain', 'trabajando'),
+    s(904, 'Virtualizar el diff por hunk', 'codex', 'ide/diff', 'trabajando'),
+    s(905, 'Atajos de la terminal', 'agy', 'ide/atajos', 'trabajando'),
+    s(906, 'Pruebas del índice', 'claude', 'ide/brain-tests', 'trabajando', { parentSession: 903 }),
+    s(907, 'Migrar ajustes', 'claude', 'ide/ajustes', null),
+    s(908, 'Notificaciones del sistema', 'codex', 'ide/avisos', null, { paused: 'Pausada por ti' }),
+    s(909, 'Cola de reintentos', 'claude', 'ide/reintentos', 'terminada'),
+    s(910, 'Icono de la app', 'codex', 'ide/icono', 'terminada'),
+    s(911, 'Fuentes Geist', 'claude', 'ide/fuentes', 'terminada'),
+    s(912, 'Limpieza técnica', 'claude', 'ide/limpieza', 'terminada', { integrated: 'f1e2d3' }),
+  );
+}
 const mockChatKinds: Record<string, 'pm' | 'direct'> = {};
 const mockManagers = new Map<string, any>();
 let mockGithub: GithubLoginStatus | null = null;
@@ -318,6 +342,15 @@ mockIPC(
       case 'github_login_open':
         mockGithub = { state: 'complete' };
         return null;
+      case 'github_account':
+        return mockGithub?.state === 'complete'
+          ? { login: 'demo', name: 'Demo', avatarUrl: 'https://avatars.githubusercontent.com/u/9919?s=64', profileUrl: 'https://github.com/demo' }
+          : null;
+      case 'github_profile_open':
+        return null;
+      case 'github_logout':
+        mockGithub = null;
+        return null;
       case 'list_dir':
         return listDir(a.path);
       case 'read_text':
@@ -347,6 +380,10 @@ mockIPC(
       case 'git_diff_ref':
         return { old: 'fn encolar() {\n  enviar();\n}\n', new: 'fn encolar() {\n  validar()?;\n  enviar();\n}\n' };
       case 'pr_list_repo':
+        if (escenarioSesiones && rel(a.project) === 'calaix') {
+          const pr = (number: number, branch: string, state: string) => ({ number, title: branch, url: `https://github.com/demo/calaix/pull/${number}`, state, isDraft: false, branch, base: 'main', headOid: 'abcdef1', author: 'demo', updatedAt: new Date().toISOString(), mergedAt: null, mergeCommitOid: null, reviewDecision: null, mergeState: 'CLEAN', checksPassed: 1, checksFailed: 0, checksPending: 0, checksState: 'success' });
+          return { repository: 'demo/calaix', authenticated: true, error: null, fetchedAt: Date.now() / 1000, pulls: [pr(12, 'ide/reintentos', 'OPEN'), pr(11, 'ide/icono', 'MERGED'), pr(10, 'ide/ajustes', 'CLOSED')] };
+        }
         return { repository: 'demo/bitacola', authenticated: true, error: null, fetchedAt: Date.now() / 1000,
           pulls: rel(a.project) === 'bitacola' ? [{ number: 7, title: 'Cola de reintentos', url: 'https://github.com/demo/bitacola/pull/7', state: 'OPEN', isDraft: false, branch: mockBranches.get(a.project) ?? 'main', base: 'main', headOid: '9af2c5a462f7', author: 'Bilal', updatedAt: new Date().toISOString() }] : [] };
       case 'pr_detail':
@@ -360,6 +397,10 @@ mockIPC(
         return { old: now.replace('// valida antes de encolar\n', ''), new: now };
       }
       case 'git_branch_inventory':
+        if (escenarioSesiones && rel(a.project) === 'calaix') {
+          const b = (name: string, headOid: string, mergedIntoDefault: boolean) => ({ name, refName: `refs/heads/${name}`, localRef: `refs/heads/${name}`, local: true, remote: false, remoteName: null, remoteRef: null, upstream: null, published: false, active: name === 'main', isDefault: name === 'main', ahead: 0, behind: 0, diverged: false, headOid, shortOid: headOid.slice(0, 7), subject: '', author: 'demo', committedAt: '', mergedIntoDefault, worktreePath: null, agents: [] });
+          return { activeBranch: 'main', headSha: '84ab176', defaultBranch: 'main', defaultRef: 'refs/heads/main', hasRemote: true, repository: 'demo/calaix', branches: [b('main', '84ab176', true), b('ide/fuentes', 'f00dbeef12', true), b('ide/permisos', '84ab176', true), b('ide/cuotas', 'c0ffee1234', false)] };
+        }
         return { activeBranch: mockBranches.get(a.project) ?? 'main', headSha: '84ab176', defaultBranch: 'main', defaultRef: 'refs/heads/main', hasRemote: false, repository: null, branches: [] };
       case 'git_branches':
         return ['ide/tests-e27', 'main'];
@@ -524,12 +565,19 @@ mockIPC(
         mockSessions.splice(mockSessions.findIndex((x) => x.id === a.id), 1);
         void emit('sessions-changed', { project: mockSessions[0]?.project ?? `${ROOT}/bitacola` });
         return null;
-      case 'session_pause':
+      case 'session_pause': {
+        // Como el núcleo: la pausa queda en el catálogo hasta retomarla.
+        const paused = mockSessions.find((x) => x.id === a.id);
+        if (paused) paused.paused = a.reason ?? 'Pausado por ti';
         void emit('session', { id: a.id, msg: { type: 'paused', reason: 'pausa manual' } });
         return null;
-      case 'session_resume':
+      }
+      case 'session_resume': {
+        const resumed = mockSessions.find((x) => x.id === a.id);
+        if (resumed) resumed.paused = null;
         void demoSession(a.id);
         return null;
+      }
       case 'session_handoff': {
         const from = mockSessions.find((x) => x.id === a.id);
         const used = mockSessions.filter((x) => x.project === from.project).map((x) => x.name);
@@ -1037,6 +1085,8 @@ const mockStashes: { name: string; subject: string }[] = [{ name: 'stash@{0}', s
 // Respuesta de ejemplo de una sesión de Claude Code, con los mensajes que
 // emite `claude -p --output-format stream-json`.
 async function demoSession(id: number) {
+  const session = mockSessions.find((s) => s.id === id);
+  if (session) session.status = 'trabajando';
   const ev = (msg: object) => emit('session', { id, msg });
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   await ev({ type: 'system', subtype: 'init', model: 'claude-opus-5-5' });
@@ -1048,17 +1098,20 @@ async function demoSession(id: number) {
   const path = `${ROOT}/bitacola/src/lib/autonomy.ts`;
   await ev({ type: 'assistant', message: { id: `m${n}`, content: [{ type: 'text', text: 'Voy a añadir el caso de política deshabilitada.' }, { type: 'tool_use', id: `t${n}`, name: 'Edit', input: { file_path: path } }] } });
   const decision = await new Promise<string>((resolve) => {
+    if (session) session.status = 'esperando';
     sessionAnswers.set(`r${n}`, resolve);
     void ev({ type: 'control_request', request_id: `r${n}`, request: { subtype: 'can_use_tool', tool_name: 'Edit', input: { file_path: path }, tool_use_id: `t${n}` } });
   });
   sessionAnswers.delete(`r${n}`);
   const ok = decision !== 'decline';
+  if (session) session.status = 'trabajando';
   await ev({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `t${n}`, is_error: !ok, content: ok ? 'ok' : 'rechazado' }] } });
   await ev({ type: 'assistant', message: { id: `m${n}b`, content: [{ type: 'text', text: ok ? 'Hecho: la validación rechaza clientes sin política.' : 'Entendido, no toco el archivo.' }] } });
   await ev({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: {
     five_hour: { utilization: 0.31, resetsAt: Date.now() / 1000 + 9000 },
     seven_day: { utilization: 0.58, resetsAt: Date.now() / 1000 + 450000 },
   } } });
+  if (session) session.status = 'terminada';
   await ev({ type: 'result', subtype: 'success', is_error: false, result: '', modelUsage: { 'claude-opus-5-5': { inputTokens: 1200, cacheCreationInputTokens: 9000, cacheReadInputTokens: 64000, outputTokens: 3100 } } });
 }
 

@@ -17,6 +17,7 @@ test('adjuntos del compositor: admite una imagen sola y aplica los límites del 
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { attachmentEcho, splitAttachments } from '../src/chatAttachments.ts';
+import { composeOutgoing } from '../src/composerRefs.ts';
 
 // Ejecuta el punto de entrada real del puente con transporte y estado aislados.
 const workbench = readFileSync(new URL('../src/puente/workbench.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -27,8 +28,8 @@ function composer(fail = false, sid = 's1') {
   const state = { session: sid, sessions: { [sid]: { effort: 'Medio' } }, drafts: { [sid]: '' }, chipsBy: { [sid]: [chip] }, sugg: {}, improve: {}, sendErr: {}, scroll: {}, tail: {} };
   const calls: unknown[][] = [];
   const conversation = { e: { error: null as string | null }, enviar: async (...args: unknown[]) => { calls.push(args); if (fail) conversation.e.error = 'Sin conexión'; } };
-  const factory = new Function('S', 'conReferencias', 'EGG', 'toast', 'render', 'crearReal', 'conv', 'asegurar', 'ESFUERZO', `return (${stripTypeScriptTypes(sendSource)});`);
-  const send = factory(state, (text: string) => text, { sends: {} }, () => {}, () => {}, async () => { throw new Error('No se pudo crear'); }, () => conversation, async () => {}, { Medio: 'medium' });
+  const factory = new Function('S', 'conReferencias', 'enviando', 'EGG', 'toast', 'render', 'crearReal', 'conv', 'asegurar', 'ESFUERZO', `return (${stripTypeScriptTypes(sendSource)});`);
+  const send = factory(state, composeOutgoing, new Set<string>(), { sends: {} }, () => {}, () => {}, async () => { throw new Error('No se pudo crear'); }, () => conversation, async () => {}, { Medio: 'medium' });
   return { state, attachment, chip, calls, send };
 }
 test('una imagen sin texto viaja como bytes al proveedor y se retira del borrador', async () => {
@@ -46,4 +47,23 @@ test('un fallo al crear una sesión conserva el adjunto en su borrador original'
   const c = composer(false, 'n1'); await c.send();
   assert.deepEqual(c.state.chipsBy.n1, [c.chip]);
   assert.equal(c.calls.length, 0);
+});
+
+test('el texto con tokens viaja con las referencias en su sitio y no se envía vacío ni dos veces', async () => {
+  const c = composer();
+  const chip = { ...c.chip, kind: 'image', ref: 1 };
+  c.state.chipsBy.s1 = [chip]; c.state.drafts.s1 = 'mira [Imagen 1] y corrige';
+  let release!: () => void;
+  const calls: unknown[][] = [];
+  const conversation = { e: { error: null }, enviar: (...args: unknown[]) => { calls.push(args); return new Promise<void>((r) => { release = r; }); } };
+  const factory = new Function('S', 'conReferencias', 'enviando', 'EGG', 'toast', 'render', 'crearReal', 'conv', 'asegurar', 'ESFUERZO', `return (${stripTypeScriptTypes(sendSource)});`);
+  const send = factory(c.state, composeOutgoing, new Set<string>(), { sends: {} }, () => {}, () => {}, async () => null, () => conversation, async () => {}, { Medio: 'medium' });
+  const first = send(); const second = send();
+  await second; release(); await first;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'mira [Imagen 1: captura.png] y corrige');
+  assert.deepEqual(calls[0][3], [c.attachment]);
+  // Un borrador vacío o de solo espacios no se envía.
+  c.state.drafts.s1 = '   '; await send();
+  assert.equal(calls.length, 1);
 });

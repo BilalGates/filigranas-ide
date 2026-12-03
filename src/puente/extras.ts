@@ -9,6 +9,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { cancelReview, capabilities as capApi, extensions as extApi, githubLogin, pr as prApi, sessions as sesionesApi, TASK_KINDS, type PrDraft } from '../ipc';
 import { alPintar, trasPintar } from './ciclo';
+import { montarCuentaGithub, recargarCuenta } from './github';
 import { ambitoActual, olvidarRepo } from './cambios';
 import { M, numSesion, recargarEspacio, rutaDe } from './modelo';
 
@@ -56,7 +57,7 @@ function pararSondeo() { if (sondeo) clearInterval(sondeo); sondeo = null; }
 async function conectarGithub() {
   let st;
   try { st = await githubLogin.start(); } catch (err) { toast(`No se pudo iniciar la conexión: ${err}`); return; }
-  if (st.state === 'complete') { toast('GitHub ya está conectado'); olvidarRepo(); return; }
+  if (st.state === 'complete') { toast('GitHub ya está conectado'); olvidarRepo(); void recargarCuenta(); return; }
   if (st.state !== 'waiting') { toast(st.state === 'error' ? st.message : 'Conexión cancelada'); return; }
   const cancelar = () => { pararSondeo(); void githubLogin.cancel().catch(() => {}); window.closeSheet(); };
   const cuerpo = (code: string | null) => `<p>Abre GitHub en el navegador y escribe este código para autorizar a Filigranas mediante GitHub CLI.</p>
@@ -75,7 +76,7 @@ async function conectarGithub() {
         return;
       }
       pararSondeo(); window.closeSheet();
-      if (s.state === 'complete') { toast('GitHub conectado'); olvidarRepo(); }
+      if (s.state === 'complete') { toast('GitHub conectado'); olvidarRepo(); void recargarCuenta(); }
       else if (s.state === 'error') toast(`GitHub no se conectó: ${s.message}`);
     }, () => {});
   }, 1000);
@@ -233,7 +234,9 @@ export function montarExtras(plataforma: string, nativo: boolean) {
       { l: 'Capacidades…', i: 'shield', disabled: numSesion(id) == null, why: numSesion(id) == null ? 'El Project Manager no carga extensiones' : '', fn: () => { void capacidades(id); } },
       { l: 'Copiar referencia', i: 'copy', fn: () => window.copyText(`session://${PROJECTS.find((p: any) => p.id === s.project)?.name ?? ''}/${id}`) },
       { sep: true },
-      { l: 'Archivar', i: 'archive', d: 'Oculta de la lista. El historial se conserva.', fn: () => window.archiveSession(id) },
+      window.sessionArchived?.(id)
+        ? { l: 'Devolver a la lista', i: 'archive', d: 'Se archivó al entregarse. Vuelve a la lista activa.', fn: () => window.restoreSession(id) }
+        : { l: 'Archivar', i: 'archive', d: 'Oculta de la lista. El historial se conserva.', fn: () => window.archiveSession(id) },
       { l: 'Eliminar historial…', i: 'trash', danger: true, fn: () => borrarHistorial(id) },
     ];
     if (s.kind === 'pm') items.splice(1, 1);
@@ -245,6 +248,7 @@ export function montarExtras(plataforma: string, nativo: boolean) {
   ACT.irajustes = (el) => { S.set.cat = el.dataset.c; S.set.ext = null; go("ajustes"); };
   ACT.prdraft = () => { void prepararPr(); };
   ACT.ghconnect = () => { void conectarGithub(); };
+  montarCuentaGithub(() => { void conectarGithub(); });
   ACT.clone = () => clonar();
   montarCierre(nativo);
   montarVentana(plataforma);

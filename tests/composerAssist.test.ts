@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acceptResult, assistMessages, canSuggest, ghostKey, isCurrent } from '../src/composerAssist.ts';
+import { acceptResult, assistMessages, canSuggest, enterIntent, ghostKey, isCurrent } from '../src/composerAssist.ts';
 
 const key = (k: string, extra: Partial<{ shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean; isComposing: boolean }> = {}) =>
   ({ key: k, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, ...extra });
@@ -63,4 +63,21 @@ test('el contexto toma los últimos mensajes de texto y omite herramientas', () 
   assert.ok(!messages.some((m) => m.text.includes('ls -la')));
   assert.equal(messages.at(-1)?.text.length, 1200);
   assert.deepEqual(assistMessages([]), []);
+});
+
+const enterKey = (k: Partial<{ key: string; shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean; isComposing: boolean; keyCode: number; repeat: boolean }>) =>
+  ({ key: 'Enter', shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, ...k });
+
+test('Intro envía, Mayús+Intro añade línea y el IME nunca envía', () => {
+  assert.equal(enterIntent(enterKey({}), -Infinity, 1000), 'send');
+  assert.equal(enterIntent(enterKey({ metaKey: true }), -Infinity, 1000), 'send');
+  assert.equal(enterIntent(enterKey({ shiftKey: true })), null);
+  assert.equal(enterIntent(enterKey({ altKey: true })), null);
+  assert.equal(enterIntent(enterKey({ isComposing: true })), null);
+  assert.equal(enterIntent(enterKey({ keyCode: 229 })), null);
+  // WebKit cierra la composición justo antes del keydown de Intro.
+  assert.equal(enterIntent(enterKey({}), 1000, 1020), null);
+  assert.equal(enterIntent(enterKey({}), 1000, 1200), 'send');
+  assert.equal(enterIntent(enterKey({ repeat: true }), -Infinity, 1000), 'hold');
+  assert.equal(enterIntent(enterKey({ key: 'a' })), null);
 });

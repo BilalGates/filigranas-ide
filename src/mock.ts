@@ -273,6 +273,13 @@ mockIPC(
         return null;
       case 'get_workspace':
         return workspace();
+      case 'inbox_list':
+        return [];
+      case 'inbox_save':
+      case 'inbox_promote_to_task':
+        throw new Error('inbox_not_persisted_in_simulation');
+      case 'inbox_delete':
+        return null;
       case 'system_metrics':
         return { cpuPercent: 18.4, ramUsedBytes: 11.4 * 1024 ** 3, ramTotalBytes: 16 * 1024 ** 3, ramPercent: 71.2 };
       case 'home_summary':

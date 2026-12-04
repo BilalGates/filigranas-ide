@@ -31,6 +31,52 @@ export type PtyScope = {
   runtime: string;
 };
 
+export type InboxItem = {
+  id: number;
+  project: string | null;
+  title: string;
+  body: string;
+  kind: 'idea' | 'todo' | 'note';
+  priority: 'low' | 'normal' | 'high' | 'urgent' | null;
+  status: 'open' | 'done' | 'archived';
+  originRef: string | null;
+  workId: number | null;
+  taskId: number | null;
+  taskStatus: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+export type InboxInput = {
+  id?: number | null;
+  project?: string | null;
+  title: string;
+  body?: string | null;
+  kind?: 'idea' | 'todo' | 'note' | null;
+  priority?: 'low' | 'normal' | 'high' | 'urgent' | null;
+  status?: 'open' | 'done' | 'archived' | null;
+  originRef?: string | null;
+  workId?: number | null;
+};
+export type InboxPromoteResult = { item: InboxItem; taskId: number; created: boolean };
+export const inbox = {
+  list: (opts?: { project?: string | null; includeTransversal?: boolean; status?: string | null; query?: string | null }) =>
+    invoke<InboxItem[]>('inbox_list', {
+      project: opts?.project ?? null,
+      includeTransversal: opts?.includeTransversal ?? true,
+      status: opts?.status ?? null,
+      query: opts?.query ?? null,
+    }),
+  save: (input: InboxInput) => invoke<InboxItem>('inbox_save', { input }),
+  remove: (id: number) => invoke<void>('inbox_delete', { id }),
+  promoteToTask: (id: number, opts?: { project?: string | null; criteria?: string | null; priority?: string | null }) =>
+    invoke<InboxPromoteResult>('inbox_promote_to_task', {
+      id,
+      project: opts?.project ?? null,
+      criteria: opts?.criteria ?? null,
+      priority: opts?.priority ?? null,
+    }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

@@ -66,6 +66,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
+    crate::inbox::migrate(&conn)?;
     Ok(conn)
 }
 
@@ -123,6 +124,7 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     crate::github::migrate(conn)?;
     crate::delivery_auto::migrate(conn)?;
     crate::composer::migrate(conn)?;
+    crate::inbox::migrate(conn)?;
     Ok(())
 }
 

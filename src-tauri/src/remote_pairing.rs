@@ -326,6 +326,107 @@ pub fn remote_lease_acquire(app: AppHandle, device_token: String, resource_key: 
     acquire_lease(&mut conn, &dev.host_id, &resource_key, dev.id, now)
 }
 
+/// Procesa una petición HTTP/1.1 autenticada contra la base única del host (RM-03..04).
+/// Exige `Authorization: Bearer <device_token>` válido y no revocado; nunca duplica
+/// el runtime ni la base de datos.
+#[allow(dead_code)]
+pub fn handle_authenticated_http_request(conn: &Connection, raw_request: &str, now: i64) -> (u16, String) {
+    let mut lines = raw_request.lines();
+    let Some(req_line) = lines.next() else {
+        return (400, r#"{"error":"bad_request"}"#.into());
+    };
+    let mut parts = req_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("");
+    let mut bearer: Option<&str> = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("authorization") {
+                if let Some(tok) = v.trim().strip_prefix("Bearer ") {
+                    bearer = Some(tok.trim());
+                }
+            }
+        }
+    }
+    let Some(token) = bearer.filter(|t| !t.is_empty()) else {
+        return (401, r#"{"error":"remote_auth_required"}"#.into());
+    };
+    let device = match verify_device(conn, token, now) {
+        Ok(d) => d,
+        Err(e) => return (401, serde_json::json!({ "error": e }).to_string()),
+    };
+    match (method, path) {
+        ("GET", "/api/v1/host/ping") => (
+            200,
+            serde_json::json!({
+                "ok": true,
+                "hostId": device.host_id,
+                "deviceId": device.id,
+                "deviceName": device.device_name,
+            })
+            .to_string(),
+        ),
+        ("GET", "/api/v1/sessions") => {
+            let mut stmt = match conn.prepare(
+                "SELECT id, project, engine, name, closed FROM sessions ORDER BY id ASC LIMIT 200",
+            ) {
+                Ok(s) => s,
+                Err(e) => return (500, serde_json::json!({ "error": err(e) }).to_string()),
+            };
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "id": r.get::<_, i64>(0)?,
+                        "project": r.get::<_, String>(1)?,
+                        "engine": r.get::<_, String>(2)?,
+                        "name": r.get::<_, String>(3)?,
+                        "closed": r.get::<_, i64>(4)? != 0,
+                    }))
+                })
+                .and_then(|iter| iter.collect::<rusqlite::Result<Vec<_>>>());
+            match rows {
+                Ok(sessions) => (
+                    200,
+                    serde_json::json!({ "hostId": device.host_id, "sessions": sessions }).to_string(),
+                ),
+                Err(e) => (500, serde_json::json!({ "error": err(e) }).to_string()),
+            }
+        }
+        _ => (404, r#"{"error":"not_found"}"#.into()),
+    }
+}
+
+/// Atiende una conexión TCP/HTTP real sobre un `TcpListener` usando el manejador autenticado.
+#[allow(dead_code)]
+pub fn serve_single_http_connection(
+    listener: &std::net::TcpListener,
+    conn: &Connection,
+    now: i64,
+) -> CmdResult<u16> {
+    use std::io::{Read, Write};
+    let (mut stream, _) = listener.accept().map_err(err)?;
+    let mut buf = [0u8; 8192];
+    let n = stream.read(&mut buf).map_err(err)?;
+    let raw = String::from_utf8_lossy(&buf[..n]);
+    let (code, body) = handle_authenticated_http_request(conn, &raw, now);
+    let reason = match code {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        _ => "Internal Server Error",
+    };
+    let resp = format!(
+        "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(resp.as_bytes()).map_err(err)?;
+    Ok(code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,5 +470,56 @@ mod tests {
             .starts_with("remote_device_revoked:"));
         let l2 = acquire_lease(&mut conn, &host, "ws:main", paired2.device.id, 2_072).unwrap();
         assert_eq!(l2.device_id, paired2.device.id);
+    }
+
+    #[test]
+    fn real_tcp_remote_transport_enforces_bearer_auth_serves_host_sessions_and_blocks_revoked() {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let host = db::host_id(&conn).unwrap();
+        db::create_session(&conn, "/repo/a", "claude", "ps-1", &["alpha"]).unwrap();
+        let inv = create_invite(&conn, &host, 3_000).unwrap();
+        let paired = accept_invite(&mut conn, &inv.code, &inv.host_fingerprint, "ThinkPad", 3_010).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let send_req = move |req: String| -> String {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            out
+        };
+
+        // 1. Without Authorization header -> 401
+        let t1 = std::thread::spawn(move || send_req("GET /api/v1/host/ping HTTP/1.1\r\nHost: localhost\r\n\r\n".into()));
+        assert_eq!(serve_single_http_connection(&listener, &conn, 3_020).unwrap(), 401);
+        assert!(t1.join().unwrap().starts_with("HTTP/1.1 401"));
+
+        // 2. With valid device token -> 200 with real host sessions
+        let tok = paired.device_token.clone();
+        let t2 = std::thread::spawn(move || {
+            send_req(format!(
+                "GET /api/v1/sessions HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {tok}\r\n\r\n"
+            ))
+        });
+        assert_eq!(serve_single_http_connection(&listener, &conn, 3_025).unwrap(), 200);
+        let resp2 = t2.join().unwrap();
+        assert!(resp2.starts_with("HTTP/1.1 200"), "{resp2}");
+        assert!(resp2.contains("alpha") && resp2.contains(&host), "{resp2}");
+
+        // 3. After revocation -> 401 immediately
+        revoke_device(&mut conn, paired.device.id, 3_030).unwrap();
+        let tok2 = paired.device_token;
+        let t3 = std::thread::spawn(move || {
+            send_req(format!(
+                "GET /api/v1/host/ping HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {tok2}\r\n\r\n"
+            ))
+        });
+        assert_eq!(serve_single_http_connection(&listener, &conn, 3_035).unwrap(), 401);
+        assert!(t3.join().unwrap().starts_with("HTTP/1.1 401"));
     }
 }

@@ -1,4 +1,7 @@
 //! Integración Dokploy: vinculación por IDs estables, gate de producción y rollback seguro (DP-01..04).
+use std::io::Write;
+use std::process::Stdio;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -169,6 +172,153 @@ pub fn plan_rollback(
     read_deployment(conn, conn.last_insert_rowid())
 }
 
+fn curl_escape(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, String), String> {
+    let mut child = crate::system_curl::command()
+        .args(["-sS", "--max-time", "20", "-X", "POST", "-K", "-", "-w", "\n%{http_code}", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("dokploy_transport_error: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let cfg = format!(
+            "header = \"x-api-key: {}\"\nheader = \"Content-Type: application/json\"\ndata-raw = \"{}\"\n",
+            curl_escape(api_key),
+            curl_escape(body_json)
+        );
+        stdin
+            .write_all(cfg.as_bytes())
+            .map_err(|e| format!("dokploy_transport_error: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("dokploy_transport_error: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(format!("dokploy_transport_error: {stderr}"));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (body, code_str) = raw
+        .rsplit_once('\n')
+        .ok_or_else(|| "dokploy_transport_error: respuesta HTTP incompleta".to_string())?;
+    let code: u16 = code_str
+        .trim()
+        .parse()
+        .map_err(|_| "dokploy_transport_error: código HTTP inválido".to_string())?;
+    Ok((code, body.to_string()))
+}
+
+fn curl_get_health(url: &str) -> Result<u16, String> {
+    let out = crate::system_curl::command()
+        .args(["-sS", "--max-time", "15", "-w", "\n%{http_code}", url])
+        .output()
+        .map_err(|e| format!("dokploy_health_transport_error: {e}"))?;
+    if !out.status.success() {
+        return Err("dokploy_health_transport_error".into());
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (_, code_str) = raw
+        .rsplit_once('\n')
+        .ok_or_else(|| "dokploy_health_invalid_status".to_string())?;
+    code_str
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| "dokploy_health_invalid_status".into())
+}
+
+/// Ejecuta un despliegue o rollback planificado contra la API real de Dokploy (DP-02..04).
+/// Nunca marca `verified` sin confirmación HTTP 2xx (y health check si se indica);
+/// ante fallo de red/timeout marca `uncertain` para reconciliación explícita.
+#[allow(dead_code)]
+pub fn execute_deployment_via_api(
+    conn: &Connection,
+    deployment_id: i64,
+    api_token: &str,
+    health_url: Option<&str>,
+) -> CmdResult<DokployDeployment> {
+    let token = api_token.trim();
+    if token.is_empty() {
+        return Err("dokploy_api_token_required".into());
+    }
+    let dep = read_deployment(conn, deployment_id)?;
+    if dep.status != "planned" {
+        return Err(format!("dokploy_invalid_state: esperado planned, actual {}", dep.status));
+    }
+    let link = read_link(conn, dep.link_id)?;
+    if link.environment == "production" && !dep.production_gate_approved {
+        return Err("dokploy_production_gate_required: producción exige aprobación explícita separada".into());
+    }
+    conn.execute(
+        "UPDATE dokploy_deployments SET status = 'running' WHERE id = ?1",
+        [deployment_id],
+    )
+    .map_err(err)?;
+
+    let endpoint = format!(
+        "{}/api/{}",
+        link.endpoint_url.trim_end_matches('/'),
+        if dep.action == "rollback" {
+            "application.rollback"
+        } else {
+            "application.deploy"
+        }
+    );
+    let payload = serde_json::json!({
+        "applicationId": link.app_id,
+        "revisionSha": dep.revision_sha,
+        "imageDigest": dep.image_digest,
+    })
+    .to_string();
+
+    match curl_post_json(&endpoint, token, &payload) {
+        Ok((code, _body)) if (200..300).contains(&code) => {
+            if let Some(hurl) = health_url {
+                match curl_get_health(hurl) {
+                    Ok(hcode) if (200..300).contains(&hcode) => {}
+                    Ok(hcode) => {
+                        let _ = conn.execute(
+                            "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1",
+                            [deployment_id],
+                        );
+                        return Err(format!("dokploy_health_failed: HTTP {hcode}"));
+                    }
+                    Err(e) => {
+                        let _ = conn.execute(
+                            "UPDATE dokploy_deployments SET status = 'uncertain' WHERE id = ?1",
+                            [deployment_id],
+                        );
+                        return Err(e);
+                    }
+                }
+            }
+            conn.execute(
+                "UPDATE dokploy_deployments SET status = 'verified' WHERE id = ?1",
+                [deployment_id],
+            )
+            .map_err(err)?;
+            read_deployment(conn, deployment_id)
+        }
+        Ok((code, body)) => {
+            let _ = conn.execute(
+                "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1",
+                [deployment_id],
+            );
+            Err(format!("dokploy_api_error (HTTP {code}): {}", body.trim()))
+        }
+        Err(e) => {
+            let _ = conn.execute(
+                "UPDATE dokploy_deployments SET status = 'uncertain' WHERE id = ?1",
+                [deployment_id],
+            );
+            Err(e)
+        }
+    }
+}
+
 fn read_deployment(conn: &Connection, id: i64) -> CmdResult<DokployDeployment> {
     conn.query_row(
         "SELECT id, link_id, revision_sha, image_digest, action, status, production_gate_approved, created_at
@@ -266,5 +416,67 @@ mod tests {
 
         let rb = plan_rollback(&conn, prod.id, "1234567", true, false).unwrap();
         assert_eq!(rb.action, "rollback");
+    }
+
+    #[test]
+    fn real_http_deploy_verifies_200_fails_500_and_marks_uncertain_on_drop() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for (idx, status_line) in ["HTTP/1.1 200 OK", "HTTP/1.1 500 Internal Server Error", "DROP"]
+                .into_iter()
+                .enumerate()
+            {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                if idx == 0 {
+                    assert!(req.contains("x-api-key: dk-secret-1"), "{req}");
+                    assert!(req.contains("app-stg-1"), "{req}");
+                }
+                if status_line == "DROP" {
+                    drop(stream);
+                    continue;
+                }
+                let body = r#"{"ok":true}"#;
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let stg = save_link(
+            &conn,
+            "/repo/a",
+            LinkDokployInput {
+                project: "/repo/a".into(),
+                environment: "staging".into(),
+                app_id: "app-stg-1".into(),
+                endpoint_url: format!("http://{addr}"),
+                auto_deploy_detected: Some(false),
+            },
+        )
+        .unwrap();
+
+        let d1 = plan_deploy(&conn, stg.id, "abcdef1", None, false).unwrap();
+        let ok = execute_deployment_via_api(&conn, d1.id, "dk-secret-1", None).unwrap();
+        assert_eq!(ok.status, "verified");
+
+        let d2 = plan_deploy(&conn, stg.id, "abcdef2", None, false).unwrap();
+        assert!(execute_deployment_via_api(&conn, d2.id, "dk-secret-1", None).is_err());
+        assert_eq!(read_deployment(&conn, d2.id).unwrap().status, "failed");
+
+        let d3 = plan_deploy(&conn, stg.id, "abcdef3", None, false).unwrap();
+        assert!(execute_deployment_via_api(&conn, d3.id, "dk-secret-1", None).is_err());
+        assert_eq!(read_deployment(&conn, d3.id).unwrap().status, "uncertain");
+
+        server.join().unwrap();
     }
 }

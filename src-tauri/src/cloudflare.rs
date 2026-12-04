@@ -1,4 +1,7 @@
 //! Integración Cloudflare: escritor único DNS, plan revisado A/AAAA/CNAME y reconciliación (CF-01..04).
+use std::io::Write;
+use std::process::Stdio;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -188,6 +191,151 @@ pub fn transition_dns_plan(conn: &Connection, plan_id: i64, next_status: &str) -
     read_plan(conn, plan_id)
 }
 
+fn cf_curl_escape(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn cf_curl_request(
+    method: &str,
+    url: &str,
+    api_token: &str,
+    body_json: Option<&str>,
+) -> Result<(u16, String), String> {
+    let mut child = crate::system_curl::command()
+        .args(["-sS", "--max-time", "20", "-X", method, "-K", "-", "-w", "\n%{http_code}", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cloudflare_transport_error: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let mut cfg = format!(
+            "header = \"Authorization: Bearer {}\"\nheader = \"Content-Type: application/json\"\n",
+            cf_curl_escape(api_token)
+        );
+        if let Some(body) = body_json {
+            cfg.push_str(&format!("data-raw = \"{}\"\n", cf_curl_escape(body)));
+        }
+        stdin
+            .write_all(cfg.as_bytes())
+            .map_err(|e| format!("cloudflare_transport_error: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("cloudflare_transport_error: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(format!("cloudflare_transport_error: {stderr}"));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    let (body, code_str) = raw
+        .rsplit_once('\n')
+        .ok_or_else(|| "cloudflare_transport_error: respuesta HTTP incompleta".to_string())?;
+    let code: u16 = code_str
+        .trim()
+        .parse()
+        .map_err(|_| "cloudflare_transport_error: código HTTP inválido".to_string())?;
+    Ok((code, body.to_string()))
+}
+
+/// Aplica un plan DNS aprobado contra la API v4 real de Cloudflare (CF-02..04).
+/// Ninguna operación DNS se marca como `applied` sin HTTP 2xx + `"success": true` del proveedor.
+/// Ante error de red/timeout marca `uncertain` para reconciliación explícita.
+#[allow(dead_code)]
+pub fn apply_dns_plan_via_api(
+    conn: &Connection,
+    plan_id: i64,
+    api_token: &str,
+    api_base_url: &str,
+) -> CmdResult<DnsPlan> {
+    let token = api_token.trim();
+    if token.is_empty() {
+        return Err("cloudflare_api_token_required".into());
+    }
+    let plan = read_plan(conn, plan_id)?;
+    if plan.status != "approved" {
+        return Err(format!(
+            "cloudflare_plan_requires_approval: estado actual '{}'",
+            plan.status
+        ));
+    }
+    let zone = read_zone(conn, &plan.zone_id)?;
+    if zone.dns_writer != "cloudflare_direct" {
+        return Err("cloudflare_writer_delegated: escritor DNS delegado".into());
+    }
+    let url = format!(
+        "{}/zones/{}/dns_records",
+        api_base_url.trim_end_matches('/'),
+        zone.zone_id
+    );
+    let payload = serde_json::json!({
+        "type": plan.record_type,
+        "name": plan.record_name,
+        "content": plan.after_value,
+        "ttl": 1,
+    })
+    .to_string();
+
+    match cf_curl_request("POST", &url, token, Some(&payload)) {
+        Ok((code, body)) => {
+            let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            let confirmed = (200..300).contains(&code)
+                && parsed.get("success").and_then(|v| v.as_bool()) == Some(true);
+            if confirmed {
+                return transition_dns_plan(conn, plan_id, "applied");
+            }
+            Err(format!(
+                "cloudflare_provider_rejected (HTTP {code}): {}",
+                body.trim()
+            ))
+        }
+        Err(e) => {
+            let _ = transition_dns_plan(conn, plan_id, "uncertain");
+            Err(e)
+        }
+    }
+}
+
+/// Reconcilia un plan `uncertain` consultando los registros reales en Cloudflare (CF-04).
+#[allow(dead_code)]
+pub fn reconcile_dns_plan_via_api(
+    conn: &Connection,
+    plan_id: i64,
+    api_token: &str,
+    api_base_url: &str,
+) -> CmdResult<DnsPlan> {
+    let plan = read_plan(conn, plan_id)?;
+    if plan.status != "uncertain" {
+        return Err(format!(
+            "cloudflare_reconcile_only_uncertain: estado actual '{}'",
+            plan.status
+        ));
+    }
+    let url = format!(
+        "{}/zones/{}/dns_records?type={}&name={}",
+        api_base_url.trim_end_matches('/'),
+        plan.zone_id,
+        plan.record_type,
+        plan.record_name
+    );
+    let (code, body) = cf_curl_request("GET", &url, api_token.trim(), None)?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
+    let found = (200..300).contains(&code)
+        && parsed.get("success").and_then(|v| v.as_bool()) == Some(true)
+        && parsed
+            .get("result")
+            .and_then(|r| r.as_array())
+            .is_some_and(|arr| {
+                arr.iter().any(|rec| {
+                    rec.get("content").and_then(|v| v.as_str()) == Some(plan.after_value.as_str())
+                })
+            });
+    if !found {
+        return Err("cloudflare_reconcile_record_not_confirmed".into());
+    }
+    transition_dns_plan(conn, plan_id, "reconciled")
+}
+
 #[tauri::command]
 pub fn cloudflare_zone_save(app: AppHandle, input: LinkZoneInput) -> CmdResult<CloudflareZone> {
     let state = app.state::<AppState>();
@@ -301,5 +449,96 @@ mod tests {
         assert_eq!(uncertain.status, "uncertain");
         let reconciled = transition_dns_plan(&conn, plan.id, "reconciled").unwrap();
         assert_eq!(reconciled.status, "reconciled");
+    }
+
+    #[test]
+    fn real_http_apply_requires_provider_success_true_and_supports_reconcile() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let responses = [
+                ("HTTP/1.1 200 OK", r#"{"success":false,"errors":[{"message":"denied"}]}"#),
+                ("HTTP/1.1 200 OK", r#"{"success":true,"result":{"id":"rec-1"}}"#),
+                ("DROP", ""),
+                ("HTTP/1.1 200 OK", r#"{"success":true,"result":[{"content":"203.0.113.20"}]}"#),
+            ];
+            for (idx, (status_line, body)) in responses.into_iter().enumerate() {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                if idx == 0 {
+                    assert!(req.contains("Authorization: Bearer cf-tok-1"), "{req}");
+                }
+                if status_line == "DROP" {
+                    drop(stream);
+                    continue;
+                }
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        save_zone(
+            &conn,
+            "/repo/a",
+            LinkZoneInput {
+                zone_id: "z-live".into(),
+                project: "/repo/a".into(),
+                zone_name: "example.com".into(),
+                dns_writer: "cloudflare_direct".into(),
+            },
+        )
+        .unwrap();
+
+        let p1 = create_dns_plan(
+            &conn,
+            CreateDnsPlanInput {
+                zone_id: "z-live".into(),
+                record_type: "A".into(),
+                record_name: "api.example.com".into(),
+                before_value: None,
+                after_value: "203.0.113.10".into(),
+            },
+        )
+        .unwrap();
+        transition_dns_plan(&conn, p1.id, "approved").unwrap();
+        let base = format!("http://{addr}");
+
+        // Provider success:false must NOT mark applied.
+        assert!(apply_dns_plan_via_api(&conn, p1.id, "cf-tok-1", &base).is_err());
+        assert_eq!(read_plan(&conn, p1.id).unwrap().status, "approved");
+
+        // Provider success:true marks applied.
+        let applied = apply_dns_plan_via_api(&conn, p1.id, "cf-tok-1", &base).unwrap();
+        assert_eq!(applied.status, "applied");
+
+        // Dropped connection marks uncertain, then GET reconciles.
+        let p2 = create_dns_plan(
+            &conn,
+            CreateDnsPlanInput {
+                zone_id: "z-live".into(),
+                record_type: "A".into(),
+                record_name: "stg.example.com".into(),
+                before_value: None,
+                after_value: "203.0.113.20".into(),
+            },
+        )
+        .unwrap();
+        transition_dns_plan(&conn, p2.id, "approved").unwrap();
+        assert!(apply_dns_plan_via_api(&conn, p2.id, "cf-tok-1", &base).is_err());
+        assert_eq!(read_plan(&conn, p2.id).unwrap().status, "uncertain");
+
+        let rec = reconcile_dns_plan_via_api(&conn, p2.id, "cf-tok-1", &base).unwrap();
+        assert_eq!(rec.status, "reconciled");
+
+        server.join().unwrap();
     }
 }

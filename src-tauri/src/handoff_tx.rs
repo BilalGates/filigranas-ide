@@ -108,7 +108,51 @@ fn read_tx(conn: &Connection, id: i64) -> CmdResult<HandoffTx> {
     .ok_or_else(|| "transacción de handoff no encontrada".into())
 }
 
+/// Identidades reales del origen, siempre acotadas al proyecto autorizado.
+fn source_sessions(conn: &Connection, project: &str, thread: &str) -> CmdResult<Vec<i64>> {
+    let local_id = thread.strip_prefix("session:").or_else(|| thread.strip_prefix('c'))
+        .and_then(|id| id.parse::<i64>().ok());
+    let mut stmt = conn.prepare(
+        "SELECT id FROM sessions WHERE project=?1 AND closed=0
+         AND ((?2 IS NOT NULL AND id=?2) OR (?2 IS NULL AND provider_session=?3 AND provider_session!=''))",
+    ).map_err(err)?;
+    let ids = stmt.query_map(params![project, local_id, thread], |r| r.get(0))
+        .map_err(err)?.collect::<rusqlite::Result<Vec<i64>>>().map_err(err)?;
+    Ok(ids)
+}
+
+fn persisted_ceiling(conn: &Connection, project: &str, thread: &str) -> CmdResult<&'static str> {
+    let mut sources = source_sessions(conn, project, thread)?;
+    let pm = crate::chat::pm_id(conn, project).map_err(err)?;
+    let project_scope = thread == "main" || thread.starts_with("pm-") || thread == format!("pm:{project}")
+        || crate::db::project_for_thread(conn, thread).map_err(err)?.as_deref() == Some(project);
+    // Sin origen verificable no se acepta una elevación aportada por el cliente.
+    if sources.is_empty() && (!project_scope || pm.is_none()) { return Ok("read_only"); }
+    if let Some(pm) = pm { sources.push(pm); }
+    let mut modes = Vec::new();
+    for source in sources {
+        let mut stmt = conn.prepare(
+            "WITH RECURSIVE ancestors(id,parent_session) AS (
+                 SELECT id,parent_session FROM sessions WHERE id=?1 AND project=?2
+                 UNION
+                 SELECT s.id,s.parent_session FROM sessions s JOIN ancestors a ON s.id=a.parent_session WHERE s.project=?2
+             ) SELECT m.mode FROM ancestors a LEFT JOIN session_permission_modes m ON m.session_id=a.id",
+        ).map_err(err)?;
+        let saved = stmt.query_map(params![source, project], |r| r.get::<_, Option<String>>(0))
+            .map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        for mode in saved {
+            // Una sesión conocida sin preferencia usa el valor por defecto del motor.
+            let mode = mode.unwrap_or_else(|| crate::autoapprove::Mode::default().as_str().into());
+            modes.push(if mode == "readonly" { "read_only".into() } else { mode });
+        }
+    }
+    strictest_ceiling(&modes.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
 pub fn request_handoff(conn: &Connection, resolved_project: &str, input: StartHandoffInput) -> CmdResult<HandoffTx> {
+    if crate::automation::is_global_paused(conn)? {
+        return Err("automation_global_paused: no se puede iniciar un relevo con el kill-switch activo".into());
+    }
     let thread = input.logical_thread.trim();
     let from = input.from_provider.trim();
     let to = input.to_provider.trim();
@@ -116,7 +160,20 @@ pub fn request_handoff(conn: &Connection, resolved_project: &str, input: StartHa
     if thread.is_empty() || from.is_empty() || to.is_empty() || checkout.is_empty() {
         return Err("hilo, proveedores y checkout son obligatorios".into());
     }
-    let refs: Vec<&str> = input.ceilings.iter().map(String::as_str).collect();
+    let active_exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM handoff_transactions WHERE project = ?1 AND logical_thread = ?2 AND state NOT IN ('resumed','aborted'))",
+            params![resolved_project, thread],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if active_exists {
+        return Err("handoff_already_active: ya existe un relevo en curso para este hilo".into());
+    }
+    let mut all_ceilings: Vec<String> = input.ceilings;
+    // Los límites del cliente solo pueden restringir la política real del backend.
+    all_ceilings.push(persisted_ceiling(conn, resolved_project, thread)?.into());
+    let refs: Vec<&str> = all_ceilings.iter().map(String::as_str).collect();
     let ceiling = strictest_ceiling(&refs)?;
     conn.execute(
         "INSERT INTO handoff_transactions(project, logical_thread, from_provider, to_provider, checkout, permission_ceiling, state)
@@ -150,16 +207,22 @@ pub fn advance_handoff(
     if !allowed {
         return Err(format!("transición de handoff no permitida: {} -> {next_state}", cur.state));
     }
-    let stopped = origin_stopped.unwrap_or(cur.origin_stopped);
-    if next_state == "checkpoint_ready" {
+    if next_state != "aborted" && crate::automation::is_global_paused(conn)? {
+        return Err("automation_global_paused: kill-switch activo; relevo detenido".into());
+    }
+    // `origin_stopped` es monótono (una vez true no puede revertirse a false) y un checkpoint
+    // ya guardado nunca puede borrarse con una cadena vacía.
+    let stopped = cur.origin_stopped || origin_stopped.unwrap_or(false);
+    let incoming_cp = checkpoint_json.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let checkpoint = incoming_cp.or(cur.checkpoint_json);
+    if matches!(next_state, "checkpoint_ready" | "target_ready" | "transferring" | "resumed") {
         if !stopped {
             return Err("handoff_origin_not_stopped: confirma que el origen dejó de escribir antes del checkpoint".into());
         }
-        if checkpoint_json.map(str::trim).unwrap_or("").is_empty() {
+        if checkpoint.as_deref().map(str::trim).unwrap_or("").is_empty() {
             return Err("handoff_checkpoint_required: se requiere checkpoint durable".into());
         }
     }
-    let checkpoint = checkpoint_json.map(str::to_string).or(cur.checkpoint_json);
     conn.execute(
         "UPDATE handoff_transactions
          SET state = ?2, origin_stopped = ?3, checkpoint_json = ?4, updated_at = unixepoch()
@@ -171,10 +234,15 @@ pub fn advance_handoff(
 }
 
 #[tauri::command]
-pub fn handoff_tx_request(app: AppHandle, input: StartHandoffInput) -> CmdResult<HandoffTx> {
+pub fn handoff_tx_request(app: AppHandle, mut input: StartHandoffInput) -> CmdResult<HandoffTx> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     let project = workspace::project_path(&conn, &input.project)?;
+    // También respeta reducciones vigentes en este proceso, además de las persistidas.
+    for mode in std::iter::once(state.permissions.get_project(&project))
+        .chain(source_sessions(&conn, &project, input.logical_thread.trim())?.into_iter().map(|id| state.permissions.get(id))) {
+        input.ceilings.push(if mode == crate::autoapprove::Mode::ReadOnly { "read_only".into() } else { mode.as_str().into() });
+    }
     request_handoff(&conn, &project, input)
 }
 
@@ -198,6 +266,7 @@ mod tests {
     #[test]
     fn handoff_enforces_strictest_ceiling_origin_stop_and_ordered_state_machine() {
         let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        crate::db::create_session(&conn, "/repo/a", "claude", "thread-42", &["origen"]).unwrap();
         let tx = request_handoff(
             &conn,
             "/repo/a",
@@ -231,5 +300,49 @@ mod tests {
         assert_eq!(tx.state, "resumed");
         assert!(tx.origin_stopped);
         assert!(advance_handoff(&conn, tx.id, "aborted", None, None).is_err());
+    }
+
+    fn full_request(thread: &str) -> StartHandoffInput {
+        StartHandoffInput {
+            project: "/repo/a".into(), logical_thread: thread.into(), from_provider: "claude".into(),
+            to_provider: "codex".into(), checkout: "/repo/a".into(), ceilings: vec!["full".into()],
+        }
+    }
+
+    #[test]
+    fn handoff_reads_real_session_parent_and_project_permission_tables() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let parent = crate::db::create_session(&conn, "/repo/a", "claude", "parent", &["padre"]).unwrap();
+        let child = crate::db::create_session(&conn, "/repo/a", "claude", "child", &["hija"]).unwrap();
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2", params![parent.id, child.id]).unwrap();
+        conn.execute("INSERT INTO session_permission_modes VALUES(?1,'readonly'),(?2,'full')", params![parent.id, child.id]).unwrap();
+        // Ninguna tabla ficticia: esta llamada debe rebajar el full del cliente.
+        let tx = request_handoff(&conn, "/repo/a", full_request(&format!("c{}", child.id))).unwrap();
+        assert_eq!(tx.permission_ceiling, "read_only");
+        assert_eq!(persisted_ceiling(&conn, "/repo/a", &format!("session:{}", child.id)).unwrap(), "read_only");
+        assert_eq!(persisted_ceiling(&conn, "/repo/a", "child").unwrap(), "read_only");
+
+        conn.execute("UPDATE session_permission_modes SET mode='full' WHERE session_id=?1", [parent.id]).unwrap();
+        let foreign = crate::db::create_session(&conn, "/repo/b", "claude", "foreign", &["ajena"]).unwrap();
+        conn.execute("INSERT INTO session_permission_modes VALUES(?1,'readonly')", [foreign.id]).unwrap();
+        assert_eq!(persisted_ceiling(&conn, "/repo/a", "child").unwrap(), "full", "no mezcla permisos de otros proyectos");
+        conn.execute("INSERT INTO project_manager_claude(project,session_id,active) VALUES('/repo/a',?1,1)", [parent.id]).unwrap();
+        conn.execute("UPDATE session_permission_modes SET mode='ask' WHERE session_id=?1", [parent.id]).unwrap();
+        assert_eq!(persisted_ceiling(&conn, "/repo/a", "child").unwrap(), "ask");
+        assert_eq!(persisted_ceiling(&conn, "/repo/a", "pm-p1").unwrap(), "ask");
+        assert_eq!(persisted_ceiling(&conn, "/repo/a", &format!("c{}", foreign.id)).unwrap(), "read_only");
+        assert_eq!(persisted_ceiling(&conn, "/repo/a", "desconocido").unwrap(), "read_only");
+    }
+
+    #[test]
+    fn handoff_does_not_ignore_permission_read_errors_or_invalid_modes() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let origin = crate::db::create_session(&conn, "/repo/a", "claude", "source", &["origen"]).unwrap();
+        conn.execute("INSERT INTO session_permission_modes VALUES(?1,'invalid')", [origin.id]).unwrap();
+        assert!(request_handoff(&conn, "/repo/a", full_request("source")).unwrap_err().contains("modo de permiso no válido"));
+        conn.execute_batch("ALTER TABLE session_permission_modes RENAME TO saved_modes").unwrap();
+        assert!(request_handoff(&conn, "/repo/a", full_request("source")).unwrap_err().contains("session_permission_modes"));
+        let count: i64 = conn.query_row("SELECT count(*) FROM handoff_transactions", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
     }
 }

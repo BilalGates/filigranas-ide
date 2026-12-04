@@ -830,26 +830,85 @@ mod tests {
 
 /// Text delegation queue. The same task_run is claimed and dispatched exactly once.
 pub fn enqueue_session(app: &AppHandle, session: i64, prompt: String, effort: Option<String>) -> CmdResult<i64> {
-    let state=app.state::<AppState>();
-    let run={
-        let mut conn=state.db.lock().map_err(err)?;
-        let s=crate::db::session(&conn,session).map_err(err)?.ok_or("sesión cerrada")?;
-        if crate::chat::is_pm(&conn,session).map_err(err)? {return Err("usa el envío del coordinador para el PM".into());}
-        let task=match tasks::linked(&conn,session).map_err(err)? {Some(task)=>{
-            // Un intento que nunca podría reclamarse no se encola en silencio (F04).
-            let status:String=conn.query_row("SELECT status FROM tasks WHERE id=?1",[task],|r|r.get(0)).map_err(err)?;
-            if let Some(reason)=tasks::unqueueable(&status) {return Err(reason.into());}
-            task
-        },None=>{
-            let title=prompt.lines().find(|l|!l.trim().is_empty()).unwrap_or("Encargo").chars().take(110).collect::<String>();
-            let task=tasks::delegation(&mut conn,&s.project,None,&title,&prompt,&prompt,&s.engine,"senior")?;
-            tasks::link(&conn,&s.project,task,session)?;task
-        }};
-        let run=prepare(&conn,&s.project,&session_scope(session),&s.engine,Some(session),Some(task),&prompt,false)?;
-        conn.execute("UPDATE task_runs SET outcome='queued',queue_effort=?2 WHERE id=?1",rusqlite::params![run,effort]).map_err(err)?;
+    enqueue_session_with_blocks(app, session, prompt, effort, None)
+}
+
+fn ensure_queue_blocks_col(conn: &Connection) -> rusqlite::Result<()> {
+    crate::db::add_columns(conn, "task_runs", &[("queue_blocks_json", "TEXT")])
+}
+
+/// Construye el `Message` real al despachar un turno de cola: si hay `queue_blocks_json`
+/// preserva el orden exacto de bloques (texto/imagen/archivo) y valida capacidades del adaptador.
+pub(crate) fn prepare_queued_message(
+    root: &std::path::Path,
+    engine: &str,
+    prompt: String,
+    blocks_json: Option<&str>,
+) -> CmdResult<crate::attachments::Message> {
+    if let Some(raw) = blocks_json.map(str::trim).filter(|s| !s.is_empty()) {
+        let blocks: Vec<crate::attachments::MessageBlock> =
+            serde_json::from_str(raw).map_err(|e| format!("bloques en cola inválidos: {e}"))?;
+        let msg = crate::attachments::Message::prepare_blocks(root, blocks)?;
+        let caps = crate::attachments::adapter_capabilities(engine.to_string());
+        msg.serialize_for(caps)?;
+        return Ok(msg);
+    }
+    Ok(crate::attachments::Message::text(prompt))
+}
+
+pub fn enqueue_session_with_blocks(
+    app: &AppHandle,
+    session: i64,
+    prompt: String,
+    effort: Option<String>,
+    blocks: Option<Vec<crate::attachments::MessageBlock>>,
+) -> CmdResult<i64> {
+    let blocks_json = match blocks {
+        Some(list) if !list.is_empty() => Some(serde_json::to_string(&list).map_err(err)?),
+        _ => None,
+    };
+    let run = {
+        let state = app.state::<AppState>();
+        let mut conn = state.db.lock().map_err(err)?;
+        ensure_queue_blocks_col(&conn).map_err(err)?;
+        let s = crate::db::session(&conn, session).map_err(err)?.ok_or("sesión cerrada")?;
+        if crate::chat::is_pm(&conn, session).map_err(err)? {
+            return Err("usa el envío del coordinador para el PM".into());
+        }
+        let task = match tasks::linked(&conn, session).map_err(err)? {
+            Some(task) => {
+                let status: String = conn
+                    .query_row("SELECT status FROM tasks WHERE id=?1", [task], |r| r.get(0))
+                    .map_err(err)?;
+                if let Some(reason) = tasks::unqueueable(&status) {
+                    return Err(reason.into());
+                }
+                task
+            }
+            None => {
+                let title = prompt
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("Encargo")
+                    .chars()
+                    .take(110)
+                    .collect::<String>();
+                let task = tasks::delegation(&mut conn, &s.project, None, &title, &prompt, &prompt, &s.engine, "senior")?;
+                tasks::link(&conn, &s.project, task, session)?;
+                task
+            }
+        };
+        let run = prepare(&conn, &s.project, &session_scope(session), &s.engine, Some(session), Some(task), &prompt, false)?;
+        conn.execute(
+            "UPDATE task_runs SET outcome='queued', queue_effort=?2, queue_blocks_json=?3 WHERE id=?1",
+            rusqlite::params![run, effort, blocks_json],
+        )
+        .map_err(err)?;
         run
     };
-    tasks::changed(app); wake_queue(app); Ok(run)
+    tasks::changed(app);
+    wake_queue(app);
+    Ok(run)
 }
 
 /// Intento reclamado: (run, sesión, prompt literal, esfuerzo).
@@ -888,7 +947,15 @@ pub fn wake_queue(app: &AppHandle) {
             let result=(|| {
                 let session=crate::claude::open_session(&state,id)?;
                 let effort=crate::routing::prepare(&app,&session,run,effort)?;
-                let message=crate::attachments::Message::text(prompt);
+                let blocks_json: Option<String> = {
+                    let conn = state.db.lock().map_err(err)?;
+                    let _ = ensure_queue_blocks_col(&conn);
+                    conn.query_row("SELECT queue_blocks_json FROM task_runs WHERE id=?1", [run], |r| r.get(0))
+                        .optional()
+                        .map_err(err)?
+                        .flatten()
+                };
+                let message = prepare_queued_message(std::path::Path::new(session.cwd()), &session.engine, prompt, blocks_json.as_deref())?;
                 if session.engine=="codex" {
                     let task=tasks::linked(&*state.db.lock().map_err(err)?,id).map_err(err)?;
                     crate::codex::send_prepared(&app,&session.project,Some(&session),task,message,effort,run)
@@ -901,11 +968,18 @@ pub fn wake_queue(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn flow_enqueue(app: AppHandle, project: String, session: i64, prompt: String, effort: Option<String>) -> CmdResult<i64> {
+pub fn flow_enqueue(
+    app: AppHandle,
+    project: String,
+    session: i64,
+    prompt: String,
+    effort: Option<String>,
+    blocks: Option<Vec<crate::attachments::MessageBlock>>,
+) -> CmdResult<i64> {
     {let state=app.state::<AppState>();let conn=state.db.lock().map_err(err)?;
      let project=crate::workspace::project_path(&conn,&project)?;
      if !crate::db::session(&conn,session).map_err(err)?.is_some_and(|s|s.project==project) {return Err("sesión fuera del proyecto".into());}}
-    enqueue_session(&app,session,prompt,effort)
+    enqueue_session_with_blocks(&app,session,prompt,effort,blocks)
 }
 
 #[tauri::command]
@@ -1079,5 +1153,30 @@ mod queue_control_tests {
         assert_eq!(claimed2.0, r2);
         assert_eq!(claimed2.2, "editado 2");
         assert_eq!(claimed2.3.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn queued_ordered_blocks_preserve_interleaved_images_and_block_non_vision_adapters() {
+        let dir = std::env::temp_dir().join(format!("filigranas-qblocks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Minimal valid 1x1 PNG encoded in base64.
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+        let blocks = vec![
+            crate::attachments::MessageBlock::Text { text: "antes".into() },
+            crate::attachments::MessageBlock::File { name: "captura.png".into(), data: png_b64.into() },
+            crate::attachments::MessageBlock::Text { text: "despues".into() },
+        ];
+        let raw = serde_json::to_string(&blocks).unwrap();
+
+        let ok = prepare_queued_message(&dir, "claude", "fallback".into(), Some(&raw)).unwrap();
+        assert!(ok.is_ordered());
+        assert!(ok.has_images());
+
+        let denied = prepare_queued_message(&dir, "opencode", "fallback".into(), Some(&raw))
+            .err()
+            .expect("debe rechazar adaptador sin visión");
+        assert!(denied.starts_with("adapter_no_vision:"), "{denied}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

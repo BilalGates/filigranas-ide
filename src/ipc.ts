@@ -254,6 +254,14 @@ export const pty = {
 
 // Coordinador (Codex app-server). Tipos reducidos a lo que se pinta.
 export type ChatAttachment = { kind: 'file'; name: string; data: string } | { kind: 'link'; url: string };
+export type MessageBlock =
+  | { kind: 'text'; text: string }
+  | { kind: 'file'; name: string; data: string }
+  | { kind: 'link'; url: string }
+  | { kind: 'ref'; ref_kind: string; target: string; label?: string | null };
+export type AdapterMultimodalCapabilities = { vision: boolean; interleavedImages: boolean };
+export const adapterCapabilities = (engine: string) =>
+  invoke<AdapterMultimodalCapabilities>('adapter_capabilities', { engine });
 
 export type CItem = {
   id: string;

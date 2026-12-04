@@ -1016,8 +1016,14 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
             return Err(format!("No se pudo registrar el enrutamiento Jev: {error}"));
         }
     };
-    let inputs: Vec<_> = std::iter::once(json!({ "type": "text", "text": input, "text_elements": [] }))
-        .chain(message.codex_images()).collect();
+    let inputs: Vec<_> = if message.is_ordered() {
+        let prefix = message.context_prefix(&input);
+        message.codex_ordered_payload(prefix)?
+    } else {
+        std::iter::once(json!({ "type": "text", "text": input, "text_elements": [] }))
+            .chain(message.codex_images())
+            .collect()
+    };
     // Keep mutations behind app-server approval requests even in Full Control.
     // Filigranas resolves them through its policy; bypassing the CLI's gate
     // would also bypass the PM, publication and destructive-operation guards.
@@ -1062,11 +1068,14 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn coordinator_send(app: AppHandle, project: String, text: String, effort: Option<String>, session: Option<i64>,
     task: Option<i64>, attachments: Option<Vec<crate::attachments::Attachment>>,
+    blocks: Option<Vec<crate::attachments::MessageBlock>>,
 ) -> CmdResult<()> {
     let attachments = attachments.unwrap_or_default();
-    if text.trim().is_empty() && attachments.is_empty() {
+    let has_blocks = blocks.as_ref().is_some_and(|b| !b.is_empty());
+    if !has_blocks && text.trim().is_empty() && attachments.is_empty() {
         return Err("mensaje vacío".into());
     }
     // «auto» enruta con Jev en las tareas del PM; fuera de ellas usa el esfuerzo por defecto del modelo.
@@ -1078,7 +1087,11 @@ pub async fn coordinator_send(app: AppHandle, project: String, text: String, eff
         let state = app.state::<AppState>();
         let path = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let direct = direct_session(&state, &path, session)?;
-        let message = crate::attachments::Message::prepare(&app.path().app_data_dir().map_err(err)?, text, attachments)?;
+        let root = app.path().app_data_dir().map_err(err)?;
+        let message = match blocks.filter(|b| !b.is_empty()) {
+            Some(blocks) => crate::attachments::Message::prepare_blocks(&root, blocks)?,
+            None => crate::attachments::Message::prepare(&root, text, attachments)?,
+        };
         send_turn(&app, &path, direct.as_ref(), task, message, effort)
     })
     .await

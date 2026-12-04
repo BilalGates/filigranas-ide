@@ -261,6 +261,11 @@ mockIPC(
         throw new Error('identity_not_persisted_in_simulation');
       case 'pty_scopes':
         return [];
+      case 'adapter_capabilities': {
+        const engine = String((args as Record<string, unknown> | undefined)?.engine ?? '');
+        const vision = engine === 'claude' || engine === 'codex';
+        return { vision, interleavedImages: vision };
+      }
       case 'get_workspace':
         return workspace();
       case 'system_metrics':

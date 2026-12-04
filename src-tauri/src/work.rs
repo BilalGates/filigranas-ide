@@ -107,10 +107,13 @@ fn read_work_row(r: &rusqlite::Row) -> rusqlite::Result<Work> {
 }
 
 pub fn current(conn: &Connection, project: &str) -> CmdResult<Option<Work>> {
+    // Los comandos heredados operan sobre la carpeta principal. Los objetivos
+    // aislados se consultan con list_active y no deben sustituir su trabajo Git.
     let work = conn
         .query_row(
             "SELECT id,objective,branch,base_commit,state,tests,evidence,reviewed_head,pr_url,checkout
-             FROM work_sessions WHERE project=?1 ORDER BY (state!='finished') DESC,id DESC LIMIT 1",
+             FROM work_sessions WHERE project=?1 AND COALESCE(checkout,project)=project
+             ORDER BY (state!='finished') DESC,id DESC LIMIT 1",
             [project],
             read_work_row,
         )
@@ -894,6 +897,20 @@ mod tests {
         let ids: Vec<i64> = active.iter().map(|w| w.id).collect();
         assert_eq!(ids, vec![main_w.id, iso_a.id, iso_b.id]);
 
+        // El objetivo aislado más reciente no redirige Git ni el reparto del principal.
+        assert_eq!(current(&conn, &project).unwrap().unwrap().id, main_w.id);
+        git_idle(&conn, &project).unwrap();
+        conn.execute("UPDATE work_sessions SET state='review' WHERE id=?1", [iso_b.id]).unwrap();
+        let chat = db::create_session(&conn, &project, "claude", "principal", &["principal"]).unwrap();
+        before_turn(&conn, &project, Some(chat.id)).unwrap();
+        let assigned: i64 = conn.query_row("SELECT work_id FROM work_agents WHERE session_id=?1", [chat.id], |r| r.get(0)).unwrap();
+        assert_eq!(assigned, main_w.id);
+        commit(&project);
+        prepare(&conn, &project, "passed", "regresión de workspaces paralelos").unwrap();
+        assert_eq!(current(&conn, &project).unwrap().unwrap().state, "review");
+        let isolated_state: String = conn.query_row("SELECT state FROM work_sessions WHERE id=?1", [iso_a.id], |r| r.get(0)).unwrap();
+        assert_eq!(isolated_state, "active");
+
         // Duplicate active workspace on the same checkout must be rejected.
         let dup = create_isolated(
             &conn,
@@ -905,6 +922,20 @@ mod tests {
         .unwrap_err();
         assert!(dup.contains("ya existe un workspace activo"), "{dup}");
 
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn isolated_workspace_does_not_prevent_starting_shared_work() {
+        let (dir, project, mut conn) = fixture();
+        let checkout = dir.join("aislado");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let isolated = create_isolated(&conn, &project, "Aislado", "feat/aislado", &checkout.to_string_lossy()).unwrap();
+        assert!(current(&conn, &project).unwrap().is_none());
+        let shared = start(&mut conn, &project, "Principal", "feat", "principal", false).unwrap();
+        assert_eq!(current(&conn, &project).unwrap().unwrap().id, shared.id);
+        assert_eq!(list_active(&conn, &project).unwrap().iter().map(|w| w.id).collect::<Vec<_>>(), vec![isolated.id, shared.id]);
         drop(conn);
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -1064,6 +1064,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
         let scope = runs::session_scope(id);
         let previous = runs::last_task(&tx, &scope).map_err(err)?;
         let run = runs::begin_prepared(&tx, &session.project, &scope, &session.engine, (!project_pm).then_some(id), task,Some(prepared))?;
+        crate::writer_lease::acquire_in_tx(&tx, Path::new(session.cwd()), run, (!project_pm).then_some(id))?;
         let input = runs::task_input(&tx, run, &session.project, task, previous, text)?;
         let input = crate::chat::with_context(&tx, &session.project, (!project_pm).then_some(id), run, input)?;
         let input = crate::capabilities::turn_context(app, &tx, &session.project, (!project_pm).then_some(id), run, input)?;

@@ -980,6 +980,8 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
         let task = if manager { task } else if let Some(session) = direct { tasks::linked(&tx, session.id).map_err(err)? } else { task };
         let previous = runs::last_task(&tx, &thread_id).map_err(err)?;
         let run = runs::begin_prepared(&tx, path, &thread_id, "codex", direct.map(|s| s.id), task, Some(prepared))?;
+        let checkout = direct.map(|s| s.cwd()).unwrap_or(path);
+        crate::writer_lease::acquire_in_tx(&tx, std::path::Path::new(checkout), run, direct.map(|s| s.id))?;
         let input = runs::task_input(&tx, run, path, task, previous, text)?;
         let input = crate::chat::with_context(&tx, path, session_id, run, input)?;
         let input = crate::capabilities::turn_context(app, &tx, path, session_id, run, input)?;

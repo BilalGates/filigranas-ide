@@ -23,15 +23,27 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            UNIQUE(project, workspace_id, page_key)
          );
          CREATE TABLE IF NOT EXISTS qa_mutation_approvals (
-           token_hash     TEXT PRIMARY KEY,
-           session_id     INTEGER NOT NULL REFERENCES qa_sessions(id) ON DELETE CASCADE,
-           origin         TEXT NOT NULL,
-           action_summary TEXT NOT NULL,
-           expires_at     INTEGER NOT NULL,
-           consumed_at    INTEGER
+           token_hash      TEXT PRIMARY KEY,
+           session_id      INTEGER NOT NULL REFERENCES qa_sessions(id) ON DELETE CASCADE,
+           origin          TEXT NOT NULL,
+           actor_id        TEXT NOT NULL DEFAULT '',
+           action_kind     TEXT NOT NULL DEFAULT '',
+           target_selector TEXT NOT NULL DEFAULT '',
+           action_summary  TEXT NOT NULL,
+           expires_at      INTEGER NOT NULL,
+           consumed_at     INTEGER
          );
          CREATE INDEX IF NOT EXISTS qa_mutation_approvals_session
            ON qa_mutation_approvals(session_id, consumed_at);",
+    )?;
+    crate::db::add_columns(
+        conn,
+        "qa_mutation_approvals",
+        &[
+            ("actor_id", "TEXT NOT NULL DEFAULT ''"),
+            ("action_kind", "TEXT NOT NULL DEFAULT ''"),
+            ("target_selector", "TEXT NOT NULL DEFAULT ''"),
+        ],
     )
 }
 
@@ -58,6 +70,15 @@ pub struct QaActionCheck {
     #[allow(dead_code)]
     #[serde(default)]
     pub mutating_authorized: bool,
+    /// Identidad del actor que solicita la acción (ej. `agent:claude:42`).
+    #[serde(default)]
+    pub actor_id: Option<String>,
+    /// Tipo concreto de acción (ej. `click`, `submit`, `delete`).
+    #[serde(default)]
+    pub action_kind: Option<String>,
+    /// Destino concreto en la página (selector o ruta objetivo).
+    #[serde(default)]
+    pub target_selector: Option<String>,
     /// Token de aprobación de un solo uso emitido por `grant_mutation_approval`.
     #[serde(default)]
     pub approval_token: Option<String>,
@@ -70,6 +91,9 @@ pub struct QaMutationGrant {
     pub token: String,
     pub session_id: i64,
     pub origin: String,
+    pub actor_id: String,
+    pub action_kind: String,
+    pub target_selector: String,
     pub action_summary: String,
     pub expires_at: i64,
 }
@@ -80,18 +104,28 @@ fn sha256_hex(input: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// Emite un token de aprobación de un solo uso ligado a `(session_id, origin)` y TTL acotado (10..=300 s).
+/// Emite un token de aprobación de un solo uso ligado a `(session_id, origin, actor_id, action_kind, target_selector)` y TTL acotado (10..=300 s).
 #[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
 pub fn grant_mutation_approval(
     conn: &Connection,
     session_id: i64,
+    actor_id: &str,
+    action_kind: &str,
     target_url: &str,
+    target_selector: &str,
     action_summary: &str,
     ttl_secs: i64,
 ) -> CmdResult<QaMutationGrant> {
+    let actor = actor_id.trim();
+    let kind = action_kind.trim();
+    let target = target_selector.trim();
     let summary = action_summary.trim();
-    if summary.is_empty() {
-        return Err("qa_mutation_summary_required: describe la acción mutante antes de autorizarla".into());
+    if actor.is_empty() || kind.is_empty() || target.is_empty() || summary.is_empty() {
+        return Err(
+            "qa_mutation_binding_required: actorId, actionKind, targetSelector y resumen son obligatorios"
+                .into(),
+        );
     }
     let session = read_session(conn, session_id)?;
     let origin = validate_target_url(target_url, &session.allowlist)?;
@@ -103,15 +137,18 @@ pub fn grant_mutation_approval(
     let token = format!("qamut-{}", uuid::Uuid::new_v4());
     let token_hash = sha256_hex(&token);
     conn.execute(
-        "INSERT INTO qa_mutation_approvals(token_hash, session_id, origin, action_summary, expires_at)
-         VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![token_hash, session_id, origin, summary, expires_at],
+        "INSERT INTO qa_mutation_approvals(token_hash, session_id, origin, actor_id, action_kind, target_selector, action_summary, expires_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![token_hash, session_id, origin, actor, kind, target, summary, expires_at],
     )
     .map_err(err)?;
     Ok(QaMutationGrant {
         token,
         session_id,
         origin,
+        actor_id: actor.into(),
+        action_kind: kind.into(),
+        target_selector: target.into(),
         action_summary: summary.into(),
         expires_at,
     })
@@ -275,19 +312,38 @@ pub fn authorize_agent_action(conn: &Connection, check: &QaActionCheck) -> CmdRe
                 "qa_mutation_denied: acción mutante requiere token de aprobación emitido por el backend"
                     .to_string()
             })?;
+        let actor = check
+            .actor_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| "qa_mutation_denied: falta actorId para validar la autorización".to_string())?;
+        let kind = check
+            .action_kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| "qa_mutation_denied: falta actionKind para validar la autorización".to_string())?;
+        let target = check
+            .target_selector
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| "qa_mutation_denied: falta targetSelector para validar la autorización".to_string())?;
         let token_hash = sha256_hex(raw_token);
         let consumed = conn
             .execute(
                 "UPDATE qa_mutation_approvals
                  SET consumed_at = unixepoch()
                  WHERE token_hash = ?1 AND session_id = ?2 AND origin = ?3
+                   AND actor_id = ?4 AND action_kind = ?5 AND target_selector = ?6
                    AND consumed_at IS NULL AND expires_at >= unixepoch()",
-                params![token_hash, check.session_id, origin],
+                params![token_hash, check.session_id, origin, actor, kind, target],
             )
             .map_err(err)?;
         if consumed != 1 {
             return Err(
-                "qa_mutation_denied: token de aprobación inválido, caducado, ya consumido o fuera de ámbito"
+                "qa_mutation_denied: token de aprobación inválido, caducado, ya consumido o no coincide con sesión/actor/acción/destino"
                     .into(),
             );
         }
@@ -348,6 +404,9 @@ mod tests {
                 url: "http://127.0.0.1:1473/dashboard".into(),
                 mutating: false,
                 mutating_authorized: false,
+                actor_id: None,
+                action_kind: None,
+                target_selector: None,
                 approval_token: None,
                 touches_auth_or_captcha: false,
             },
@@ -366,6 +425,9 @@ mod tests {
                 url: "http://127.0.0.1:1473/dashboard".into(),
                 mutating: false,
                 mutating_authorized: false,
+                actor_id: None,
+                action_kind: None,
+                target_selector: None,
                 approval_token: None,
                 touches_auth_or_captcha: false,
             },
@@ -408,6 +470,9 @@ mod tests {
                     url: bad_url.into(),
                     mutating: false,
                     mutating_authorized: false,
+                    actor_id: None,
+                    action_kind: None,
+                    target_selector: None,
                     approval_token: None,
                     touches_auth_or_captcha: false,
                 },
@@ -423,6 +488,9 @@ mod tests {
                 url: "http://127.0.0.1:3000/delete".into(),
                 mutating: true,
                 mutating_authorized: true,
+                actor_id: Some("agent:claude:1".into()),
+                action_kind: Some("click".into()),
+                target_selector: Some("#delete-1".into()),
                 approval_token: None,
                 touches_auth_or_captcha: false,
             },
@@ -430,15 +498,44 @@ mod tests {
         .unwrap_err();
         assert!(mut_err.starts_with("qa_mutation_denied:"), "{mut_err}");
 
-        // Con token emitido por el backend: válido una sola vez y solo para ese origen/sesión.
+        // Con token emitido por el backend: vinculado exactamente a (session, actor, action, target, origin).
         let grant = grant_mutation_approval(
             &conn,
             s.id,
+            "agent:claude:1",
+            "click",
             "http://127.0.0.1:3000/delete",
+            "#delete-1",
             "Borrar registro de prueba",
             60,
         )
         .unwrap();
+
+        // Intentar reutilizar el token para otro actor, acción o destino debe fallar SIN consumirlo.
+        for (actor, action, target) in [
+            ("agent:codex:2", "click", "#delete-1"),
+            ("agent:claude:1", "submit", "#delete-1"),
+            ("agent:claude:1", "click", "#delete-all"),
+        ] {
+            let mismatch = authorize_agent_action(
+                &conn,
+                &QaActionCheck {
+                    session_id: s.id,
+                    url: "http://127.0.0.1:3000/delete".into(),
+                    mutating: true,
+                    mutating_authorized: true,
+                    actor_id: Some(actor.into()),
+                    action_kind: Some(action.into()),
+                    target_selector: Some(target.into()),
+                    approval_token: Some(grant.token.clone()),
+                    touches_auth_or_captcha: false,
+                },
+            )
+            .unwrap_err();
+            assert!(mismatch.starts_with("qa_mutation_denied:"), "{mismatch}");
+        }
+
+        // Con la tupla exacta sí autoriza una sola vez.
         assert_eq!(
             authorize_agent_action(
                 &conn,
@@ -447,6 +544,9 @@ mod tests {
                     url: "http://127.0.0.1:3000/delete".into(),
                     mutating: true,
                     mutating_authorized: true,
+                    actor_id: Some("agent:claude:1".into()),
+                    action_kind: Some("click".into()),
+                    target_selector: Some("#delete-1".into()),
                     approval_token: Some(grant.token.clone()),
                     touches_auth_or_captcha: false,
                 },
@@ -462,6 +562,9 @@ mod tests {
                 url: "http://127.0.0.1:3000/delete".into(),
                 mutating: true,
                 mutating_authorized: true,
+                actor_id: Some("agent:claude:1".into()),
+                action_kind: Some("click".into()),
+                target_selector: Some("#delete-1".into()),
                 approval_token: Some(grant.token),
                 touches_auth_or_captcha: false,
             },
@@ -476,6 +579,9 @@ mod tests {
                 url: "http://127.0.0.1:3000/login".into(),
                 mutating: false,
                 mutating_authorized: false,
+                actor_id: None,
+                action_kind: None,
+                target_selector: None,
                 approval_token: None,
                 touches_auth_or_captcha: true,
             },

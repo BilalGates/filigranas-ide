@@ -142,6 +142,22 @@ test('la publicación coteja el tag remoto con el SHA validado antes de publicar
   assert.throws(() => assertSourceTag({ object: { type: 'tag', sha } }, sha));
 });
 
+test('la verificación encuentra el borrador por listado autenticado paginado, sin consultar releases/tags', async () => {
+  const { readDraftRelease } = await import('../scripts/release/verify-upload.mjs');
+  const tag = 'v0.2.70-dev.0';
+  const draft = { id: 42, tag_name: tag, draft: true, assets: [] };
+  const api = (route: string, paginate: boolean) => {
+    assert.equal(route, 'releases?per_page=100');
+    assert.equal(paginate, true);
+    return [[{ ...draft, tag_name: 'otra-release' }], [draft]];
+  };
+  assert.equal(readDraftRelease(api, tag), draft);
+  assert.throws(() => readDraftRelease(() => [[]], tag));
+  assert.throws(() => readDraftRelease(() => [[{ ...draft, draft: false }]], tag));
+  assert.throws(() => readDraftRelease(() => [[draft], [draft]], tag));
+  assert.throws(() => readDraftRelease(() => { throw Error('API unavailable'); }, tag));
+});
+
 test('CI/CD separa validación automática en main de releases bajo demanda y protege monotonicidad del manifiesto', () => {
   const ciYml = readFileSync(resolve('.github/workflows/ci.yml'), 'utf8');
   const relYml = readFileSync(resolve('.github/workflows/release.yml'), 'utf8');

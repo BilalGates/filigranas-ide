@@ -1,0 +1,14 @@
+[
+  {
+    "path": "src-tauri/src/runtime_projection.rs",
+    "sha256": "1615ea837f9f0d4b411ae50b8e840db738eca74e4da86f12d08dac67884149d4",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: mutex único, validación cursor, retención y overflow; ensayo cfg(test) sin activación productiva; presupuestos por recurso y límite transitorio pendientes"
+  },
+  {
+    "path": "docs/consolidacion/sesiones/SOL_RUNTIME.md",
+    "sha256": "ed8536d7c97f51f7b59b6e282975cf1f93f32340cb7a2abf91ddb81cc8fb84cf",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: mutex único, validación cursor, retención y overflow; ensayo cfg(test) sin activación productiva; presupuestos por recurso y límite transitorio pendientes"
+  }
+]

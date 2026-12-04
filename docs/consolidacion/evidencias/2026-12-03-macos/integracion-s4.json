@@ -1,0 +1,26 @@
+[
+  {
+    "path": "src-tauri/src/acp_projection.rs",
+    "sha256": "6902b1f4e444ae77c8fa4e78fcb2201655b24a442fd77fd2efa0e55f56e8a38f",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: identidad/ámbito backend, no creación en lectura, lock-order, límites por recurso/agregado y presupuesto solo de observación; sin UI ni stream versionado"
+  },
+  {
+    "path": "src-tauri/src/acp.rs",
+    "sha256": "32988a0ba4df4020577d7ba66871826ddcd6786c3ae6802e8c31697dd910c36a",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: identidad/ámbito backend, no creación en lectura, lock-order, límites por recurso/agregado y presupuesto solo de observación; sin UI ni stream versionado"
+  },
+  {
+    "path": "src-tauri/src/lib.rs",
+    "sha256": "6fc4bc6b6c6e747022206018644b25ee59de53a72c59df5f268cc2474cb063c0",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: identidad/ámbito backend, no creación en lectura, lock-order, límites por recurso/agregado y presupuesto solo de observación; sin UI ni stream versionado"
+  },
+  {
+    "path": "src/ipc.ts",
+    "sha256": "e72dada4d04cbac64dfc12c1178167d29ff002f223f0a92f5f09ca9b29577eb9",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: identidad/ámbito backend, no creación en lectura, lock-order, límites por recurso/agregado y presupuesto solo de observación; sin UI ni stream versionado"
+  }
+]

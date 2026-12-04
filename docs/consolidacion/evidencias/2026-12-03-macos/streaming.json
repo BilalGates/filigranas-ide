@@ -1,0 +1,16 @@
+{
+  "duracion_ms": 6002,
+  "eventos_por_segundo": 300,
+  "repintados": 51,
+  "repintados_por_segundo": 8.5,
+  "tareas_largas": 0,
+  "tiempo_en_tareas_largas_ms": 0,
+  "bloqueo_total_ms": 0,
+  "fraccion_bloqueada": 0,
+  "retraso_p95_ms": 9,
+  "retraso_max_ms": 21,
+  "clics_atendidos": "6/6",
+  "sesiones": 6,
+  "errores_arranque": [],
+  "errores": []
+}

@@ -103,20 +103,22 @@ test('el algoritmo de capacidad pliega el explorador y luego pasa el panel a tod
 
 import { streamJournal } from '../src/streamJournal.ts';
 
-test('el búfer de streaming retiene solo lo no persistido mientras la conversación está desmontada', () => {
+test('el búfer retiene el fragmento abierto antes y después de desmontar', () => {
   streamJournal.clear();
   streamJournal.record(1, { type: 'stream_event', n: 0 });
-  assert.equal(streamJournal.size(1), 0, 'montada: no retiene');
+  assert.equal(streamJournal.size(1), 1, 'el prefijo montado también debe sobrevivir');
   streamJournal.detach(1);
   streamJournal.record(1, { type: 'stream_event', n: 1 });
   streamJournal.record(1, { type: 'stream_event', n: 2 });
   streamJournal.record(1, { type: 'control_request', request_id: 'x' });
-  assert.equal(streamJournal.size(1), 2, 'los permisos van por su diario');
+  assert.equal(streamJournal.size(1), 3, 'los permisos van por su diario');
   // Un mensaje completo ya está en el historial: se descarta lo anterior.
   streamJournal.record(1, { type: 'assistant' });
   streamJournal.record(1, { type: 'stream_event', n: 3 });
   assert.deepEqual(streamJournal.attach(1).map((m) => m.n), [3]);
-  assert.equal(streamJournal.size(1), 0, 'al montarse deja de retener');
+  assert.equal(streamJournal.size(1), 1, 'montar no consume el fragmento abierto');
   streamJournal.record(1, { type: 'stream_event', n: 4 });
-  assert.equal(streamJournal.size(1), 0);
+  assert.equal(streamJournal.size(1), 2);
+  streamJournal.record(1, { type: 'result' });
+  assert.equal(streamJournal.size(1), 0, 'el final confirmado libera el fragmento');
 });

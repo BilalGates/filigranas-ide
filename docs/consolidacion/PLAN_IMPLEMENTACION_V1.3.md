@@ -1,13 +1,13 @@
 # Plan de Implementación — Filigranas IDE v1.3
 
-**Fecha:** 3 de diciembre de 2026  
-**Rama de trabajo:** `sesion/consolidacion-v13` (worktree aislado sobre `main` en `e369a3e`)  
-**Especificación de referencia:** [FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md](FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md)  
+**Fecha:** 3 de diciembre de 2026
+**Rama coordinadora actual:** `sesion/workspace-v13` (worktree propio desde `origin/main` en `f6abf6d`). Diagnóstico inicial Windows: `e369a3e`. Agentes: `sesion/v13-sol-runtime` y `sesion/v13-neon-probe`.
+**Especificación de referencia:** [FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md](FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md)
 **Registro maestro de evidencias:** [IMPLEMENTACION_Y_EVIDENCIAS.md](IMPLEMENTACION_Y_EVIDENCIAS.md)
 
 ---
 
-## 1. Diagnóstico del HEAD (`e369a3e`) y hallazgos de Fase 0 (G0/GF)
+## 1. Diagnóstico histórico (`e369a3e`) y hallazgos iniciales de Fase 0 (G0/GF)
 
 ### 1.1 Arquitectura real en HEAD
 - **Frontend:** TypeScript estricto + DOM imperativo sobre Vite (`public/contraluz/especimen.js`, `src/contraluz/`, `src/nucleo/`, `src/puente/`, sin React ni `src/trama/`). La única interfaz activa es **Contraluz IV.2 — Resonancia**. `src/puente/ciclo.ts` intercepta `window.render()` y `src/puente/*` conecta el núcleo vía `src/ipc.ts` (994 líneas). Ya existen chats divididos (`src/chatPanels.ts`), diarios fuera de vista (`src/permissionJournal.ts`, `src/streamJournal.ts`), PTY con `@xterm/xterm` (`src/puente/terminales.ts`) y Studio (`src/puente/studio.ts`).
@@ -130,12 +130,21 @@
 
 ---
 
-## 3. Cómo retomar en el otro ordenador
+## 3. Ejecución vigente y continuidad (Mac, 2026-12-03)
 
-1. Asegurarse de tener la rama `sesion/consolidacion-v13` disponible (o hacer `git push -u origin sesion/consolidacion-v13` desde este equipo cuando se autorice).
-2. En el otro ordenador, crear/abrir worktree en `sesion/consolidacion-v13` y ejecutar:
-   - `pnpm install --frozen-lockfile`
-   - `pnpm typecheck` y `pnpm test`
-   - `cargo test --locked --offline --manifest-path src-tauri/Cargo.toml`
-   - `cargo clippy --locked --offline --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`
-3. Completar la verificación de línea base Rust (`T01`) y `VT-01` en el host destino, actualizar `docs/consolidacion/IMPLEMENTACION_Y_EVIDENCIAS.md` y comenzar directamente con **Fase E1.1 (Núcleo de Workspace y Runtime)**.
+El [registro maestro, §4–7](IMPLEMENTACION_Y_EVIDENCIAS.md#4-reconciliación-de-head-y-especificación--mac-2026-12-03) contiene estados actuales, tareas, responsables, decisiones y evidencia. Conservar los antecedentes Windows de §1 sin tratarlos como baseline Mac. El usuario confirmó el documento incompleto; los rangos Txx del plan previo son provisionales. Implementar los requisitos disponibles sin inventar criterios, y reconciliar gates cuando llegue el original completo.
+
+Orden inmediato y dependencias:
+
+1. **C0 (coordinador, iniciado antes de delegar):** proteger migraciones existentes, persistir identidad de host y descartar respuestas obsoletas de catálogos. Implementado, pruebas locales correctas; falta auditoría cruzada.
+2. **S1 (Sol Medium), en paralelo con N1:** ensayo de ownership/replay, corregir pérdidas verificadas de stream al desmontar/rehidratar, sin cambiar esquema/IPC. Evidencia por escenario y límites de memoria explícitos.
+3. **N1 (Antigravity Neon Medium), en paralelo con S1:** probe stdlib reproducible de capacidades locales con timeout/sanitización y pruebas deterministas. Detección no equivale a viabilidad real. No instalar integraciones ni llamar destinos externos.
+4. **R1/R2:** auditoría de C0 por Sol y de S1 por Neon; coordinador revisa N1 y el conjunto. Si hay defectos, devolver al autor con caso reproducible y repetir comprobaciones. Integrar únicamente rutas revisadas; no comprometer trabajo de otros worktrees.
+5. **Núcleo E1.1:** cerrar ADR de frontera común y snapshot/replay backend, identidad estable proyecto/objetivo y ámbito de checkout. No quitar `work_project_active` hasta sustituirlo por reserva efectiva de escritores. No crear tablas `hosts` o `layout_state` por anticipación si el esquema existente puede cumplir el contrato.
+6. **Sesiones E1.2:** persistencia antes de envío/cola, documento de bloques y adaptadores comprobados; después compositor y UX. Bloquear solo operación incompatible, sin pérdida del borrador.
+7. **E2:** captura y promoción idempotente, artefactos seguros y revisión sobre SHA; economía/relevo. Diseñar AU-04/05 en Fase 0 y hacerlos efectivos antes de cualquier automatización; contadores causales por incidente no se reinician por SHA.
+8. **E3–E5:** conservar orden y dependencias de §2, investigar capacidades externas en paralelo sin habilitar lo no probado. No producción, publicación ni nueva `.app` por autorización implícita.
+
+La certificación está pendiente en todos los gates afectados por escenarios ausentes. Esto permite desarrollo independiente y pruebas propias, pero no marcar completa ninguna entrega por equivalencia supuesta.
+
+Para retomar: abrir el worktree coordinador existente, leer registro §4–7 e informes `sesiones/`, inspeccionar `git status` y worktrees de ambos agentes; no borrar ni recrear sus trabajos pendientes. Repetir checks tras cambios o integración, no por rutina si el árbol revisado ya los pasó. No existe actualmente `origin/fix/lote-correcciones`; no publicar sobre `main` ni recrear aquella rama silenciosamente.

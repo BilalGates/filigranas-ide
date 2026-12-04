@@ -1,5 +1,5 @@
 overrides:
-  monaco-editor>dompurify: 3.4.18
+  monaco-editor>dompurify: ">=3.5.0"
 
 allowBuilds:
   fsevents: true

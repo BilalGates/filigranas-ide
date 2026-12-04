@@ -234,12 +234,25 @@ Resumen estructurado: [verificacion-integrada.json](evidencias/2026-12-04-macos/
 | **#84** | **MERGED** | E3.2/E4.2 `remote_pairing.rs` (`RM-02..03`), `dokploy.rs` (`DP-01..04`) y `cloudflare.rs` (`CF-01..04`). |
 | **#85** | **MERGED** | Módulos frontend v1.3 (`src/qaCursor.ts` `QA-03`, `src/orderedComposer.ts` `CH-01..02`, `src/chatTurnCards.ts` `UI-01`) y `tests/v13FrontendModules.test.ts` (124/124 TS). |
 | **#86** | **MERGED** | E4.1 `delivery_auto.rs` conectado a `automation::reserve_action` (`CI-01..03`: kill-switch global y tope duro de 3 reparaciones a través de SHAs). |
-| **#87** | **OPEN (CI 3/3 verde)** | Puente UI v1.3 (`src/puente/v13.ts`, `src/main.ts`, `src/puente/adjuntos.ts`, `src/mock.ts`, `tests/browser/v13_ui_browser.py`): modales funcionales de Bandeja rápida, Control global (kill-switch, cuotas, diagnóstico `sbx`) y `ACT.dirigirTurno`; verificado con Playwright (`v13_ui_browser.py` + `workspace_selection_browser.py`). |
-| **#88** | **OPEN (CI 3/3 verde)** | `src-tauri/src/writer_lease.rs` (`WS-02` P0): tabla de producción `checkout_writer_leases`, reserva atómica `IMMEDIATE`, distinción PK/UNIQUE vs FK, canonicalización de checkout, fencing por `generation` y reconciliación con salida confirmada. |
-| **#89** | **OPEN (CI en curso)** | Cableado UI en `src/puente/studio.ts` (`ST-01..03` artefactos versionados y comentarios), `src/puente/herramientas.ts` (`ED-01` `scopedReadText`/`scopedWriteText` SHA-256) y `src/puente/terminales.ts` (`ED-01` `pty.scopes()`). |
+| **#87** | **MERGED** | Puente UI v1.3 (`src/puente/v13.ts`, `src/main.ts`, `src/puente/adjuntos.ts`, `src/mock.ts`, `tests/browser/v13_ui_browser.py`): modales funcionales de Bandeja rápida, Control global (kill-switch, cuotas, diagnóstico `sbx`) y `ACT.dirigirTurno`; verificado con Playwright (`v13_ui_browser.py` + `workspace_selection_browser.py`). |
+| **#88** | **MERGED** | `src-tauri/src/writer_lease.rs` (`WS-02` P0): tabla de producción `checkout_writer_leases`, reserva atómica `IMMEDIATE`, distinción PK/UNIQUE vs FK, canonicalización de checkout, fencing por `generation` y reconciliación con salida confirmada. |
+| **#89** | **MERGED** | Cableado UI en `src/puente/studio.ts` (`ST-01..03` artefactos versionados y comentarios), `src/puente/herramientas.ts` (`ED-01` `scopedReadText`/`scopedWriteText` SHA-256) y `src/puente/terminales.ts` (`ED-01` `pty.scopes()`). |
+| **#90** | **MERGED** | Actualización intermedia de este registro de evidencias. |
+| **#91** | **MERGED** | Cola persistente (`Q-02`), tarjetas de turno (`UI-01`), validación de bloques (`CH-01..02`), cursor guante SVG QA (`QA-03`) y E2E Playwright `v13_chat_queue_browser.py`. |
+| **#92** | **MERGED (`e9684c7`)** | `writer_lease` (`WS-02` P0) conectado al despacho real de turnos (`claude.rs`, `codex.rs`), liberación en `runs::finish` y retención conservadora `uncertain = 1` en `runs::recovery` (371 Rust tests OK). |
+| **#93** | **OPEN (CI en curso)** | Multi-workspace por proyecto (`WS-01`): columna `checkout` en `work_sessions`, índice `work_checkout_active`, `work_list_active` y `work_create_isolated` (11/11 `work::`, 12/12 `db::`). |
+| **#94** | **OPEN (CI 3/3 verde)** | Guardia de visión inline en `window.send` (`src/puente/workbench.ts`) + prueba `tests/v13VisionGuard.test.ts` (125/125 TS). |
+| **#95** | **OPEN (CI en curso)** | Paneles UI E2/E3/E4 (`crossReview`, `contextEconomy`, `handoffTx`, `remotePairing`, `dokploy`, `cloudflare`) + Playwright `v13_e2_e4_panels_browser.py`. |
+| **#96** | **OPEN (CI en curso)** | **Auditoría P0**: elimina confianza en `mutating_authorized` en `qa_policy.rs` sustituyéndolo por tokens de un solo uso SHA-256 (`qa_mutation_approvals`, `grant_mutation_approval`) y añade ciclo real de subprocesos `sbx` en `sandbox.rs` (sin fallback a Docker Engine). |
+| **#97** | **OPEN (CI en curso)** | Transporte HTTP/TCP real en `dokploy.rs` (`execute_deployment_via_api`), `cloudflare.rs` (`apply_dns_plan_via_api`, `reconcile_dns_plan_via_api`: nunca `applied` sin `success:true` del proveedor) y `remote_pairing.rs` (`handle_authenticated_http_request`, `serve_single_http_connection`), verificados contra `std::net::TcpListener`. |
 
-### 8.4 Bloqueos externos (sin simular pase nativo)
+### 8.4 Separación estricta: verificado local/sintético vs bloqueos externos reales
 
-- **Docker Sandboxes (`sbx`):** binario `sbx` no instalado en este Mac; bloquea ensayos reales `SB-04..06` / `GF Sandboxes`. El código bloquea explícitamente sin fallback a Docker Engine ordinario.
-- **Entornos externos reales:** sin ThinkPad remoto emparejado (`RM-06`), sin instancia Dokploy staging (`DP-*`) y sin zona Cloudflare de ensayo (`CF-*`).
-- **Especificación v1.3 truncada en §21:** siguen faltando los escenarios detallados `T00–T123` y las secciones `§§22–23`; por tanto, ningún gate (`G0–G11`, `GA`, `GF`, `GE1–GE5`) se declara certificado.
+- **Verificado localmente (sintético / loopback — NO equivale a certificación de infraestructura externa):**
+  - Integración HTTP/TCP real contra `std::net::TcpListener` en `dokploy.rs`, `cloudflare.rs` y `remote_pairing.rs` (cabeceras de autenticación por `stdin`, `200`/`500`/corte de socket → `uncertain`, `401` tras revocación).
+  - Ciclo real de subprocesos `sbx` en `sandbox.rs` verificado con binario `sbx` de prueba en scratch temporal.
+  - E2E de navegador con Playwright (`v13_ui_browser.py`, `v13_chat_queue_browser.py`, `v13_e2_e4_panels_browser.py`, `workspace_selection_browser.py`) sobre Vite `?nucleo=simulado`.
+- **Bloqueos externos reales (capacidad mantenida deshabilitada / sin simular pase nativo):**
+  - **Docker Sandboxes (`sbx`):** binario `sbx` ausente en este Mac (`which sbx` → not found; `Docker 29.9.2` presente, fallback prohibido). Bloquea ensayos nativos `SB-04..06` / `GF Sandboxes`.
+  - **Entornos externos reales:** sin ThinkPad remoto emparejado (`RM-06`), sin instancia Dokploy staging (`DP-*`) y sin zona Cloudflare de ensayo (`CF-*`).
+  - **Especificación v1.3 truncada en §21 (345 líneas):** siguen faltando los escenarios `T00–T123` y las secciones `§§22–23`; ningún gate (`G0–G11`, `GA`, `GF`, `GE1–GE5`) se declara certificado.

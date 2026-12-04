@@ -275,6 +275,7 @@ fn cf_curl_request(
 /// Aplica un plan DNS aprobado contra la API v4 real de Cloudflare (CF-02..04).
 /// Ninguna operación DNS se marca como `applied` sin HTTP 2xx + `"success": true` del proveedor.
 /// Ante error de red/timeout marca `uncertain` para reconciliación explícita.
+#[cfg(test)]
 pub fn apply_dns_plan_via_api(
     conn: &Connection,
     plan_id: i64,
@@ -408,6 +409,7 @@ pub fn apply_dns_plan_via_api(
 }
 
 /// Reconcilia un plan `uncertain` consultando los registros reales en Cloudflare (CF-04).
+#[cfg(test)]
 pub fn reconcile_dns_plan_via_api(
     conn: &Connection,
     plan_id: i64,
@@ -552,10 +554,154 @@ pub async fn cloudflare_dns_plan_apply(
     api_base_url: Option<String>,
 ) -> CmdResult<DnsPlan> {
     tauri::async_runtime::spawn_blocking(move || {
-        let base = api_base_url.unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into());
+        let token = api_token.trim().to_string();
+        if token.is_empty() {
+            return Err("cloudflare_api_token_required".into());
+        }
+        let base = api_base_url
+            .unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into())
+            .trim_end_matches('/')
+            .to_string();
+        // 1. Validación + reclamación atómica CAS (approved -> uncertain) y liberación del lock ANTES del HTTP.
+        let (plan, zone) = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            let plan = read_plan(&conn, plan_id)?;
+            if plan.status != "approved" {
+                return Err(format!("cloudflare_plan_requires_approval: estado actual '{}'", plan.status));
+            }
+            let zone = read_zone(&conn, &plan.zone_id)?;
+            if zone.dns_writer != "cloudflare_direct" {
+                return Err("cloudflare_writer_delegated: escritor DNS delegado".into());
+            }
+            let claimed = conn
+                .execute(
+                    "UPDATE cloudflare_dns_plans SET status = 'uncertain', updated_at = unixepoch()
+                     WHERE id = ?1 AND status = 'approved'",
+                    [plan_id],
+                )
+                .map_err(err)?;
+            if claimed != 1 {
+                return Err("cloudflare_concurrent_transition: el plan ya está siendo aplicado".into());
+            }
+            (plan, zone)
+        };
+        // 2. Lookup + resolución de conflictos/ambigüedades + POST/PUT SIN retener el lock SQLite.
+        let lookup_url = format!(
+            "{base}/zones/{}/dns_records?type={}&name={}",
+            zone.zone_id, plan.record_type, plan.record_name
+        );
+        let lookup_res = cf_curl_request("GET", &lookup_url, &token, None);
+        let write_decision: Result<(&'static str, String), String> = match lookup_res {
+            Err(e) => Err(e),
+            Ok((lcode, lbody)) => {
+                let ljson: serde_json::Value = serde_json::from_str(&lbody).unwrap_or_default();
+                if !(200..300).contains(&lcode) || ljson.get("success").and_then(|v| v.as_bool()) != Some(true) {
+                    Err(format!("cloudflare_lookup_failed (HTTP {lcode}): {}", lbody.trim()))
+                } else {
+                    let matches: Vec<&serde_json::Value> = ljson
+                        .get("result")
+                        .and_then(|r| r.as_array())
+                        .map(|arr| arr.iter().collect())
+                        .unwrap_or_default();
+                    match (matches.len(), plan.before_value.as_deref()) {
+                        (0, None) => Ok(("POST", format!("{base}/zones/{}/dns_records", zone.zone_id))),
+                        (0, Some(expected_before)) => Err(format!(
+                            "cloudflare_dns_conflict: el plan esperaba beforeValue '{expected_before}' pero el registro no existe"
+                        )),
+                        (1, Some(expected_before)) => {
+                            let cur = matches[0].get("content").and_then(|v| v.as_str()).unwrap_or("");
+                            if cur != expected_before {
+                                Err(format!("cloudflare_dns_conflict: esperado beforeValue '{expected_before}', encontrado '{cur}'"))
+                            } else {
+                                matches[0]
+                                    .get("id")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(|id| ("PUT", format!("{base}/zones/{}/dns_records/{id}", zone.zone_id)))
+                                    .ok_or_else(|| "cloudflare_missing_record_id".to_string())
+                            }
+                        }
+                        (n @ 2.., Some(expected_before)) => {
+                            let exact: Vec<&&serde_json::Value> = matches
+                                .iter()
+                                .filter(|rec| rec.get("content").and_then(|v| v.as_str()) == Some(expected_before))
+                                .collect();
+                            if exact.is_empty() {
+                                Err(format!("cloudflare_dns_conflict: existen {n} registros pero ninguno coincide con beforeValue '{expected_before}'"))
+                            } else if exact.len() > 1 {
+                                Err(format!("cloudflare_dns_ambiguous: {n} registros coinciden y {} comparten beforeValue", exact.len()))
+                            } else {
+                                exact[0]
+                                    .get("id")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(|id| ("PUT", format!("{base}/zones/{}/dns_records/{id}", zone.zone_id)))
+                                    .ok_or_else(|| "cloudflare_missing_record_id".to_string())
+                            }
+                        }
+                        (n, None) => {
+                            let cur = matches[0].get("content").and_then(|v| v.as_str()).unwrap_or("");
+                            Err(format!("cloudflare_dns_conflict: ya existen {n} registro(s) (p. ej. '{cur}') y el plan no declaró beforeValue"))
+                        }
+                    }
+                }
+            }
+        };
+        let (method, url) = match write_decision {
+            Ok(pair) => pair,
+            Err(e) => {
+                // Antes de escribir nada en Cloudflare: restaurar `approved` para permitir revisión/reintento.
+                let state = app.state::<AppState>();
+                if let Ok(conn) = state.db.lock() {
+                    let _ = conn.execute(
+                        "UPDATE cloudflare_dns_plans SET status = 'approved', updated_at = unixepoch()
+                         WHERE id = ?1 AND status = 'uncertain'",
+                        [plan_id],
+                    );
+                }
+                return Err(e);
+            }
+        };
+        let payload = serde_json::json!({
+            "type": plan.record_type,
+            "name": plan.record_name,
+            "content": plan.after_value,
+            "ttl": 1,
+        })
+        .to_string();
+        let write_res = cf_curl_request(method, &url, &token, Some(&payload));
+        // 3. Re-adquirir lock SQLite y persistir resultado confirmado por el proveedor.
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        apply_dns_plan_via_api(&conn, plan_id, &api_token, &base)
+        match write_res {
+            Ok((code, body)) => {
+                let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                let confirmed = (200..300).contains(&code)
+                    && parsed.get("success").and_then(|v| v.as_bool()) == Some(true);
+                if confirmed {
+                    if let Some(rec_id) = parsed
+                        .get("result")
+                        .and_then(|r| r.get("id"))
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        let _ = conn.execute(
+                            "UPDATE cloudflare_dns_plans SET provider_record_id = ?2 WHERE id = ?1",
+                            params![plan_id, rec_id],
+                        );
+                    }
+                    return set_plan_status_provider_confirmed(&conn, plan_id, "applied");
+                }
+                let _ = conn.execute(
+                    "UPDATE cloudflare_dns_plans SET status = 'approved', updated_at = unixepoch()
+                     WHERE id = ?1 AND status = 'uncertain'",
+                    [plan_id],
+                );
+                Err(format!("cloudflare_provider_rejected (HTTP {code}): {}", body.trim()))
+            }
+            Err(e) => Err(e), // Permanece `uncertain` para reconciliación explícita.
+        }
     })
     .await
     .map_err(err)?
@@ -569,10 +715,45 @@ pub async fn cloudflare_dns_plan_reconcile(
     api_base_url: Option<String>,
 ) -> CmdResult<DnsPlan> {
     tauri::async_runtime::spawn_blocking(move || {
-        let base = api_base_url.unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into());
+        let base = api_base_url
+            .unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into())
+            .trim_end_matches('/')
+            .to_string();
+        let plan = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            let plan = read_plan(&conn, plan_id)?;
+            if plan.status != "uncertain" {
+                return Err(format!("cloudflare_reconcile_only_uncertain: estado actual '{}'", plan.status));
+            }
+            plan
+        };
+        let url = format!(
+            "{base}/zones/{}/dns_records?type={}&name={}",
+            plan.zone_id, plan.record_type, plan.record_name
+        );
+        let (code, body) = cf_curl_request("GET", &url, api_token.trim(), None)?;
+        let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
+        let found = (200..300).contains(&code)
+            && parsed.get("success").and_then(|v| v.as_bool()) == Some(true)
+            && parsed
+                .get("result")
+                .and_then(|r| r.as_array())
+                .is_some_and(|arr| {
+                    arr.iter().any(|rec| {
+                        rec.get("content").and_then(|v| v.as_str()) == Some(plan.after_value.as_str())
+                    })
+                });
+        if !found {
+            return Err("cloudflare_reconcile_record_not_confirmed".into());
+        }
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        reconcile_dns_plan_via_api(&conn, plan_id, &api_token, &base)
+        let current = read_plan(&conn, plan_id)?;
+        if current.status != "uncertain" {
+            return Err(format!("cloudflare_concurrent_transition: estado actual '{}'", current.status));
+        }
+        set_plan_status_provider_confirmed(&conn, plan_id, "reconciled")
     })
     .await
     .map_err(err)?

@@ -232,31 +232,43 @@ pub struct SandboxExecOutput {
 
 const DEFAULT_SBX_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Límite de captura de salida por invocación `sbx` (2 MiB) para evitar OOM.
+const MAX_SBX_OUTPUT_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Ejecuta un subproceso `sbx` con timeout acotado, captura acotada de salida y terminación
+/// del grupo de procesos completo al expirar (evita deadlocks con descendientes huérfanos).
 fn run_sbx_with_timeout(
     sbx_bin: &str,
     args: &[String],
     timeout: Duration,
 ) -> CmdResult<(i32, String, String)> {
-    let mut child = crate::cli::command(sbx_bin)
-        .args(args)
+    let mut cmd = crate::cli::command(sbx_bin);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("sbx_spawn_failed: {e}"))?;
+    let child_pid = child.id();
     let mut out_pipe = child.stdout.take();
     let mut err_pipe = child.stderr.take();
     let out_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(ref mut r) = out_pipe {
-            let _ = r.read_to_end(&mut buf);
+            let _ = r.take(MAX_SBX_OUTPUT_BYTES).read_to_end(&mut buf);
         }
         String::from_utf8_lossy(&buf).into_owned()
     });
     let err_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(ref mut r) = err_pipe {
-            let _ = r.read_to_end(&mut buf);
+            let _ = r.take(MAX_SBX_OUTPUT_BYTES).read_to_end(&mut buf);
         }
         String::from_utf8_lossy(&buf).into_owned()
     });
@@ -265,6 +277,12 @@ fn run_sbx_with_timeout(
         match child.try_wait().map_err(|e| format!("sbx_wait_failed: {e}"))? {
             Some(st) => break st,
             None if Instant::now() >= deadline => {
+                #[cfg(unix)]
+                {
+                    let _ = crate::cli::command("kill")
+                        .args(["-9", "--", &format!("-{child_pid}")])
+                        .status();
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = out_reader.join();
@@ -274,6 +292,7 @@ fn run_sbx_with_timeout(
             None => std::thread::sleep(Duration::from_millis(25)),
         }
     };
+    let _ = child_pid;
     let stdout = out_reader.join().unwrap_or_default();
     let stderr = err_reader.join().unwrap_or_default();
     Ok((status.code().unwrap_or(-1), stdout, stderr))
@@ -300,7 +319,7 @@ fn build_create_args(runtime_id: &str, project: &str, mounts: &[String]) -> Vec<
 
 /// Crea y arranca una microVM real vía CLI `sbx` (sin fallback a Docker Engine).
 /// Solo marca `status = 'running'` si el proceso `sbx` confirma éxito (`exit 0`).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn create_live_sandbox(
     conn: &Connection,
     sbx_bin: &str,
@@ -342,7 +361,7 @@ pub fn create_live_sandbox(
 }
 
 /// Ejecuta un comando dentro de un sandbox `running` vía `sbx exec`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn exec_in_sandbox(
     conn: &Connection,
     sbx_bin: &str,
@@ -374,7 +393,7 @@ pub fn exec_in_sandbox(
 }
 
 /// Detiene un sandbox real vía `sbx stop` y persiste `stopped`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn stop_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdResult<()> {
     let args = vec!["stop".to_string(), runtime_id.to_string()];
     let (code, _, stderr) = run_sbx(sbx_bin, &args)?;
@@ -390,7 +409,7 @@ pub fn stop_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdRe
 }
 
 /// Elimina un sandbox real vía `sbx rm` y persiste `removed`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn remove_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdResult<()> {
     let args = vec!["rm".to_string(), runtime_id.to_string()];
     let (code, _, stderr) = run_sbx(sbx_bin, &args)?;
@@ -403,6 +422,98 @@ pub fn remove_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> Cmd
     )
     .map_err(err)?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn sandbox_exec(
+    app: AppHandle,
+    runtime_id: String,
+    command: Vec<String>,
+) -> CmdResult<SandboxExecOutput> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if command.is_empty() {
+            return Err("comando vacío para sbx exec".into());
+        }
+        let diag = detect_host_sandbox();
+        if !diag.available {
+            return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
+        }
+        // Verificar estado antes de soltar el lock SQLite para no bloquear durante sbx exec.
+        {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            let status: String = conn
+                .query_row(
+                    "SELECT status FROM sandbox_environments WHERE runtime_id = ?1",
+                    [&runtime_id],
+                    |r| r.get(0),
+                )
+                .map_err(|_| "sandbox no encontrado".to_string())?;
+            if status != "running" {
+                return Err(format!("sandbox_not_running: estado actual '{status}'"));
+            }
+        }
+        let mut args = vec!["exec".to_string(), runtime_id.clone(), "--".to_string()];
+        args.extend(command);
+        let (exit_code, stdout, stderr) = run_sbx("sbx", &args)?;
+        Ok(SandboxExecOutput {
+            runtime_id,
+            exit_code,
+            stdout,
+            stderr,
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn sandbox_stop(app: AppHandle, runtime_id: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let diag = detect_host_sandbox();
+        if !diag.available {
+            return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
+        }
+        // Ejecutar sbx stop fuera del lock SQLite.
+        let (code, _, stderr) = run_sbx("sbx", &["stop".to_string(), runtime_id.clone()])?;
+        if code != 0 {
+            return Err(format!("sbx_stop_failed (exit {code}): {}", stderr.trim()));
+        }
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        conn.execute(
+            "UPDATE sandbox_environments SET status = 'stopped', updated_at = unixepoch() WHERE runtime_id = ?1",
+            [&runtime_id],
+        )
+        .map_err(err)?;
+        Ok(())
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn sandbox_remove(app: AppHandle, runtime_id: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let diag = detect_host_sandbox();
+        if !diag.available {
+            return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
+        }
+        let (code, _, stderr) = run_sbx("sbx", &["rm".to_string(), runtime_id.clone()])?;
+        if code != 0 {
+            return Err(format!("sbx_rm_failed (exit {code}): {}", stderr.trim()));
+        }
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        conn.execute(
+            "UPDATE sandbox_environments SET status = 'removed', updated_at = unixepoch() WHERE runtime_id = ?1",
+            [&runtime_id],
+        )
+        .map_err(err)?;
+        Ok(())
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

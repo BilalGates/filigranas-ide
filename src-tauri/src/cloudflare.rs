@@ -218,8 +218,11 @@ fn set_plan_status_provider_confirmed(conn: &Connection, plan_id: i64, next_stat
     read_plan(conn, plan_id)
 }
 
-fn cf_curl_escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+fn cf_curl_escape(value: &str) -> Result<String, String> {
+    if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+        return Err("cloudflare_invalid_header_value: caracteres de control prohibidos".into());
+    }
+    Ok(value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn cf_curl_request(
@@ -228,6 +231,11 @@ fn cf_curl_request(
     api_token: &str,
     body_json: Option<&str>,
 ) -> Result<(u16, String), String> {
+    let escaped_tok = cf_curl_escape(api_token)?;
+    let escaped_body = match body_json {
+        Some(b) => Some(cf_curl_escape(b)?),
+        None => None,
+    };
     let mut child = crate::system_curl::command()
         .args(["-sS", "--max-time", "20", "-X", method, "-K", "-", "-w", "\n%{http_code}", url])
         .stdin(Stdio::piped())
@@ -237,11 +245,10 @@ fn cf_curl_request(
         .map_err(|e| format!("cloudflare_transport_error: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let mut cfg = format!(
-            "header = \"Authorization: Bearer {}\"\nheader = \"Content-Type: application/json\"\n",
-            cf_curl_escape(api_token)
+            "header = \"Authorization: Bearer {escaped_tok}\"\nheader = \"Content-Type: application/json\"\n",
         );
-        if let Some(body) = body_json {
-            cfg.push_str(&format!("data-raw = \"{}\"\n", cf_curl_escape(body)));
+        if let Some(body) = escaped_body {
+            cfg.push_str(&format!("data-raw = \"{body}\"\n"));
         }
         stdin
             .write_all(cfg.as_bytes())
@@ -268,7 +275,6 @@ fn cf_curl_request(
 /// Aplica un plan DNS aprobado contra la API v4 real de Cloudflare (CF-02..04).
 /// Ninguna operación DNS se marca como `applied` sin HTTP 2xx + `"success": true` del proveedor.
 /// Ante error de red/timeout marca `uncertain` para reconciliación explícita.
-#[allow(dead_code)]
 pub fn apply_dns_plan_via_api(
     conn: &Connection,
     plan_id: i64,
@@ -291,7 +297,8 @@ pub fn apply_dns_plan_via_api(
         return Err("cloudflare_writer_delegated: escritor DNS delegado".into());
     }
     let base = api_base_url.trim_end_matches('/');
-    // 1. Inspeccionar estado actual en el proveedor para diferenciar CREATE (POST) vs UPDATE (PUT) y detectar conflictos.
+    // 1. Inspeccionar estado actual en el proveedor para diferenciar CREATE (POST) vs UPDATE (PUT),
+    // detectar conflictos y resolver ambigüedades cuando existen múltiples registros con mismo tipo+nombre.
     let lookup_url = format!(
         "{base}/zones/{}/dns_records?type={}&name={}",
         zone.zone_id, plan.record_type, plan.record_name
@@ -301,13 +308,21 @@ pub fn apply_dns_plan_via_api(
     if !(200..300).contains(&lcode) || ljson.get("success").and_then(|v| v.as_bool()) != Some(true) {
         return Err(format!("cloudflare_lookup_failed (HTTP {lcode}): {}", lbody.trim()));
     }
-    let existing = ljson
+    let matches: Vec<&serde_json::Value> = ljson
         .get("result")
         .and_then(|r| r.as_array())
-        .and_then(|arr| arr.first());
+        .map(|arr| arr.iter().collect())
+        .unwrap_or_default();
 
-    let (method, url) = match (existing, plan.before_value.as_deref()) {
-        (Some(rec), Some(expected_before)) => {
+    let (method, url) = match (matches.len(), plan.before_value.as_deref()) {
+        (0, None) => ("POST", format!("{base}/zones/{}/dns_records", zone.zone_id)),
+        (0, Some(expected_before)) => {
+            return Err(format!(
+                "cloudflare_dns_conflict: el plan esperaba beforeValue '{expected_before}' pero el registro no existe"
+            ));
+        }
+        (1, Some(expected_before)) => {
+            let rec = matches[0];
             let cur_content = rec.get("content").and_then(|v| v.as_str()).unwrap_or("");
             if cur_content != expected_before {
                 return Err(format!(
@@ -321,18 +336,36 @@ pub fn apply_dns_plan_via_api(
                 .ok_or_else(|| "cloudflare_missing_record_id".to_string())?;
             ("PUT", format!("{base}/zones/{}/dns_records/{rec_id}", zone.zone_id))
         }
-        (Some(rec), None) => {
-            let cur_content = rec.get("content").and_then(|v| v.as_str()).unwrap_or("");
+        (n @ 2.., Some(expected_before)) => {
+            // Resolver ambigüedad exigiendo coincidencia única exacta con `beforeValue`.
+            let exact: Vec<&&serde_json::Value> = matches
+                .iter()
+                .filter(|rec| rec.get("content").and_then(|v| v.as_str()) == Some(expected_before))
+                .collect();
+            if exact.is_empty() {
+                return Err(format!(
+                    "cloudflare_dns_conflict: existen {n} registros pero ninguno coincide con beforeValue '{expected_before}'"
+                ));
+            }
+            if exact.len() > 1 {
+                return Err(format!(
+                    "cloudflare_dns_ambiguous: {n} registros coinciden con el nombre/tipo y {} comparten beforeValue",
+                    exact.len()
+                ));
+            }
+            let rec_id = exact[0]
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "cloudflare_missing_record_id".to_string())?;
+            ("PUT", format!("{base}/zones/{}/dns_records/{rec_id}", zone.zone_id))
+        }
+        (n, None) => {
+            let cur_content = matches[0].get("content").and_then(|v| v.as_str()).unwrap_or("");
             return Err(format!(
-                "cloudflare_dns_conflict: ya existe un registro ({cur_content}) y el plan no declaró beforeValue"
+                "cloudflare_dns_conflict: ya existen {n} registro(s) (p. ej. '{cur_content}') y el plan no declaró beforeValue"
             ));
         }
-        (None, Some(expected_before)) => {
-            return Err(format!(
-                "cloudflare_dns_conflict: el plan esperaba beforeValue '{expected_before}' pero el registro no existe"
-            ));
-        }
-        (None, None) => ("POST", format!("{base}/zones/{}/dns_records", zone.zone_id)),
     };
 
     let payload = serde_json::json!({
@@ -375,7 +408,6 @@ pub fn apply_dns_plan_via_api(
 }
 
 /// Reconcilia un plan `uncertain` consultando los registros reales en Cloudflare (CF-04).
-#[allow(dead_code)]
 pub fn reconcile_dns_plan_via_api(
     conn: &Connection,
     plan_id: i64,
@@ -412,6 +444,138 @@ pub fn reconcile_dns_plan_via_api(
         return Err("cloudflare_reconcile_record_not_confirmed".into());
     }
     set_plan_status_provider_confirmed(conn, plan_id, "reconciled")
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredZone {
+    pub zone_id: String,
+    pub name: String,
+    pub status: String,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneTlsStatus {
+    pub zone_id: String,
+    pub mode: String,
+    pub strict_verified: bool,
+}
+
+/// Descubre zonas reales autorizadas para el token en la API v4 de Cloudflare (sin IDs ficticios).
+pub fn discover_zones_via_api(api_token: &str, api_base_url: &str) -> CmdResult<Vec<DiscoveredZone>> {
+    let token = api_token.trim();
+    if token.is_empty() {
+        return Err("cloudflare_api_token_required".into());
+    }
+    let url = format!("{}/zones?per_page=50", api_base_url.trim_end_matches('/'));
+    let (code, body) = cf_curl_request("GET", &url, token, None)?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
+    if !(200..300).contains(&code) || parsed.get("success").and_then(|v| v.as_bool()) != Some(true) {
+        return Err(format!("cloudflare_discover_failed (HTTP {code}): {}", body.trim()));
+    }
+    let mut out = Vec::new();
+    if let Some(arr) = parsed.get("result").and_then(|r| r.as_array()) {
+        for z in arr {
+            let id = z.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let name = z.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let status = z.get("status").and_then(|v| v.as_str()).unwrap_or("unknown").trim();
+            if !id.is_empty() && !name.is_empty() {
+                out.push(DiscoveredZone {
+                    zone_id: id.into(),
+                    name: name.into(),
+                    status: status.into(),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Verifica el modo TLS real de una zona en Cloudflare (`strict` equivale a `Full (strict)`, CF-05).
+pub fn verify_zone_tls_via_api(api_token: &str, api_base_url: &str, zone_id: &str) -> CmdResult<ZoneTlsStatus> {
+    let token = api_token.trim();
+    if token.is_empty() {
+        return Err("cloudflare_api_token_required".into());
+    }
+    let url = format!("{}/zones/{}/settings/ssl", api_base_url.trim_end_matches('/'), zone_id.trim());
+    let (code, body) = cf_curl_request("GET", &url, token, None)?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
+    if !(200..300).contains(&code) || parsed.get("success").and_then(|v| v.as_bool()) != Some(true) {
+        return Err(format!("cloudflare_tls_check_failed (HTTP {code}): {}", body.trim()));
+    }
+    let mode = parsed
+        .get("result")
+        .and_then(|r| r.get("value"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    Ok(ZoneTlsStatus {
+        zone_id: zone_id.trim().into(),
+        strict_verified: mode == "strict",
+        mode,
+    })
+}
+
+#[tauri::command]
+pub async fn cloudflare_zones_discover(
+    api_token: String,
+    api_base_url: Option<String>,
+) -> CmdResult<Vec<DiscoveredZone>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = api_base_url.unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into());
+        discover_zones_via_api(&api_token, &base)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn cloudflare_zone_verify_tls(
+    api_token: String,
+    zone_id: String,
+    api_base_url: Option<String>,
+) -> CmdResult<ZoneTlsStatus> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = api_base_url.unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into());
+        verify_zone_tls_via_api(&api_token, &base, &zone_id)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn cloudflare_dns_plan_apply(
+    app: AppHandle,
+    plan_id: i64,
+    api_token: String,
+    api_base_url: Option<String>,
+) -> CmdResult<DnsPlan> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = api_base_url.unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into());
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        apply_dns_plan_via_api(&conn, plan_id, &api_token, &base)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn cloudflare_dns_plan_reconcile(
+    app: AppHandle,
+    plan_id: i64,
+    api_token: String,
+    api_base_url: Option<String>,
+) -> CmdResult<DnsPlan> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = api_base_url.unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into());
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        reconcile_dns_plan_via_api(&conn, plan_id, &api_token, &base)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

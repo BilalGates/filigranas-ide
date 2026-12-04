@@ -224,10 +224,15 @@ export type SandboxEnvironment = {
   createdAt: number;
   updatedAt: number;
 };
+export type SandboxExecOutput = { runtimeId: string; exitCode: number; stdout: string; stderr: string };
 export const sandboxes = {
   diagnostics: () => invoke<SandboxDiagnostics>('sandbox_diagnostics'),
   create: (input: { project: string; workspaceId: string; mounts?: string[] | null }) =>
     invoke<SandboxEnvironment>('sandbox_create', { input }),
+  exec: (runtimeId: string, command: string[]) =>
+    invoke<SandboxExecOutput>('sandbox_exec', { runtimeId, command }),
+  stop: (runtimeId: string) => invoke<void>('sandbox_stop', { runtimeId }),
+  remove: (runtimeId: string) => invoke<void>('sandbox_remove', { runtimeId }),
   list: (project: string | null = null) => invoke<SandboxEnvironment[]>('sandbox_list', { project }),
 };
 
@@ -237,21 +242,49 @@ export type QaSession = {
   workspaceId: string;
   pageKey: string;
   leaseHolder: 'none' | 'agent' | 'user';
+  leaseGeneration?: number;
   status: 'idle' | 'running' | 'paused' | 'user_control' | 'stopped';
   allowlist: string[];
   updatedAt: number;
+};
+export type QaMutationGrant = {
+  token: string;
+  sessionId: number;
+  leaseGeneration: number;
+  origin: string;
+  actorId: string;
+  actionKind: string;
+  targetSelector: string;
+  paramsHash: string;
+  actionSummary: string;
+  expiresAt: number;
 };
 export const qaPolicy = {
   openSession: (project: string, workspaceId: string, pageKey: string, allowlist: string[]) =>
     invoke<QaSession>('qa_session_open', { project, workspaceId, pageKey, allowlist }),
   control: (id: number, action: 'take_control' | 'pause' | 'resume' | 'stop') =>
     invoke<QaSession>('qa_session_control', { id, action }),
+  grantMutation: (input: {
+    sessionId: number;
+    actorId: string;
+    actionKind: string;
+    targetUrl: string;
+    targetSelector: string;
+    paramsJson: string;
+    actionSummary: string;
+    ttlSecs?: number;
+  }) => invoke<QaMutationGrant>('qa_mutation_grant', input),
   authorizeAction: (check: {
     sessionId: number;
     url: string;
     mutating: boolean;
-    mutatingAuthorized: boolean;
+    mutatingAuthorized?: boolean;
     touchesAuthOrCaptcha: boolean;
+    actorId?: string;
+    actionKind?: string;
+    targetSelector?: string;
+    paramsJson?: string;
+    approvalToken?: string;
   }) => invoke<string>('qa_authorize_action', { check }),
 };
 
@@ -391,13 +424,38 @@ export type DokployDeployment = {
   productionGateApproved: boolean;
   createdAt: number;
 };
+export type DokployApprovalGrant = {
+  token: string;
+  linkId: number;
+  action: 'deploy' | 'rollback';
+  revisionSha: string;
+  expiresAt: number;
+};
 export const dokploy = {
   saveLink: (input: { project: string; environment: 'staging' | 'production'; appId: string; endpointUrl: string; autoDeployDetected?: boolean }) =>
     invoke<DokployLink>('dokploy_link_save', { input }),
-  planDeploy: (linkId: number, revisionSha: string, productionGateApproved: boolean, imageDigest: string | null = null) =>
-    invoke<DokployDeployment>('dokploy_deploy_plan', { linkId, revisionSha, imageDigest, productionGateApproved }),
-  planRollback: (linkId: number, targetRevisionSha: string, rollbackAuthorized: boolean, restoreDbOrVolumes = false) =>
-    invoke<DokployDeployment>('dokploy_rollback_plan', { linkId, targetRevisionSha, rollbackAuthorized, restoreDbOrVolumes }),
+  grantApproval: (linkId: number, action: 'deploy' | 'rollback', revisionSha: string, ttlSecs?: number) =>
+    invoke<DokployApprovalGrant>('dokploy_approval_grant', { linkId, action, revisionSha, ttlSecs }),
+  planDeploy: (
+    linkId: number,
+    revisionSha: string,
+    productionGateApproved: boolean,
+    imageDigest: string | null = null,
+    approvalToken: string | null = null,
+  ) =>
+    invoke<DokployDeployment>('dokploy_deploy_plan', { linkId, revisionSha, imageDigest, productionGateApproved, approvalToken }),
+  planRollback: (
+    linkId: number,
+    targetRevisionSha: string,
+    rollbackAuthorized: boolean,
+    restoreDbOrVolumes = false,
+    approvalToken: string | null = null,
+  ) =>
+    invoke<DokployDeployment>('dokploy_rollback_plan', { linkId, targetRevisionSha, rollbackAuthorized, restoreDbOrVolumes, approvalToken }),
+  executeDeployment: (deploymentId: number, apiToken: string) =>
+    invoke<DokployDeployment>('dokploy_deploy_execute', { deploymentId, apiToken }),
+  verifyDeployment: (deploymentId: number, apiToken: string, healthUrl?: string) =>
+    invoke<DokployDeployment>('dokploy_deploy_verify', { deploymentId, apiToken, healthUrl }),
 };
 
 export type CloudflareZone = {
@@ -408,6 +466,8 @@ export type CloudflareZone = {
   tlsMode: 'full_strict' | 'full';
   createdAt: number;
 };
+export type DiscoveredCloudflareZone = { zoneId: string; name: string; status: string };
+export type CloudflareZoneTlsStatus = { zoneId: string; mode: string; strictVerified: boolean };
 export type CloudflareDnsPlan = {
   id: number;
   zoneId: string;
@@ -416,16 +476,25 @@ export type CloudflareDnsPlan = {
   beforeValue: string | null;
   afterValue: string;
   status: 'planned' | 'approved' | 'applied' | 'uncertain' | 'reconciled' | 'cancelled';
+  providerRecordId?: string | null;
   createdAt: number;
   updatedAt: number;
 };
 export const cloudflare = {
   saveZone: (input: { zoneId: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
     invoke<CloudflareZone>('cloudflare_zone_save', { input }),
+  discoverZones: (apiToken: string, apiBaseUrl?: string) =>
+    invoke<DiscoveredCloudflareZone[]>('cloudflare_zones_discover', { apiToken, apiBaseUrl }),
+  verifyZoneTls: (apiToken: string, zoneId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareZoneTlsStatus>('cloudflare_zone_verify_tls', { apiToken, zoneId, apiBaseUrl }),
   createDnsPlan: (input: { zoneId: string; recordType: 'A' | 'AAAA' | 'CNAME'; recordName: string; beforeValue?: string | null; afterValue: string }) =>
     invoke<CloudflareDnsPlan>('cloudflare_dns_plan_create', { input }),
   transitionDnsPlan: (planId: number, nextStatus: CloudflareDnsPlan['status']) =>
     invoke<CloudflareDnsPlan>('cloudflare_dns_plan_transition', { planId, nextStatus }),
+  applyDnsPlan: (planId: number, apiToken: string, apiBaseUrl?: string) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_apply', { planId, apiToken, apiBaseUrl }),
+  reconcileDnsPlan: (planId: number, apiToken: string, apiBaseUrl?: string) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_reconcile', { planId, apiToken, apiBaseUrl }),
 };
 
 export type SystemMetrics = {

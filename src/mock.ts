@@ -535,10 +535,23 @@ mockIPC(
       case 'remote_invite_accept':
       case 'remote_device_revoke':
       case 'remote_lease_acquire':
+      case 'dokploy_approval_grant':
       case 'dokploy_deploy_plan':
       case 'dokploy_rollback_plan':
+      case 'dokploy_deploy_execute':
+      case 'dokploy_deploy_verify':
+      case 'cloudflare_zones_discover':
+      case 'cloudflare_zone_verify_tls':
       case 'cloudflare_dns_plan_create':
       case 'cloudflare_dns_plan_transition':
+      case 'cloudflare_dns_plan_apply':
+      case 'cloudflare_dns_plan_reconcile':
+      case 'qa_mutation_grant':
+      case 'browser_qa_execute':
+      case 'sandbox_exec':
+      case 'sandbox_stop':
+      case 'sandbox_remove':
+      case 'quota_wait_complete':
         throw new Error('e3_e4_state_not_persisted_in_simulation');
       case 'system_metrics':
         return { cpuPercent: 18.4, ramUsedBytes: 11.4 * 1024 ** 3, ramTotalBytes: 16 * 1024 ** 3, ramPercent: 71.2 };

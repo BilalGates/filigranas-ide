@@ -416,7 +416,6 @@ pub fn browser_history_clear(state: State<'_, AppState>) -> CmdResult<()> {
 /// Acción QA ejecutable sobre la vista WebView real embebida (QA-01..03).
 #[derive(Deserialize, Debug, Clone)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[allow(dead_code)]
 pub enum BrowserQaAction {
     Click { selector: String },
     Fill { selector: String, value: String },
@@ -427,7 +426,6 @@ pub enum BrowserQaAction {
 /// Evento emitido a la interfaz únicamente tras ejecutar una acción efectiva en Browser.
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
 pub struct BrowserQaActionEvent {
     pub project: Option<String>,
     pub state: String,
@@ -438,7 +436,6 @@ pub struct BrowserQaActionEvent {
     pub url: String,
 }
 
-#[allow(dead_code)]
 fn validate_css_selector(selector: &str) -> CmdResult<&str> {
     let trimmed = selector.trim();
     if trimmed.is_empty() || trimmed.len() > 512 || trimmed.contains('\0') {
@@ -448,7 +445,6 @@ fn validate_css_selector(selector: &str) -> CmdResult<&str> {
 }
 
 /// Genera un script DOM seguro (escapado con JSON) para ejecutar la acción en el WebView real.
-#[allow(dead_code)]
 pub fn build_qa_action_script(action: &BrowserQaAction) -> CmdResult<String> {
     match action {
         BrowserQaAction::Click { selector } => {
@@ -480,16 +476,20 @@ pub fn build_qa_action_script(action: &BrowserQaAction) -> CmdResult<String> {
     }
 }
 
-/// Ejecuta una acción real de Browser QA sobre el WebView embebido y emite el evento de cursor con
-/// coordenadas reales (nunca simuladas ni por defecto). Pendiente de registro en `lib.rs` tras fusionar #107.
+/// Ejecuta una acción real de Browser QA sobre el WebView embebido exigiendo autorización obligatoria
+/// en `qa_policy::authorize_action` (sesión activa, allowlist, lease_generation y token SHA-256 para
+/// acciones mutantes) y emite `browser:qa_action` solo con coordenadas reales finitas.
 #[tauri::command]
-#[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
 pub async fn browser_qa_execute(
     app: AppHandle,
+    session_id: i64,
+    actor_id: String,
     project: Option<String>,
     action: BrowserQaAction,
     target_x: f64,
     target_y: f64,
+    approval_token: Option<String>,
 ) -> CmdResult<BrowserQaActionEvent> {
     if !target_x.is_finite() || !target_y.is_finite() || target_x < 0.0 || target_y < 0.0 {
         return Err("browser_invalid_coords: se requieren coordenadas reales finitas".into());
@@ -499,6 +499,58 @@ pub async fn browser_qa_execute(
         .get_webview(&key)
         .ok_or("browser_not_open: abre una página real en Browser antes de ejecutar QA")?;
     let current_url = webview.url().map(|u| u.to_string()).unwrap_or_default();
+
+    // Autorización obligatoria contra qa_policy antes de tocar el WebView.
+    let (action_kind, target_url, target_selector, params_json, is_mutating) = match &action {
+        BrowserQaAction::Click { selector } => (
+            "click",
+            current_url.clone(),
+            selector.clone(),
+            serde_json::json!({ "selector": selector }).to_string(),
+            true,
+        ),
+        BrowserQaAction::Fill { selector, value } => (
+            "fill",
+            current_url.clone(),
+            selector.clone(),
+            serde_json::json!({ "selector": selector, "value": value }).to_string(),
+            true,
+        ),
+        BrowserQaAction::Scroll { x, y } => (
+            "scroll",
+            current_url.clone(),
+            "window".into(),
+            serde_json::json!({ "x": x, "y": y }).to_string(),
+            false,
+        ),
+        BrowserQaAction::Navigate { url } => (
+            "navigate",
+            url.clone(),
+            "document".into(),
+            serde_json::json!({ "url": url }).to_string(),
+            false,
+        ),
+    };
+    {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        crate::qa_policy::authorize_agent_action(
+            &conn,
+            &crate::qa_policy::QaActionCheck {
+                session_id,
+                url: target_url,
+                mutating: is_mutating,
+                mutating_authorized: false,
+                touches_auth_or_captcha: false,
+                actor_id: Some(actor_id),
+                action_kind: Some(action_kind.into()),
+                target_selector: Some(target_selector),
+                params_json: Some(params_json),
+                approval_token,
+            },
+        )?;
+    }
+
     let (state_name, action_name, selector) = match &action {
         BrowserQaAction::Click { selector } => {
             let script = build_qa_action_script(&action)?;

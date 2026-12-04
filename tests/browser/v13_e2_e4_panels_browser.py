@@ -54,6 +54,7 @@ with sync_playwright() as pw:
     dialog.get_by_role('button', name='Guardar vínculo Dokploy').click()
     page.wait_for_function("document.querySelector('[data-v13-dokploy-out]')?.textContent?.includes('app-staging-01')")
 
+    dialog.locator('input[name="zoneId"]').fill('023e105f4ecef8ad9ca31a8372d0c353')
     dialog.locator('input[name="zoneName"]').fill('filigranas.dev')
     dialog.get_by_role('button', name='Guardar zona Cloudflare').click()
     page.wait_for_function("document.querySelector('[data-v13-cf-out]')?.textContent?.includes('full_strict')")

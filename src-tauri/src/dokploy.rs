@@ -88,7 +88,6 @@ fn sha256_hex(input: &str) -> String {
 }
 
 /// Emite un token de aprobación de un solo uso ligado a `(link_id, action, revision_sha)` (DP-02/DP-04).
-#[allow(dead_code)]
 pub fn grant_dokploy_approval(
     conn: &Connection,
     link_id: i64,
@@ -268,11 +267,16 @@ pub fn plan_rollback(
     read_deployment(conn, conn.last_insert_rowid())
 }
 
-fn curl_escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+fn curl_escape_checked(value: &str) -> Result<String, String> {
+    if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+        return Err("dokploy_invalid_header_value: caracteres de control prohibidos".into());
+    }
+    Ok(value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, String), String> {
+    let escaped_key = curl_escape_checked(api_key)?;
+    let escaped_body = curl_escape_checked(body_json)?;
     let mut child = crate::system_curl::command()
         .args(["-sS", "--max-time", "20", "-X", "POST", "-K", "-", "-w", "\n%{http_code}", url])
         .stdin(Stdio::piped())
@@ -282,9 +286,7 @@ fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, Str
         .map_err(|e| format!("dokploy_transport_error: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let cfg = format!(
-            "header = \"x-api-key: {}\"\nheader = \"Content-Type: application/json\"\ndata-raw = \"{}\"\n",
-            curl_escape(api_key),
-            curl_escape(body_json)
+            "header = \"x-api-key: {escaped_key}\"\nheader = \"Content-Type: application/json\"\ndata-raw = \"{escaped_body}\"\n",
         );
         stdin
             .write_all(cfg.as_bytes())
@@ -335,7 +337,8 @@ fn curl_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), Strin
         .spawn()
         .map_err(|e| format!("dokploy_transport_error: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        let cfg = format!("header = \"x-api-key: {}\"\n", curl_escape(api_key));
+        let escaped_key = curl_escape_checked(api_key)?;
+        let cfg = format!("header = \"x-api-key: {escaped_key}\"\n");
         stdin
             .write_all(cfg.as_bytes())
             .map_err(|e| format!("dokploy_transport_error: {e}"))?;
@@ -362,7 +365,6 @@ fn curl_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), Strin
 /// Una respuesta HTTP 2xx solo confirma aceptación (`running`); NUNCA marca `verified`
 /// hasta comprobar la finalización efectiva, el estado del servicio y la correspondencia
 /// exacta con el SHA/digest autorizado vía `verify_deployment_via_api`.
-#[allow(dead_code)]
 pub fn execute_deployment_via_api(
     conn: &Connection,
     deployment_id: i64,
@@ -443,7 +445,6 @@ pub fn execute_deployment_via_api(
 /// Verifica de forma efectiva un despliegue en curso (`running` o `uncertain`):
 /// comprueba finalización del despliegue, estado sano del servicio, correspondencia
 /// exacta con `revision_sha` (y `image_digest` si fue autorizado) y health check HTTP opcional.
-#[allow(dead_code)]
 pub fn verify_deployment_via_api(
     conn: &Connection,
     deployment_id: i64,
@@ -493,7 +494,7 @@ pub fn verify_deployment_via_api(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim();
-        if !observed_dep_id.is_empty() && observed_dep_id != expected_dep_id {
+        if observed_dep_id != expected_dep_id {
             let _ = conn.execute(
                 "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1",
                 [deployment_id],
@@ -509,7 +510,7 @@ pub fn verify_deployment_via_api(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !matches!(app_status.as_str(), "done" | "running" | "healthy") {
+    if !matches!(app_status.as_str(), "done" | "healthy") {
         return Err(format!("dokploy_verify_not_ready: estado actual '{app_status}'"));
     }
     let observed_sha = parsed
@@ -593,6 +594,50 @@ fn read_deployment(conn: &Connection, id: i64) -> CmdResult<DokployDeployment> {
     .optional()
     .map_err(err)?
     .ok_or_else(|| "despliegue Dokploy no encontrado".into())
+}
+
+#[tauri::command]
+pub fn dokploy_approval_grant(
+    app: AppHandle,
+    link_id: i64,
+    action: String,
+    revision_sha: String,
+    ttl_secs: Option<i64>,
+) -> CmdResult<DokployApprovalGrant> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    grant_dokploy_approval(&conn, link_id, &action, &revision_sha, ttl_secs.unwrap_or(120))
+}
+
+#[tauri::command]
+pub async fn dokploy_deploy_execute(
+    app: AppHandle,
+    deployment_id: i64,
+    api_token: String,
+) -> CmdResult<DokployDeployment> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        execute_deployment_via_api(&conn, deployment_id, &api_token)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub async fn dokploy_deploy_verify(
+    app: AppHandle,
+    deployment_id: i64,
+    api_token: String,
+    health_url: Option<String>,
+) -> CmdResult<DokployDeployment> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        verify_deployment_via_api(&conn, deployment_id, &api_token, health_url.as_deref())
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

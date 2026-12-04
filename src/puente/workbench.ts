@@ -4,8 +4,9 @@ import { userMessageParts } from '../chatAttachments';
 // las tarjetas de permiso son los del Artifact; aquí solo se les dan datos
 // reales (S.threads, S.streams, S.perms) y se sustituyen las acciones
 // simuladas (send, stopStream, permallow…) por órdenes al núcleo.
-import type { ChatAttachment, CItem, Decision } from '../ipc';
-import { chats, sessions as sesionesApi } from '../ipc';
+import type { ChatAttachment, CItem, Decision, MessageBlock } from '../ipc';
+import { adapterCapabilities, chats, sessions as sesionesApi } from '../ipc';
+import { hasImageBlocks, validateBlocksForAdapter } from '../orderedComposer';
 import { Conversacion, type Pendiente } from '../nucleo/conversacion';
 import { Coordinador } from '../nucleo/coordinador';
 import { partesDeMarkdown } from '../nucleo/markdown';
@@ -372,6 +373,20 @@ export function montarWorkbench() {
   };
   trasPintar(() => { document.querySelectorAll('.eff-c').forEach((b) => b.setAttribute('aria-haspopup', 'menu')); });
 
+  if (typeof window !== 'undefined') {
+    (window as any).__v13CheckVision = async (engine: string, texto: string, adjuntos: ChatAttachment[]) => {
+      const blocks: MessageBlock[] = [];
+      if (texto.length > 0) blocks.push({ kind: 'text', text: texto });
+      for (const a of adjuntos) {
+        if (a.kind === 'file') blocks.push({ kind: 'file', name: a.name, data: a.data });
+        else if (a.kind === 'link') blocks.push({ kind: 'link', url: a.url });
+      }
+      if (!hasImageBlocks(blocks)) return { ok: true as const };
+      const caps = await adapterCapabilities(engine);
+      return validateBlocksForAdapter(blocks, caps);
+    };
+  }
+
   window.send = async function send() {
     let sid: string = S.session; const s = sid ? S.sessions[sid] : null; if (!s || !sid) return;
     const escrito = String(S.drafts[sid] ?? '').trim();
@@ -390,6 +405,16 @@ export function montarWorkbench() {
     const chips = [...(S.chipsBy[sid] ?? [])];
     const { text: texto, attachments: adjuntos } = conReferencias(escrito, chips);
     if (!texto && !adjuntos.length) return;
+    if (typeof window !== 'undefined' && typeof (window as any).__v13CheckVision === 'function' && adjuntos.length > 0) {
+      const engine = String(s.engine ?? s.provider ?? 'codex');
+      const check = await (window as any).__v13CheckVision(engine, texto, adjuntos).catch(() => ({ ok: true }));
+      if (check && !check.ok) {
+        S.sendErr[sid] = true;
+        toast(check.message || 'El adaptador actual no admite imágenes.');
+        render();
+        return;
+      }
+    }
     enviando.add(sid);
     S.drafts[sid] = ''; S.chipsBy[sid] = []; S.sugg[sid] = null; S.improve[sid] = null; S.sendErr[sid] = false;
     S.scroll['thread-' + sid] = 1e9; (S.tail = S.tail || {})[sid] = true;

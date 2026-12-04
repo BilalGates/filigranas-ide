@@ -18,31 +18,41 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            lease_holder  TEXT NOT NULL DEFAULT 'none' CHECK(lease_holder IN ('none','agent','user')),
            status        TEXT NOT NULL DEFAULT 'idle'
                          CHECK(status IN ('idle','running','paused','user_control','stopped')),
-           allowlist     TEXT NOT NULL DEFAULT '[]',
-           updated_at    INTEGER NOT NULL DEFAULT (unixepoch()),
+           allowlist        TEXT NOT NULL DEFAULT '[]',
+           lease_generation INTEGER NOT NULL DEFAULT 1,
+           updated_at       INTEGER NOT NULL DEFAULT (unixepoch()),
            UNIQUE(project, workspace_id, page_key)
          );
          CREATE TABLE IF NOT EXISTS qa_mutation_approvals (
-           token_hash      TEXT PRIMARY KEY,
-           session_id      INTEGER NOT NULL REFERENCES qa_sessions(id) ON DELETE CASCADE,
-           origin          TEXT NOT NULL,
-           actor_id        TEXT NOT NULL DEFAULT '',
-           action_kind     TEXT NOT NULL DEFAULT '',
-           target_selector TEXT NOT NULL DEFAULT '',
-           action_summary  TEXT NOT NULL,
-           expires_at      INTEGER NOT NULL,
-           consumed_at     INTEGER
+           token_hash       TEXT PRIMARY KEY,
+           session_id       INTEGER NOT NULL REFERENCES qa_sessions(id) ON DELETE CASCADE,
+           lease_generation INTEGER NOT NULL DEFAULT 1,
+           origin           TEXT NOT NULL,
+           actor_id         TEXT NOT NULL DEFAULT '',
+           action_kind      TEXT NOT NULL DEFAULT '',
+           target_selector  TEXT NOT NULL DEFAULT '',
+           params_hash      TEXT NOT NULL DEFAULT '',
+           action_summary   TEXT NOT NULL,
+           expires_at       INTEGER NOT NULL,
+           consumed_at      INTEGER
          );
          CREATE INDEX IF NOT EXISTS qa_mutation_approvals_session
            ON qa_mutation_approvals(session_id, consumed_at);",
     )?;
     crate::db::add_columns(
         conn,
+        "qa_sessions",
+        &[("lease_generation", "INTEGER NOT NULL DEFAULT 1")],
+    )?;
+    crate::db::add_columns(
+        conn,
         "qa_mutation_approvals",
         &[
+            ("lease_generation", "INTEGER NOT NULL DEFAULT 1"),
             ("actor_id", "TEXT NOT NULL DEFAULT ''"),
             ("action_kind", "TEXT NOT NULL DEFAULT ''"),
             ("target_selector", "TEXT NOT NULL DEFAULT ''"),
+            ("params_hash", "TEXT NOT NULL DEFAULT ''"),
         ],
     )
 }
@@ -57,6 +67,7 @@ pub struct QaSession {
     pub lease_holder: String,
     pub status: String,
     pub allowlist: Vec<String>,
+    pub lease_generation: i64,
     pub updated_at: i64,
 }
 
@@ -79,6 +90,9 @@ pub struct QaActionCheck {
     /// Destino concreto en la página (selector o ruta objetivo).
     #[serde(default)]
     pub target_selector: Option<String>,
+    /// Parámetros serializados de la operación mutante (vinculados al hash de aprobación).
+    #[serde(default)]
+    pub params_json: Option<String>,
     /// Token de aprobación de un solo uso emitido por `grant_mutation_approval`.
     #[serde(default)]
     pub approval_token: Option<String>,
@@ -90,10 +104,12 @@ pub struct QaActionCheck {
 pub struct QaMutationGrant {
     pub token: String,
     pub session_id: i64,
+    pub lease_generation: i64,
     pub origin: String,
     pub actor_id: String,
     pub action_kind: String,
     pub target_selector: String,
+    pub params_hash: String,
     pub action_summary: String,
     pub expires_at: i64,
 }
@@ -104,7 +120,8 @@ fn sha256_hex(input: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// Emite un token de aprobación de un solo uso ligado a `(session_id, origin, actor_id, action_kind, target_selector)` y TTL acotado (10..=300 s).
+/// Emite un token de aprobación de un solo uso ligado a
+/// `(session_id, lease_generation, origin, actor_id, action_kind, target_selector, params_hash)`.
 #[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn grant_mutation_approval(
@@ -114,6 +131,7 @@ pub fn grant_mutation_approval(
     action_kind: &str,
     target_url: &str,
     target_selector: &str,
+    params_json: &str,
     action_summary: &str,
     ttl_secs: i64,
 ) -> CmdResult<QaMutationGrant> {
@@ -136,19 +154,22 @@ pub fn grant_mutation_approval(
     let expires_at = now + ttl;
     let token = format!("qamut-{}", uuid::Uuid::new_v4());
     let token_hash = sha256_hex(&token);
+    let params_hash = sha256_hex(params_json.trim());
     conn.execute(
-        "INSERT INTO qa_mutation_approvals(token_hash, session_id, origin, actor_id, action_kind, target_selector, action_summary, expires_at)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![token_hash, session_id, origin, actor, kind, target, summary, expires_at],
+        "INSERT INTO qa_mutation_approvals(token_hash, session_id, lease_generation, origin, actor_id, action_kind, target_selector, params_hash, action_summary, expires_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![token_hash, session_id, session.lease_generation, origin, actor, kind, target, params_hash, summary, expires_at],
     )
     .map_err(err)?;
     Ok(QaMutationGrant {
         token,
         session_id,
+        lease_generation: session.lease_generation,
         origin,
         actor_id: actor.into(),
         action_kind: kind.into(),
         target_selector: target.into(),
+        params_hash,
         action_summary: summary.into(),
         expires_at,
     })
@@ -207,7 +228,7 @@ pub fn validate_target_url(raw_url: &str, allowlist: &[String]) -> CmdResult<Str
 
 fn read_session(conn: &Connection, id: i64) -> CmdResult<QaSession> {
     conn.query_row(
-        "SELECT id, project, workspace_id, page_key, lease_holder, status, allowlist, updated_at
+        "SELECT id, project, workspace_id, page_key, lease_holder, status, allowlist, lease_generation, updated_at
          FROM qa_sessions WHERE id = ?1",
         [id],
         |r| {
@@ -221,7 +242,8 @@ fn read_session(conn: &Connection, id: i64) -> CmdResult<QaSession> {
                 lease_holder: r.get(4)?,
                 status: r.get(5)?,
                 allowlist,
-                updated_at: r.get(7)?,
+                lease_generation: r.get(7)?,
+                updated_at: r.get(8)?,
             })
         },
     )
@@ -279,7 +301,7 @@ pub fn control_session(conn: &Connection, id: i64, action: &str) -> CmdResult<Qa
     };
     let updated = conn
         .execute(
-            "UPDATE qa_sessions SET lease_holder = ?2, status = ?3, updated_at = unixepoch() WHERE id = ?1",
+            "UPDATE qa_sessions SET lease_holder = ?2, status = ?3, lease_generation = lease_generation + 1, updated_at = unixepoch() WHERE id = ?1",
             params![id, holder, status],
         )
         .map_err(err)?;
@@ -330,20 +352,21 @@ pub fn authorize_agent_action(conn: &Connection, check: &QaActionCheck) -> CmdRe
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .ok_or_else(|| "qa_mutation_denied: falta targetSelector para validar la autorización".to_string())?;
+        let params_hash = sha256_hex(check.params_json.as_deref().unwrap_or("").trim());
         let token_hash = sha256_hex(raw_token);
         let consumed = conn
             .execute(
                 "UPDATE qa_mutation_approvals
                  SET consumed_at = unixepoch()
-                 WHERE token_hash = ?1 AND session_id = ?2 AND origin = ?3
-                   AND actor_id = ?4 AND action_kind = ?5 AND target_selector = ?6
+                 WHERE token_hash = ?1 AND session_id = ?2 AND lease_generation = ?3 AND origin = ?4
+                   AND actor_id = ?5 AND action_kind = ?6 AND target_selector = ?7 AND params_hash = ?8
                    AND consumed_at IS NULL AND expires_at >= unixepoch()",
-                params![token_hash, check.session_id, origin, actor, kind, target],
+                params![token_hash, check.session_id, session.lease_generation, origin, actor, kind, target, params_hash],
             )
             .map_err(err)?;
         if consumed != 1 {
             return Err(
-                "qa_mutation_denied: token de aprobación inválido, caducado, ya consumido o no coincide con sesión/actor/acción/destino"
+                "qa_mutation_denied: token de aprobación inválido, caducado, ya consumido o no coincide con sesión/generación/actor/acción/destino/parámetros"
                     .into(),
             );
         }
@@ -407,6 +430,7 @@ mod tests {
                 actor_id: None,
                 action_kind: None,
                 target_selector: None,
+                params_json: None,
                 approval_token: None,
                 touches_auth_or_captcha: false,
             },
@@ -428,6 +452,7 @@ mod tests {
                 actor_id: None,
                 action_kind: None,
                 target_selector: None,
+                params_json: None,
                 approval_token: None,
                 touches_auth_or_captcha: false,
             },
@@ -473,6 +498,7 @@ mod tests {
                     actor_id: None,
                     action_kind: None,
                     target_selector: None,
+                    params_json: None,
                     approval_token: None,
                     touches_auth_or_captcha: false,
                 },
@@ -491,6 +517,7 @@ mod tests {
                 actor_id: Some("agent:claude:1".into()),
                 action_kind: Some("click".into()),
                 target_selector: Some("#delete-1".into()),
+                params_json: Some("{\"id\":1}".into()),
                 approval_token: None,
                 touches_auth_or_captcha: false,
             },
@@ -498,7 +525,7 @@ mod tests {
         .unwrap_err();
         assert!(mut_err.starts_with("qa_mutation_denied:"), "{mut_err}");
 
-        // Con token emitido por el backend: vinculado exactamente a (session, actor, action, target, origin).
+        // Con token emitido por el backend: vinculado a (session, lease_generation, actor, action, target, params, origin).
         let grant = grant_mutation_approval(
             &conn,
             s.id,
@@ -506,16 +533,18 @@ mod tests {
             "click",
             "http://127.0.0.1:3000/delete",
             "#delete-1",
+            "{\"id\":1}",
             "Borrar registro de prueba",
             60,
         )
         .unwrap();
 
-        // Intentar reutilizar el token para otro actor, acción o destino debe fallar SIN consumirlo.
-        for (actor, action, target) in [
-            ("agent:codex:2", "click", "#delete-1"),
-            ("agent:claude:1", "submit", "#delete-1"),
-            ("agent:claude:1", "click", "#delete-all"),
+        // Intentar reutilizar el token para otro actor, acción, destino o parámetros debe fallar SIN consumirlo.
+        for (actor, action, target, params) in [
+            ("agent:codex:2", "click", "#delete-1", "{\"id\":1}"),
+            ("agent:claude:1", "submit", "#delete-1", "{\"id\":1}"),
+            ("agent:claude:1", "click", "#delete-all", "{\"id\":1}"),
+            ("agent:claude:1", "click", "#delete-1", "{\"id\":2}"),
         ] {
             let mismatch = authorize_agent_action(
                 &conn,
@@ -527,6 +556,7 @@ mod tests {
                     actor_id: Some(actor.into()),
                     action_kind: Some(action.into()),
                     target_selector: Some(target.into()),
+                    params_json: Some(params.into()),
                     approval_token: Some(grant.token.clone()),
                     touches_auth_or_captcha: false,
                 },
@@ -547,6 +577,7 @@ mod tests {
                     actor_id: Some("agent:claude:1".into()),
                     action_kind: Some("click".into()),
                     target_selector: Some("#delete-1".into()),
+                    params_json: Some("{\"id\":1}".into()),
                     approval_token: Some(grant.token.clone()),
                     touches_auth_or_captcha: false,
                 },
@@ -565,12 +596,46 @@ mod tests {
                 actor_id: Some("agent:claude:1".into()),
                 action_kind: Some("click".into()),
                 target_selector: Some("#delete-1".into()),
+                params_json: Some("{\"id\":1}".into()),
                 approval_token: Some(grant.token),
                 touches_auth_or_captcha: false,
             },
         )
         .unwrap_err();
         assert!(replay.starts_with("qa_mutation_denied:"), "{replay}");
+
+        // Si el usuario toma el control y luego reanuda, el cambio de lease_generation invalida tokens previos.
+        let stale_grant = grant_mutation_approval(
+            &conn,
+            s.id,
+            "agent:claude:1",
+            "click",
+            "http://127.0.0.1:3000/delete",
+            "#delete-2",
+            "{}",
+            "Borrar #2",
+            60,
+        )
+        .unwrap();
+        control_session(&conn, s.id, "take_control").unwrap();
+        control_session(&conn, s.id, "resume").unwrap();
+        assert!(authorize_agent_action(
+            &conn,
+            &QaActionCheck {
+                session_id: s.id,
+                url: "http://127.0.0.1:3000/delete".into(),
+                mutating: true,
+                mutating_authorized: true,
+                actor_id: Some("agent:claude:1".into()),
+                action_kind: Some("click".into()),
+                target_selector: Some("#delete-2".into()),
+                params_json: Some("{}".into()),
+                approval_token: Some(stale_grant.token),
+                touches_auth_or_captcha: false,
+            },
+        )
+        .unwrap_err()
+        .starts_with("qa_mutation_denied:"));
 
         let captcha_err = authorize_agent_action(
             &conn,
@@ -582,6 +647,7 @@ mod tests {
                 actor_id: None,
                 action_kind: None,
                 target_selector: None,
+                params_json: None,
                 approval_token: None,
                 touches_auth_or_captcha: true,
             },

@@ -150,6 +150,7 @@ pub fn revoke_scope(conn: &Connection, scope_kind: &str, scope_value: &str, reas
 }
 
 pub fn cancel_incident(conn: &mut Connection, project: &str, incident_key: &str) -> CmdResult<bool> {
+    let incident_key = incident_key.trim();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
     let root_id: Option<String> = tx
         .query_row(
@@ -310,15 +311,59 @@ pub fn reconcile_action(conn: &Connection, action_id: i64, status: &str, observe
     if !TERMINAL_OR_UNCERTAIN.contains(&status) && status != "running" {
         return Err("estado de reconciliación no válido".into());
     }
+    let cur = read_action(conn, action_id)?;
+    // Máquina de estados estricta: nunca reembolsar presupuesto (running/failed/succeeded/uncertain -> cancelled)
+    // ni resucitar estados terminales (cancelled/failed/succeeded -> running).
+    let allowed = matches!(
+        (cur.status.as_str(), status),
+        ("reserved", "running" | "cancelled" | "failed" | "uncertain")
+            | ("running", "succeeded" | "failed" | "uncertain")
+            | ("uncertain", "succeeded" | "failed")
+    );
+    if !allowed {
+        return Err(format!(
+            "automation_transition_denied: transición no permitida ({} -> {status})",
+            cur.status
+        ));
+    }
+    if status == "running" {
+        if is_global_paused(conn)? {
+            return Err("automation_global_paused: kill-switch activo; no se puede pasar a running".into());
+        }
+        let root_status: String = conn
+            .query_row(
+                "SELECT status FROM automation_roots WHERE root_id = ?1",
+                [&cur.root_id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if root_status != "active" {
+            return Err(format!("automation_incident_{root_status}: incidente no activo"));
+        }
+        let revoked: Option<String> = conn
+            .query_row(
+                "SELECT scope_kind || ':' || scope_value FROM automation_revocations
+                 WHERE (scope_kind = 'provider' AND scope_value = ?1)
+                    OR (scope_kind = 'target' AND scope_value = ?2)
+                 LIMIT 1",
+                params![cur.provider, cur.target_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        if let Some(scope) = revoked {
+            return Err(format!("automation_revoked: ámbito revocado ({scope})"));
+        }
+    }
     let updated = conn
         .execute(
             "UPDATE automation_actions SET status = ?2, observed = ?3, updated_at = unixepoch()
-             WHERE id = ?1",
-            params![action_id, status, observed],
+             WHERE id = ?1 AND status = ?4",
+            params![action_id, status, observed, cur.status],
         )
         .map_err(err)?;
     if updated != 1 {
-        return Err("acción automática no encontrada".into());
+        return Err("automation_concurrent_state_change: el estado cambió antes de reconciliar".into());
     }
     read_action(conn, action_id)
 }

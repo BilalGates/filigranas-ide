@@ -170,8 +170,9 @@ fn read_wait(conn: &Connection, id: i64) -> CmdResult<QuotaWait> {
     .ok_or_else(|| "espera de cuota no encontrada".into())
 }
 
-/// Resuelve la política efectiva: primero ámbito concreto, luego proyecto (`*`), por defecto `manual`.
+/// Resuelve la política efectiva: primero ámbito concreto (normalizado), luego proyecto (`*`), por defecto `manual`.
 pub fn effective_policy(conn: &Connection, project: &str, scope: &str) -> CmdResult<String> {
+    let scope = if scope.trim().is_empty() { "*" } else { scope.trim() };
     let scoped: Option<String> = conn
         .query_row(
             "SELECT policy FROM quota_policies WHERE project = ?1 AND scope = ?2",
@@ -221,11 +222,37 @@ pub fn schedule_wait(
     now_ms: i64,
     jitter_seed: u64,
 ) -> CmdResult<QuotaWait> {
+    if crate::automation::is_global_paused(conn)? {
+        return Err("automation_global_paused: kill-switch activo; no se programan esperas automáticas".into());
+    }
+    if !matches!(
+        reason,
+        QuotaReason::RateLimitTemp
+            | QuotaReason::QuotaExhausted
+            | QuotaReason::ProviderDown
+            | QuotaReason::NetworkError
+    ) {
+        return Err(format!(
+            "quota_reason_not_retryable: el motivo '{}' no admite reintento automático",
+            reason.as_str()
+        ));
+    }
+    let scope = if scope.trim().is_empty() { "*" } else { scope.trim() };
     let policy = effective_policy(conn, project, scope)?;
     if policy == "manual" {
         return Err("quota_policy_manual: la política actual requiere intervención manual".into());
     }
-    let max_attempts = max_attempts.max(1);
+    let dup: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM quota_waits WHERE project = ?1 AND scope = ?2 AND status IN ('waiting','paused'))",
+            params![project, scope],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if dup {
+        return Err("quota_wait_already_active: ya existe una espera activa para este ámbito".into());
+    }
+    let max_attempts = max_attempts.clamp(1, DEFAULT_MAX_ATTEMPTS);
     let attempt = attempt.max(1);
     let (status, next_retry_ms) = if attempt > max_attempts {
         ("exhausted", now_ms)
@@ -253,6 +280,9 @@ pub fn schedule_wait(
 }
 
 pub fn due_waits(conn: &Connection, now_ms: i64) -> CmdResult<Vec<QuotaWait>> {
+    if crate::automation::is_global_paused(conn)? {
+        return Ok(Vec::new());
+    }
     let mut stmt = conn
         .prepare(
             "SELECT id, project, scope, provider, reason, policy, attempt, max_attempts,
@@ -283,7 +313,30 @@ pub fn due_waits(conn: &Connection, now_ms: i64) -> CmdResult<Vec<QuotaWait>> {
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
-    Ok(rows)
+    let mut active = Vec::with_capacity(rows.len());
+    for w in rows {
+        if effective_policy(conn, &w.project, &w.scope)? != "manual" {
+            active.push(w);
+        }
+    }
+    Ok(active)
+}
+
+#[allow(dead_code)]
+pub fn mark_wait_terminal(conn: &Connection, id: i64, status: &str, now_ms: i64) -> CmdResult<QuotaWait> {
+    if !matches!(status, "resumed" | "cancelled") {
+        return Err("estado terminal de espera no válido".into());
+    }
+    let updated = conn
+        .execute(
+            "UPDATE quota_waits SET status = ?2, updated_ms = ?3 WHERE id = ?1 AND status IN ('waiting','paused')",
+            params![id, status, now_ms],
+        )
+        .map_err(err)?;
+    if updated != 1 {
+        return Err("espera de cuota no encontrada o ya finalizada".into());
+    }
+    read_wait(conn, id)
 }
 
 pub fn set_wait_paused(conn: &Connection, id: i64, paused: bool, now_ms: i64) -> CmdResult<QuotaWait> {
@@ -467,6 +520,18 @@ mod tests {
         let paused = set_wait_paused(&conn, w.id, true, 12_000).unwrap();
         assert!(paused.paused && paused.status == "paused");
         assert!(due_waits(&conn, w.next_retry_ms + 1_000).unwrap().is_empty());
+
+        // No admite espera duplicada activa ni motivos no reintentables.
+        assert!(schedule_wait(&conn, "/repo/a", "session:1", "codex", QuotaReason::RateLimitTemp, 2, 3, 13_000, 0)
+            .unwrap_err()
+            .starts_with("quota_wait_already_active:"));
+        assert!(schedule_wait(&conn, "/repo/a", "session:2", "codex", QuotaReason::LocalBudget, 1, 3, 13_000, 0)
+            .unwrap_err()
+            .starts_with("quota_reason_not_retryable:"));
+
+        // Cerrar la espera anterior permite registrar el siguiente intento (exhausted).
+        let cancelled = mark_wait_terminal(&conn, w.id, "cancelled", 15_000).unwrap();
+        assert_eq!(cancelled.status, "cancelled");
 
         // Superar max_attempts marca exhausted directamente.
         let exhausted = schedule_wait(

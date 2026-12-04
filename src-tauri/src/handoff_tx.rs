@@ -109,6 +109,9 @@ fn read_tx(conn: &Connection, id: i64) -> CmdResult<HandoffTx> {
 }
 
 pub fn request_handoff(conn: &Connection, resolved_project: &str, input: StartHandoffInput) -> CmdResult<HandoffTx> {
+    if crate::automation::is_global_paused(conn)? {
+        return Err("automation_global_paused: no se puede iniciar un relevo con el kill-switch activo".into());
+    }
     let thread = input.logical_thread.trim();
     let from = input.from_provider.trim();
     let to = input.to_provider.trim();
@@ -116,7 +119,30 @@ pub fn request_handoff(conn: &Connection, resolved_project: &str, input: StartHa
     if thread.is_empty() || from.is_empty() || to.is_empty() || checkout.is_empty() {
         return Err("hilo, proveedores y checkout son obligatorios".into());
     }
-    let refs: Vec<&str> = input.ceilings.iter().map(String::as_str).collect();
+    let active_exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM handoff_transactions WHERE project = ?1 AND logical_thread = ?2 AND state NOT IN ('resumed','aborted'))",
+            params![resolved_project, thread],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if active_exists {
+        return Err("handoff_already_active: ya existe un relevo en curso para este hilo".into());
+    }
+    let mut all_ceilings: Vec<String> = input.ceilings;
+    // Cruzar con el modo de permisos efectivo guardado en BD si existe (evita escalada desde el cliente).
+    if let Ok(Some(saved_mode)) = conn
+        .query_row(
+            "SELECT mode FROM permission_modes WHERE project = ?1 AND session_id IS NULL LIMIT 1",
+            [resolved_project],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+    {
+        let mapped = if saved_mode == "readonly" { "read_only".to_string() } else { saved_mode };
+        all_ceilings.push(mapped);
+    }
+    let refs: Vec<&str> = all_ceilings.iter().map(String::as_str).collect();
     let ceiling = strictest_ceiling(&refs)?;
     conn.execute(
         "INSERT INTO handoff_transactions(project, logical_thread, from_provider, to_provider, checkout, permission_ceiling, state)
@@ -150,16 +176,22 @@ pub fn advance_handoff(
     if !allowed {
         return Err(format!("transición de handoff no permitida: {} -> {next_state}", cur.state));
     }
-    let stopped = origin_stopped.unwrap_or(cur.origin_stopped);
-    if next_state == "checkpoint_ready" {
+    if next_state != "aborted" && crate::automation::is_global_paused(conn)? {
+        return Err("automation_global_paused: kill-switch activo; relevo detenido".into());
+    }
+    // `origin_stopped` es monótono (una vez true no puede revertirse a false) y un checkpoint
+    // ya guardado nunca puede borrarse con una cadena vacía.
+    let stopped = cur.origin_stopped || origin_stopped.unwrap_or(false);
+    let incoming_cp = checkpoint_json.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let checkpoint = incoming_cp.or(cur.checkpoint_json);
+    if matches!(next_state, "checkpoint_ready" | "target_ready" | "transferring" | "resumed") {
         if !stopped {
             return Err("handoff_origin_not_stopped: confirma que el origen dejó de escribir antes del checkpoint".into());
         }
-        if checkpoint_json.map(str::trim).unwrap_or("").is_empty() {
+        if checkpoint.as_deref().map(str::trim).unwrap_or("").is_empty() {
             return Err("handoff_checkpoint_required: se requiere checkpoint durable".into());
         }
     }
-    let checkpoint = checkpoint_json.map(str::to_string).or(cur.checkpoint_json);
     conn.execute(
         "UPDATE handoff_transactions
          SET state = ?2, origin_stopped = ?3, checkpoint_json = ?4, updated_at = unixepoch()

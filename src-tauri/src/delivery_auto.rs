@@ -469,7 +469,13 @@ pub async fn delivery_request_autofix(
                 AttemptDecision::Allowed { next_attempt } => next_attempt,
             };
             let reserved = reserve_pr_autofix(&mut conn, &dir, pr_number, &head_sha, &sig, &policy.mode)?;
-            let pm_claude_id = crate::chat::pm_id(&conn, &dir).map_err(err)?;
+            let pm_claude_id = match crate::chat::pm_id(&conn, &dir).map_err(err) {
+                Ok(id) => id,
+                Err(e) => {
+                    let _ = crate::automation::reconcile_action(&conn, reserved.id, "cancelled", Some("pm_lookup_failed"));
+                    return Err(e);
+                }
+            };
             (dir, policy, next_attempt, sig, pm_claude_id, reserved.id)
         };
 
@@ -524,9 +530,15 @@ pub async fn delivery_request_autofix(
 
         let attempt_id = {
             let conn = state.db.lock().map_err(err)?;
-            conn.execute(
-                "INSERT INTO pr_autofix_attempts(project, pr_number, head_sha, failure_signature, attempt_no, status, pm_session_id, summary)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7)",
+            // Re-verificar kill-switch, revocaciones e incidente antes de despachar tras el IO de `gh`.
+            if let Err(e) = crate::automation::reconcile_action(&conn, auto_action_id, "running", Some("dispatching_to_pm")) {
+                let _ = crate::automation::reconcile_action(&conn, auto_action_id, "cancelled", Some(&e));
+                return Err(e);
+            }
+            let _ = crate::db::add_columns(&conn, "pr_autofix_attempts", &[("automation_action_id", "INTEGER")]);
+            if let Err(e) = conn.execute(
+                "INSERT INTO pr_autofix_attempts(project, pr_number, head_sha, failure_signature, attempt_no, status, pm_session_id, summary, automation_action_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7, ?8)",
                 params![
                     dir,
                     pr_number as i64,
@@ -535,9 +547,12 @@ pub async fn delivery_request_autofix(
                     next_attempt as i64,
                     pm_claude_id,
                     format!("Delegado al Project Manager (intento {next_attempt}/{})", policy.max_retries),
+                    auto_action_id,
                 ],
-            )
-            .map_err(err)?;
+            ) {
+                let _ = crate::automation::reconcile_action(&conn, auto_action_id, "failed", Some("attempt_insert_failed"));
+                return Err(err(e));
+            }
             conn.last_insert_rowid()
         };
 
@@ -569,9 +584,6 @@ pub async fn delivery_request_autofix(
             let _ = app.emit("project-changed", ());
             return Err(format!("no se pudo iniciar el turno del Project Manager: {e}"));
         }
-        if let Ok(conn) = state.db.lock() {
-            let _ = crate::automation::reconcile_action(&conn, auto_action_id, "running", Some("dispatched_to_pm"));
-        }
 
         let _ = app.emit("project-changed", ());
         Ok(format!(
@@ -590,12 +602,26 @@ pub async fn delivery_cancel_autofix(app: AppHandle, project: String, attempt_id
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
         let dir = project_path(&conn, &project)?;
+        let _ = crate::db::add_columns(&conn, "pr_autofix_attempts", &[("automation_action_id", "INTEGER")]);
+        let action_id: Option<i64> = conn
+            .query_row(
+                "SELECT automation_action_id FROM pr_autofix_attempts WHERE id = ?1 AND project = ?2",
+                params![attempt_id, dir],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?
+            .flatten();
         conn.execute(
             "UPDATE pr_autofix_attempts SET status = 'cancelled', updated_at = unixepoch()
              WHERE id = ?1 AND project = ?2 AND status IN ('queued', 'running', 'awaiting_ci')",
             params![attempt_id, dir],
         )
         .map_err(err)?;
+        if let Some(aid) = action_id {
+            // Libera el bloqueo de destino sin reembolsar el presupuesto de un intento ya en marcha.
+            let _ = crate::automation::reconcile_action(&conn, aid, "failed", Some("cancelled_by_user"));
+        }
         let _ = app.emit("project-changed", ());
         Ok(())
     })

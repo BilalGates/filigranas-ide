@@ -264,8 +264,13 @@ mockIPC(
       case 'adapter_capabilities': {
         const engine = String((args as Record<string, unknown> | undefined)?.engine ?? '');
         const vision = engine === 'claude' || engine === 'codex';
-        return { vision, interleavedImages: vision };
+        return { vision, interleavedImages: vision, steer: engine === 'codex' };
       }
+      case 'flow_queue_list':
+        return [];
+      case 'flow_queue_edit':
+      case 'flow_queue_pause':
+        return null;
       case 'get_workspace':
         return workspace();
       case 'system_metrics':

@@ -30,19 +30,21 @@ pub enum MessageBlock {
     Ref { ref_kind: String, target: String, label: Option<String> },
 }
 
-/// Capacidades multimodales verificadas por adaptador (CH-02).
+/// Capacidades multimodales y de dirección verificadas por adaptador (CH-02, Q-01).
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AdapterCapabilities {
     pub vision: bool,
     pub interleaved_images: bool,
+    pub steer: bool,
 }
 
 impl AdapterCapabilities {
     pub fn for_engine(engine: &str) -> Self {
         match engine {
-            "claude" | "codex" => Self { vision: true, interleaved_images: true },
-            _ => Self { vision: false, interleaved_images: false },
+            "codex" => Self { vision: true, interleaved_images: true, steer: true },
+            "claude" => Self { vision: true, interleaved_images: true, steer: false },
+            _ => Self { vision: false, interleaved_images: false, steer: false },
         }
     }
 }
@@ -601,7 +603,7 @@ mod tests {
         ]).unwrap();
 
         let SerializedMessage::Mapped { text, images } = message
-            .serialize_for(AdapterCapabilities { vision: true, interleaved_images: false })
+            .serialize_for(AdapterCapabilities { vision: true, interleaved_images: false, steer: false })
             .unwrap()
         else {
             panic!("esperaba mapeo determinista");

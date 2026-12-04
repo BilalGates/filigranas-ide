@@ -259,9 +259,28 @@ export type MessageBlock =
   | { kind: 'file'; name: string; data: string }
   | { kind: 'link'; url: string }
   | { kind: 'ref'; ref_kind: string; target: string; label?: string | null };
-export type AdapterMultimodalCapabilities = { vision: boolean; interleavedImages: boolean };
+export type AdapterMultimodalCapabilities = { vision: boolean; interleavedImages: boolean; steer: boolean };
+export type QueuedItem = {
+  id: number;
+  sessionId: number | null;
+  taskId: number | null;
+  project: string;
+  provider: string;
+  prompt: string;
+  effort: string | null;
+  outcome: 'queued' | 'paused' | string;
+  startedMs: number;
+};
 export const adapterCapabilities = (engine: string) =>
   invoke<AdapterMultimodalCapabilities>('adapter_capabilities', { engine });
+export const flowQueue = {
+  list: (project: string, session: number | null = null) =>
+    invoke<QueuedItem[]>('flow_queue_list', { project, session }),
+  edit: (project: string, run: number, prompt: string, effort: string | null = null) =>
+    invoke<void>('flow_queue_edit', { project, run, prompt, effort }),
+  pause: (project: string, run: number, paused: boolean) =>
+    invoke<void>('flow_queue_pause', { project, run, paused }),
+};
 
 export type CItem = {
   id: string;

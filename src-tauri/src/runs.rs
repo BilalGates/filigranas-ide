@@ -910,10 +910,170 @@ pub fn flow_cancel_run(app: AppHandle, project: String, run: i64) -> CmdResult<(
     let (provider,scope,session,outcome)={let conn=state.db.lock().map_err(err)?;
         let project=crate::workspace::project_path(&conn,&project)?;
         conn.query_row("SELECT provider,scope,session_id,outcome FROM task_runs WHERE id=?1 AND project=?2 AND ended_ms IS NULL",params![run,project],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,String>(3)?))).optional().map_err(err)?.ok_or("intento no activo o ajeno")?};
-    if outcome=="queued" {record(&app,|conn|finish(conn,run,"cancelled").map_err(err));return Ok(());}
+    if outcome=="queued" || outcome=="paused" {record(&app,|conn|finish(conn,run,"cancelled").map_err(err));return Ok(());}
     if outcome=="preparing" {return Err("el intento está arrancando; espera la confirmación de despacho".into());}
     if provider=="codex" {crate::codex::interrupt(&app,&scope)} else {
         let id=session.or_else(||scope.strip_prefix("session:").and_then(|s|s.parse().ok())).ok_or("falta identidad de sesión")?;
         if provider=="claude" {state.claude.interrupt(id)} else {state.acp.interrupt(id)}
+    }
+}
+
+/// Elemento pendiente en la cola persistente (`queued` o `paused`) antes de despacho (Q-02).
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedItem {
+    pub id: i64,
+    pub session_id: Option<i64>,
+    pub task_id: Option<i64>,
+    pub project: String,
+    pub provider: String,
+    pub prompt: String,
+    pub effort: Option<String>,
+    pub outcome: String,
+    pub started_ms: i64,
+}
+
+pub fn list_queued(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<Vec<QueuedItem>> {
+    let mut stmt = conn.prepare(
+        "SELECT r.id, r.session_id, r.task_id, r.project, r.provider, coalesce(r.prompt,''), r.queue_effort, r.outcome, r.started_ms
+         FROM task_runs r LEFT JOIN tasks t ON t.id = r.task_id
+         WHERE r.project = ?1 AND r.ended_ms IS NULL AND r.outcome IN ('queued', 'paused')
+           AND (?2 IS NULL OR r.session_id = ?2)
+         ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, r.id",
+    ).map_err(err)?;
+    let rows = stmt
+        .query_map(params![project, session], |r| {
+            Ok(QueuedItem {
+                id: r.get(0)?,
+                session_id: r.get(1)?,
+                task_id: r.get(2)?,
+                project: r.get(3)?,
+                provider: r.get(4)?,
+                prompt: r.get(5)?,
+                effort: r.get(6)?,
+                outcome: r.get(7)?,
+                started_ms: r.get(8)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(rows)
+}
+
+/// Edita el prompt y esfuerzo de un elemento aún en cola (`queued` o `paused`).
+/// Nunca muta un intento ya en `preparing`, `running` o finalizado.
+pub fn edit_queued(conn: &Connection, project: &str, run: i64, prompt: &str, effort: Option<&str>) -> CmdResult<()> {
+    if prompt.trim().is_empty() {
+        return Err("el mensaje en cola no puede quedar vacío".into());
+    }
+    let updated = conn.execute(
+        "UPDATE task_runs SET prompt = ?3, queue_effort = ?4
+         WHERE id = ?1 AND project = ?2 AND ended_ms IS NULL AND outcome IN ('queued', 'paused')",
+        params![run, project, prompt, effort],
+    ).map_err(err)?;
+    if updated != 1 {
+        return Err("el intento ya no está pendiente en cola o pertenece a otro proyecto".into());
+    }
+    Ok(())
+}
+
+/// Pausa o reanuda un elemento pendiente en cola. Un elemento en `paused` no es
+/// reclamado por `claim_queued` hasta que se reanuda explícitamente.
+pub fn set_queued_paused(conn: &Connection, project: &str, run: i64, paused: bool) -> CmdResult<()> {
+    let (from, to) = if paused { ("queued", "paused") } else { ("paused", "queued") };
+    let updated = conn.execute(
+        "UPDATE task_runs SET outcome = ?4
+         WHERE id = ?1 AND project = ?2 AND ended_ms IS NULL AND outcome = ?3",
+        params![run, project, from, to],
+    ).map_err(err)?;
+    if updated != 1 {
+        return Err("el intento no puede cambiar de estado de pausa o pertenece a otro proyecto".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn flow_queue_list(app: AppHandle, project: String, session: Option<i64>) -> CmdResult<Vec<QueuedItem>> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    let project = crate::workspace::project_path(&conn, &project)?;
+    list_queued(&conn, &project, session)
+}
+
+#[tauri::command]
+pub fn flow_queue_edit(app: AppHandle, project: String, run: i64, prompt: String, effort: Option<String>) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    {
+        let conn = state.db.lock().map_err(err)?;
+        let project = crate::workspace::project_path(&conn, &project)?;
+        edit_queued(&conn, &project, run, &prompt, effort.as_deref())?;
+    }
+    tasks::changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn flow_queue_pause(app: AppHandle, project: String, run: i64, paused: bool) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    {
+        let conn = state.db.lock().map_err(err)?;
+        let project = crate::workspace::project_path(&conn, &project)?;
+        set_queued_paused(&conn, &project, run, paused)?;
+    }
+    tasks::changed(&app);
+    if !paused {
+        wake_queue(&app);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod queue_control_tests {
+    use super::*;
+
+    #[test]
+    fn queued_items_can_be_listed_edited_paused_and_resumed_within_project_scope() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let s1 = crate::db::create_session(&conn, "/proj-a", "claude", "A", &["A"]).unwrap().id;
+        let s2 = crate::db::create_session(&conn, "/proj-a", "codex", "B", &["B"]).unwrap().id;
+        conn.execute_batch(
+            "INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES
+              (1,'/proj-a','T1','G1','C1','normal','low','ready'),
+              (2,'/proj-a','T2','G2','C2','urgent','low','ready');",
+        ).unwrap();
+        let r1 = prepare(&conn, "/proj-a", &session_scope(s1), "claude", Some(s1), Some(1), "original 1", false).unwrap();
+        let r2 = prepare(&conn, "/proj-a", &session_scope(s2), "codex", Some(s2), Some(2), "original 2", false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='queued', queue_effort='low' WHERE id=?1", [r1]).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='queued', queue_effort='medium' WHERE id=?1", [r2]).unwrap();
+
+        // Orden por prioridad de tarea: urgent (r2) antes que normal (r1).
+        let items = list_queued(&conn, "/proj-a", None).unwrap();
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![r2, r1]);
+
+        // Editar en cola funciona y rechaza otro proyecto o texto vacío.
+        edit_queued(&conn, "/proj-a", r2, "editado 2", Some("high")).unwrap();
+        assert!(edit_queued(&conn, "/proj-b", r2, "ajeno", None).is_err());
+        assert!(edit_queued(&conn, "/proj-a", r2, "   ", None).is_err());
+        let only_s2 = list_queued(&conn, "/proj-a", Some(s2)).unwrap();
+        assert_eq!(only_s2.len(), 1);
+        assert_eq!(only_s2[0].prompt, "editado 2");
+        assert_eq!(only_s2[0].effort.as_deref(), Some("high"));
+
+        // Pausar r2 hace que claim_queued salte r2 y reclame r1.
+        set_queued_paused(&conn, "/proj-a", r2, true).unwrap();
+        let claimed = claim_queued(&conn).unwrap().unwrap();
+        assert_eq!(claimed.0, r1);
+        // r1 ahora está en 'preparing': no puede editarse ni pausarse.
+        assert!(edit_queued(&conn, "/proj-a", r1, "tarde", None).is_err());
+        assert!(set_queued_paused(&conn, "/proj-a", r1, true).is_err());
+
+        // Reanudar r2 lo devuelve a 'queued' y permite reclamarlo.
+        finish(&conn, r1, "completed").unwrap();
+        set_queued_paused(&conn, "/proj-a", r2, false).unwrap();
+        let claimed2 = claim_queued(&conn).unwrap().unwrap();
+        assert_eq!(claimed2.0, r2);
+        assert_eq!(claimed2.2, "editado 2");
+        assert_eq!(claimed2.3.as_deref(), Some("high"));
     }
 }

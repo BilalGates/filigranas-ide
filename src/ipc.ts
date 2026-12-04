@@ -354,6 +354,7 @@ export type RemoteInvite = { id: number; code: string; hostId: string; hostFinge
 export type RemoteDevice = { id: number; deviceName: string; hostId: string; createdAt: number; lastSeenAt: number; revoked: boolean };
 export type PairedDeviceReceipt = { device: RemoteDevice; deviceToken: string };
 export type RemoteLease = { hostId: string; resourceKey: string; deviceId: number; generation: number };
+export type RemoteServerStatus = { running: boolean; addr: string | null };
 export const remotePairing = {
   createInvite: () => invoke<RemoteInvite>('remote_invite_create'),
   acceptInvite: (code: string, expectedFingerprint: string, deviceName: string) =>
@@ -362,6 +363,13 @@ export const remotePairing = {
   revokeDevice: (deviceId: number) => invoke<void>('remote_device_revoke', { deviceId }),
   acquireLease: (deviceToken: string, resourceKey: string) =>
     invoke<RemoteLease>('remote_lease_acquire', { deviceToken, resourceKey }),
+  grantProject: (deviceId: number, project: string, role: 'read' | 'control' = 'control') =>
+    invoke<void>('remote_project_grant', { deviceId, project, role }),
+  revokeProject: (deviceId: number, project: string) =>
+    invoke<void>('remote_project_revoke', { deviceId, project }),
+  serverStart: (bindAddr?: string) => invoke<RemoteServerStatus>('remote_server_start', { bindAddr }),
+  serverStop: () => invoke<RemoteServerStatus>('remote_server_stop'),
+  serverStatus: () => invoke<RemoteServerStatus>('remote_server_status'),
 };
 
 export type DokployLink = {

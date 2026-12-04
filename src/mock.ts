@@ -526,6 +526,12 @@ mockIPC(
           createdAt: Math.floor(Date.now() / 1000),
         };
       }
+      case 'remote_server_status':
+        return { running: false, addr: null };
+      case 'remote_server_start':
+      case 'remote_server_stop':
+      case 'remote_project_grant':
+      case 'remote_project_revoke':
       case 'remote_invite_accept':
       case 'remote_device_revoke':
       case 'remote_lease_acquire':

@@ -163,6 +163,7 @@ pub fn run() {
         .manage(updates::Updates::default())
         .manage(updates::UpdateOperation::default())
         .manage(browser::Browsers::default())
+        .manage(remote_pairing::RemoteRuntime::default())
         .on_menu_event(close_guard::on_menu)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -430,6 +431,11 @@ pub fn run() {
             remote_pairing::remote_devices_list,
             remote_pairing::remote_device_revoke,
             remote_pairing::remote_lease_acquire,
+            remote_pairing::remote_project_grant,
+            remote_pairing::remote_project_revoke,
+            remote_pairing::remote_server_start,
+            remote_pairing::remote_server_stop,
+            remote_pairing::remote_server_status,
             dokploy::dokploy_link_save,
             dokploy::dokploy_deploy_plan,
             dokploy::dokploy_rollback_plan,

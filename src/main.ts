@@ -32,12 +32,39 @@ import { montarSesiones } from './puente/sesiones';
 import { montarMovimiento } from './puente/movimiento';
 import { montarLecturaConversacion } from './puente/conversacion';
 import { montarNotificaciones } from './puente/notificaciones';
+import { montarSeleccion } from './puente/seleccion';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
 const plataforma = ua.includes('Mac') ? 'mac' : ua.includes('Windows') ? 'win' : 'other';
 html.dataset.platform = plataforma;
 const nativo = isTauri();
+
+let journalStartup: Promise<void> | null = null;
+let journalUnavailable = '';
+
+async function intentarDiarios(): Promise<boolean> {
+  const results = await Promise.allSettled([startPermissionJournal(), startCoordinatorJournal()]);
+  const unavailable = results.map((r, i) => r.status === 'rejected' ? ['sesiones', 'coordinador'][i] : '').filter(Boolean).join(', ');
+  if (unavailable !== journalUnavailable) {
+    journalUnavailable = unavailable;
+    if (unavailable) {
+      console.error(`No se pudo activar el seguimiento: ${unavailable}`, results);
+      toast(`Seguimiento no disponible: ${unavailable}. Se reintentará; también al volver a enfocar la ventana.`);
+    } else toast('Seguimiento de sesiones recuperado');
+  }
+  return !unavailable;
+}
+
+function iniciarDiarios(): Promise<void> {
+  if (!journalStartup) journalStartup = (async () => {
+    if (await intentarDiarios()) return;
+    // Un único reintento automático por intento, también si la ventana tiene foco.
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+    await intentarDiarios();
+  })().finally(() => { journalStartup = null; });
+  return journalStartup;
+}
 
 async function arrancar() {
   // Los montajes también pueden pedir un pintado antes de cargar el catálogo.
@@ -47,7 +74,8 @@ async function arrancar() {
   montarMovimiento();
   montarEnlaces();
   // Permisos que llegan mientras su conversación no está montada.
-  await Promise.all([startPermissionJournal(), startCoordinatorJournal()]).catch(() => {});
+  window.addEventListener('focus', () => { void iniciarDiarios(); });
+  await iniciarDiarios();
   montarPaneles();
   montarWorkbench();
   montarLecturaConversacion();
@@ -67,15 +95,12 @@ async function arrancar() {
   montarArtefactos();
   montarSesiones();
   montarNotificaciones();
+  montarSeleccion();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {
     await arrancarModelo();
     await cargarInicio();
-    const primero = PROJECTS[0];
-    S.project = primero?.id ?? null;
-    S.session = primero ? `pm-${primero.id}` : null;
-    S.lastSession = {};
   } catch (err) {
     console.error('No se pudo cargar el espacio de trabajo', err);
   } finally {

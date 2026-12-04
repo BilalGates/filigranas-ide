@@ -438,6 +438,7 @@ mod tests {
             .is_err());
         }
 
+        drop(conn);
         std::fs::remove_dir_all(root_canon).unwrap();
     }
 }

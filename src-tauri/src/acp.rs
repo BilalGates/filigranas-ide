@@ -1084,9 +1084,11 @@ mod projection_tests {
         std::fs::create_dir_all(root.join("a")).unwrap(); std::fs::create_dir_all(root.join("b")).unwrap();
         let conn=db::open(std::path::Path::new(":memory:")).unwrap();
         let host=db::host_id(&conn).unwrap();
-        let root=crate::paths::to_string(&crate::paths::canonical(&root).unwrap());
+        let root_path=crate::paths::canonical(&root).unwrap();
+        let root=crate::paths::to_string(&root_path);
         db::set_setting(&conn,"root",&root).unwrap();
-        let a=format!("{root}/a"); let b=format!("{root}/b");
+        let a=crate::paths::to_string(&root_path.join("a"));
+        let b=crate::paths::to_string(&root_path.join("b"));
         let session=db::create_session(&conn,&a,"agy","native",&["test"]).unwrap();
         let scope=authorized_projection_scope(&conn,session.id,&host,&a).unwrap();
         assert_eq!(scope.project,a); assert_eq!(scope.host_id,host); assert_eq!(scope.session_id,session.id.to_string());

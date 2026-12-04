@@ -171,14 +171,37 @@ pub fn create_dns_plan(conn: &Connection, input: CreateDnsPlanInput) -> CmdResul
     read_plan(conn, conn.last_insert_rowid())
 }
 
-/// Transiciona el plan DNS exigiendo aprobación separada antes de aplicar y soportando reconciliación (CF-02).
+/// Transiciones manuales del operador sobre un plan DNS (CF-02).
+/// NUNCA permite marcar `applied`, `reconciled` ni `uncertain` sin pasar por la API real del proveedor.
 pub fn transition_dns_plan(conn: &Connection, plan_id: i64, next_status: &str) -> CmdResult<DnsPlan> {
+    if matches!(next_status, "applied" | "reconciled" | "uncertain") {
+        return Err(
+            "cloudflare_provider_confirmation_required: solo el adaptador API confirmado puede marcar applied/reconciled/uncertain"
+                .into(),
+        );
+    }
     let cur = read_plan(conn, plan_id)?;
     let allowed = matches!(
         (cur.status.as_str(), next_status),
-        ("planned", "approved" | "cancelled")
-            | ("approved", "applied" | "uncertain" | "cancelled")
-            | ("uncertain", "reconciled" | "applied")
+        ("planned", "approved" | "cancelled") | ("approved", "cancelled")
+    );
+    if !allowed {
+        return Err(format!("cloudflare_plan_transition_denied: {} -> {next_status}", cur.status));
+    }
+    conn.execute(
+        "UPDATE cloudflare_dns_plans SET status = ?2, updated_at = unixepoch() WHERE id = ?1",
+        params![plan_id, next_status],
+    )
+    .map_err(err)?;
+    read_plan(conn, plan_id)
+}
+
+/// Transición interna reservada exclusivamente al adaptador API real tras confirmación o fallo de red.
+fn set_plan_status_provider_confirmed(conn: &Connection, plan_id: i64, next_status: &str) -> CmdResult<DnsPlan> {
+    let cur = read_plan(conn, plan_id)?;
+    let allowed = matches!(
+        (cur.status.as_str(), next_status),
+        ("approved", "applied" | "uncertain") | ("uncertain", "reconciled" | "applied")
     );
     if !allowed {
         return Err(format!("cloudflare_plan_transition_denied: {} -> {next_status}", cur.status));
@@ -282,7 +305,7 @@ pub fn apply_dns_plan_via_api(
             let confirmed = (200..300).contains(&code)
                 && parsed.get("success").and_then(|v| v.as_bool()) == Some(true);
             if confirmed {
-                return transition_dns_plan(conn, plan_id, "applied");
+                return set_plan_status_provider_confirmed(conn, plan_id, "applied");
             }
             Err(format!(
                 "cloudflare_provider_rejected (HTTP {code}): {}",
@@ -290,7 +313,7 @@ pub fn apply_dns_plan_via_api(
             ))
         }
         Err(e) => {
-            let _ = transition_dns_plan(conn, plan_id, "uncertain");
+            let _ = set_plan_status_provider_confirmed(conn, plan_id, "uncertain");
             Err(e)
         }
     }
@@ -333,7 +356,7 @@ pub fn reconcile_dns_plan_via_api(
     if !found {
         return Err("cloudflare_reconcile_record_not_confirmed".into());
     }
-    transition_dns_plan(conn, plan_id, "reconciled")
+    set_plan_status_provider_confirmed(conn, plan_id, "reconciled")
 }
 
 #[tauri::command]
@@ -430,7 +453,7 @@ mod tests {
         .unwrap_err()
         .starts_with("cloudflare_wildcard_or_protected_name_forbidden:"));
 
-        // Plan válido: no puede aplicarse sin aprobación previa; soporta uncertain -> reconciled.
+        // Plan válido: no puede aplicarse ni marcarse applied/reconciled/uncertain desde transición manual.
         let plan = create_dns_plan(
             &conn,
             CreateDnsPlanInput {
@@ -442,13 +465,19 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(transition_dns_plan(&conn, plan.id, "applied").is_err());
+        assert!(transition_dns_plan(&conn, plan.id, "applied")
+            .unwrap_err()
+            .starts_with("cloudflare_provider_confirmation_required:"));
         let approved = transition_dns_plan(&conn, plan.id, "approved").unwrap();
         assert_eq!(approved.status, "approved");
-        let uncertain = transition_dns_plan(&conn, plan.id, "uncertain").unwrap();
-        assert_eq!(uncertain.status, "uncertain");
-        let reconciled = transition_dns_plan(&conn, plan.id, "reconciled").unwrap();
-        assert_eq!(reconciled.status, "reconciled");
+        assert!(transition_dns_plan(&conn, plan.id, "applied")
+            .unwrap_err()
+            .starts_with("cloudflare_provider_confirmation_required:"));
+        assert!(transition_dns_plan(&conn, plan.id, "reconciled")
+            .unwrap_err()
+            .starts_with("cloudflare_provider_confirmation_required:"));
+        let cancelled = transition_dns_plan(&conn, plan.id, "cancelled").unwrap();
+        assert_eq!(cancelled.status, "cancelled");
     }
 
     #[test]

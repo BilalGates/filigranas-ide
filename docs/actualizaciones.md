@@ -4,13 +4,33 @@ Implementación preparada el 27 de noviembre de 2026. La consulta autenticada de
 
 ## Funcionamiento
 
-CI verifica cada PR en macOS y Windows con TypeScript, Vite, pruebas Node, Rust, Clippy y auditorías de dependencias. Los pushes a main no lanzan CI por separado: Release la reutiliza en cada push a main, también con RELEASES_ENABLED desactivado, y vuelve a probar el código seleccionado antes de empaquetar macOS arm64, macOS x86_64 y Windows x86_64 NSIS. Intel se compila desde Apple Silicon mediante el target oficial de Rust. Su ejecución nativa requiere comprobarse en Intel.
+CI (`ci.yml`) valida automáticamente cada PR y cada push a main en macOS y Windows: TypeScript, Vite, pruebas Node, Rust, Clippy, sintaxis de Actions y auditorías de dependencias. También puede ejecutarse manualmente. Cancela validaciones sustituidas de la misma PR/rama; no comparte exclusión con publicación. Los nombres de los checks obligatorios se conservan.
 
-Tras un push a main, Release genera desarrollo. Una ejecución manual desde main puede promover una Release de desarrollo validada indicando su tag como candidate y el canal stable. Se comprueba que el candidato es una prerelease publicada y pertenece a la historia de main. Se recompila y verifica antes de publicar.
+La compilación firmada vive en el workflow reutilizable `installers.yml`: macOS arm64, macOS x86_64 y Windows x86_64 NSIS. Solo recibe SHA, canal y secuencia del orquestador `release.yml`; conserva el entorno `release-signing`, las pruebas completas, la firma Tauri, la comprobación de versión firmada y codesign. Intel se compila desde Apple Silicon; su ejecución nativa sigue requiriendo un equipo Intel. Los artefactos de Actions se retienen siete días. Las cachés separan OS, target, toolchain y lockfile, con claves por revisión y restauración compatible.
 
-El esquema de versión es 0.2.RUN_NUMBER-dev.0 para desarrollo y 0.2.RUN_NUMBER para estable. El contador pertenece al mismo workflow para ambos canales. Los cuatro archivos de versión se ajustan únicamente en el checkout efímero del runner. Cada Release conserva SHA, canal, PR asociadas y notas generadas por GitHub. Mantener el workflow y su contador. Si se sustituye por otro workflow, asignar un esquema superior antes de activarlo. Un reintento de publicación con el mismo tag falla y requiere inspeccionar la Release borrador. Las publicaciones se serializan con queue max para conservar hasta 100 ejecuciones pendientes. GitHub cancela las adicionales si se supera ese límite.
+Release se ejecuta **solo bajo demanda desde main**. Development exige una CI correcta de main sobre el SHA exacto solicitado, que debe pertenecer a su historia. Stable exige además un tag Development publicado, procedencia concordante y tag sin mover. Se recompila ese código con versión Stable y se verifican sus firmas. Ni CI correcta ni un merge publican por sí mismos.
 
-Los paquetes se firman con Tauri. Antes de subirlos se comprueba la firma con la clave pública y la versión incluida en el comentario firmado. La CLI debe producir firmas con campo version, o la comprobación detiene la publicación. El manifiesto se genera solo con la matriz completa. Primero se publican los paquetes y después el manifiesto del canal. Un fallo deja el manifiesto anterior o un borrador para diagnóstico.
+El esquema sigue siendo `0.2.RUN_NUMBER-dev.0` y `0.2.RUN_NUMBER`, con el contador histórico de `release.yml` compartido entre canales. No renombrar/recrear ese workflow ni reiniciar su contador sin migrar el esquema. Las versiones se ajustan solo en checkouts efímeros. Cada release conserva SHA, canal, PR, notas, manifiesto y `SHASUMS256.txt`.
+
+La publicación conserva `release-publishing` y sus revisores. Se serializa globalmente con `cancel-in-progress: false` y la cola predeterminada de una pendiente, sin `queue: max`. Peticiones repetidas de una misma revisión/canal también se agrupan. El orden de la cola no se presupone. Bajo el bloqueo, antes de crear la release y otra vez antes de sustituir el manifiesto, se exige versión estrictamente superior y que la revisión actual del canal sea antecesora de la nueva. Datos ausentes, errores de API o procedencia inconsistente bloquean la operación. Así una ejecución antigua no puede retroceder un canal aunque sea aprobada tarde.
+
+La matriz debe contener exactamente dos DMG, dos tar.gz de actualización macOS, un NSIS Windows y sus tres firmas, con nombres/versiones correctos y sin archivos vacíos o duplicados. Las firmas y sus versiones se verifican antes de subir. Se reserva el tag remoto con creación atómica sobre el SHA validado (sin sobrescribir refs) y se crea un borrador con `--verify-tag`, se suben paquetes, firmas, manifiesto, procedencia y hashes; se cotejan los digests remotos de los once assets antes de hacerlo público. Solo después se actualiza el manifiesto del canal. Repetir un tag existente falla; una publicación parcial se inspecciona, nunca se reintenta a ciegas.
+
+### Publicación bajo demanda
+
+1. Integrar mediante PR y esperar los tres checks de CI de **main** para el SHA elegido. Para una revisión anterior sin esa evidencia, no reutilizar checks de PR: validar mediante una CI de main o elegir una nueva revisión validada.
+2. Ejecutar `gh workflow run release.yml --ref main -f channel=development -f revision=SHA_COMPLETO` (omitir revision selecciona el SHA del dispatch). `RELEASES_ENABLED=true` sigue siendo requisito.
+3. Revisar las tres compilaciones y aprobar el entorno de publicación. Comprobar la prerelease, los once assets y el canal Development. Validar funcionalmente esa versión antes de promoverla.
+4. Para promover: `gh workflow run release.yml --ref main -f channel=stable -f candidate=v0.2.N-dev.0`. Se publica una versión Stable nueva del SHA de la candidata, con aprobación propia. El campo revision no selecciona el código en este caso.
+5. Si falla publicación, inspeccionar borrador, assets y puntero. No borrar paquetes referenciados, usar `--clobber` en tags versionados ni relanzar publicación automáticamente. Si la release quedó publicada y falló solo el puntero, resolver mediante revisión operativa bajo exclusión o publicar una versión superior.
+
+### Recuperación acotada de macOS
+
+`timeout-minutes` limita ejecución, pero no garantiza el tiempo de adquisición del runner. Revisar jobs, anotaciones, cuotas de concurrencia y [GitHub Status](https://www.githubstatus.com/) antes de recuperar. No cambiar arquitectura ni pasar a un runner propio con credenciales como fallback improvisado.
+
+`node scripts/release/recover-run.mjs RUN_ID` muestra un ensayo sin mutaciones. Solo propone jobs macOS fallidos sin runner asignado y con anotaciones explícitas de capacidad/adquisición. `--apply` solicita **un** reintento de ese job y sus dependientes, conserva las aprobaciones y limita la ejecución a tres intentos totales. No recupera workflows de publicación antiguos sin protección del canal, revisiones obsoletas de main, ejecuciones abiertas, fallos de código/seguridad ni publicaciones que pudieran haber comenzado. Un borrador existente también bloquea. Esperar al menos diez minutos y comprobar capacidad antes del segundo reintento; tras dos recuperaciones fallidas, escalar a GitHub y posponer la candidata. No hay bucle programado ni reintento de publicación.
+
+Para limpiar cola, inspeccionar cada ejecución inmediatamente antes de cancelarla: jobs de publicación sin pasos iniciados y ausencia de borradores. Si publicar empezó, detener la limpieza y cotejar assets y canal. Cancelar solo las ejecuciones automáticas sustituidas o solicitudes abandonadas; nunca cancelar una publicación activa para liberar runners. La [auditoría del 4 de diciembre](ci-cd-2026-12-04.md) registra el saneamiento inicial.
 
 La app consulta por HTTPS un manifiesto fijo por canal en las Releases channel-stable y channel-development. Solo acepta paquetes bajo el repositorio aprobado (ver Traslado a ProyectoGT). El plugin oficial verifica la firma al descargar y al instalar, incluida la versión firmada. Estable rechaza toda versión prerelease aunque aparezca en su manifiesto. El canal elegido se guarda en SQLite y empieza en estable.
 
@@ -27,7 +47,7 @@ El repositorio pasó de BilalGates/filigranas-ide a ProyectoGT/filigranas-ide. G
 
 ## Configuración de GitHub
 
-Crear el entorno release-signing y el entorno release-publishing. Configurar revisores obligatorios en release-publishing durante el despliegue inicial. Para automatizar desarrollo después de validarlo, ajustar esa protección según la política del repositorio. Las versiones estables siguen requiriendo ejecutar manualmente la promoción.
+Crear el entorno release-signing y el entorno release-publishing. Configurar revisores obligatorios en release-publishing durante el despliegue inicial. Conservar los revisores obligatorios. Development y Stable requieren solicitudes manuales; Stable requiere una candidata validada.
 
 Configurar en el repositorio o en release-signing la variable UPDATER_PUBLIC_KEY con el contenido base64 de la clave pública generada por Tauri. La misma clave pública queda incorporada en plugins.updater.pubkey de tauri.conf.json. El cliente utiliza esa configuración también en compilaciones locales. FILIGRANAS_UPDATER_PUBLIC_KEY permite al workflow comprobar que su clave de verificación coincide con la incorporada en la app. Una discrepancia detiene la compilación publicable.
 
@@ -46,14 +66,14 @@ Guardar en release-signing los secretos siguientes.
 
 El par de claves se generó una sola vez fuera del checkout con pnpm tauri signer generate y se comprobó con una firma real y un rechazo tras alterar el archivo. Se custodia en ~/.config/filigranas/updater con directorio 0700, clave privada y contraseña aleatoria en archivos 0600. Conservar una copia privada segura en otro medio. No regenerarlo entre versiones. La pérdida de la clave impide actualizar las instalaciones que confían en ella. No añadir claves privadas, p12 ni contraseñas al repositorio. La firma Tauri es obligatoria. Para el uso personal solicitado, el workflow usa firma ad hoc mediante APPLE_SIGNING_IDENTITY=- cuando no se aporta identidad Apple. Verifica el bundle con codesign antes de subirlo. Gatekeeper puede bloquear la primera apertura y pedir aprobación en Ajustes del Sistema → Privacidad y seguridad. La firma Apple y la notarización se aplicarían al aportar el juego completo de credenciales Apple. Windows necesita firma Authenticode adicional para distribución sin advertencias de SmartScreen.
 
-El token efímero de Actions tiene contents read salvo en el trabajo de publicación, que recibe contents write y pull-requests read. No se incorpora ningún token al cliente. Habilitar Actions y permitir las acciones fijadas por SHA. Las ramas deben requerir CI antes de fusionar. La variable de repositorio RELEASES_ENABLED debe valer true para habilitar la preparación y publicación. Hasta entonces solo se ejecuta la verificación reutilizable.
+El token efímero de Actions tiene contents read salvo en el trabajo de publicación, que recibe contents write y pull-requests read. No se incorpora ningún token al cliente. Habilitar Actions y permitir las acciones fijadas por SHA. Las ramas deben requerir CI antes de fusionar. La variable de repositorio RELEASES_ENABLED debe valer true para habilitar la preparación y publicación. Con esa variable desactivada, CI sigue validando PR y main; la preparación de releases queda bloqueada.
 
 La publicación comprueba de nuevo que el repositorio es público. Si pasa a privado, se bloquea. Las descargas privadas requerirían un servicio autenticado o URLs temporales y una decisión de distribución. Un PAT embebido en la app expondría el acceso. No cambiar el repositorio a público como mecanismo de despliegue.
 
 ## Activación y primera instalación
 
 1. Revisar e integrar los cambios mediante el flujo habitual del IDE. Configurar entornos, variables, secretos y protección de rama.
-2. Activar RELEASES_ENABLED y fusionar una PR en main. Revisar CI, las tres compilaciones y la verificación de firmas. Autorizar release-publishing si tiene revisión obligatoria.
+2. Activar RELEASES_ENABLED y fusionar una PR en main. Esperar CI sobre el SHA integrado y solicitar Development manualmente como se indica arriba. Revisar las tres compilaciones y firmas y autorizar release-publishing.
 3. Revisar la prerelease v0.2.N-dev.0 y sus paquetes. Una app antigua sin plugin necesita instalar una primera compilación con actualizador. Reemplazar la instalación existente requiere la autorización expresa del usuario. No crear una segunda aplicación local.
 4. Elegir Desarrollo en Ajustes para probar una actualización posterior de desarrollo. Descargarla y verificar la firma. Intentar instalar con un agente, terminal y servicio activos por separado. Debe posponerse sin perder la descarga.
 5. Terminar procesos, guardar archivos y autorizar instalar/reiniciar. Comprobar versión nueva, proyectos, conversaciones, sesiones y reapertura de SQLite.
@@ -73,7 +93,9 @@ Quedan pendientes en GitHub los casos PR correcta/fallida, merge real, subida de
 Fuentes consultadas el 27 de noviembre de 2026. [Cola de concurrencia de GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency). [Actualizador oficial Tauri](https://v2.tauri.app/plugin/updater/) y [firma y notarización macOS](https://v2.tauri.app/distribute/sign/macos/). La integración utiliza tauri-plugin-updater 2.14.1 y la CLI 2.12.4 fijada en pnpm-lock.yaml.
 
 
-## Estado de activación del 27 de noviembre de 2026
+## Estado histórico de activación del 27 de noviembre de 2026
+
+Este apartado conserva evidencia fechada; el funcionamiento vigente es el descrito al inicio y en la auditoría del 4 de diciembre.
 
 - Actions habilitado y repositorio público, con permisos de administración comprobados.
 - Entornos release-signing y release-publishing creados y restringidos a la rama main.

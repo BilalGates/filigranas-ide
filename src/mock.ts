@@ -657,6 +657,9 @@ mockIPC(
         pendingApprovals.get(String(a.requestId))?.(a.decision);
         return null;
       case 'codex_pin_model':
+        return { model: typeof a.model === 'string' ? a.model : null, applied: 'immediate' };
+      case 'coordinator_steer':
+        throw new Error('no hay ningún turno en marcha para dirigir');
       case 'coordinator_interrupt':
         return null;
       case 'codex_rate_limits':

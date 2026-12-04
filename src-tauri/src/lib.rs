@@ -349,6 +349,7 @@ pub fn run() {
             pty::pty_scopes,
             codex::coordinator_open,
             codex::coordinator_send,
+            codex::coordinator_steer,
             attachments::adapter_capabilities,
             codex::coordinator_interrupt,
             codex::coordinator_respond,

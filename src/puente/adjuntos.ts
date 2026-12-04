@@ -64,6 +64,9 @@ export function montarAdjuntos() {
       { l: 'Comandos', i: 'slash', k: '/', fn: () => window.insertAtCaret('/') },
       { sep: true },
       { l: 'Mejorar prompt', i: 'needle', disabled: !has, why: has ? '' : 'Escribe un borrador primero', fn: () => window.improvePrompt() },
+      { sep: true },
+      { l: 'Bandeja rápida de ideas', fn: () => ACT.abrirBandejaIdeas?.(el) },
+      { l: 'Control global y cuotas', fn: () => ACT.abrirControlGlobal?.(el) },
     ], { label: 'Añadir' });
   };
   document.addEventListener('paste', (ev) => {

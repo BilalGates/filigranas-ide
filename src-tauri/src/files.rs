@@ -1,11 +1,18 @@
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use rusqlite::Connection;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
-use crate::{err, paths, workspace::root_of, AppState, CmdResult};
+use crate::{
+    err, paths,
+    project_identity::{self, ContextKey, ContextResolution},
+    workspace::root_of,
+    AppState, CmdResult,
+};
 
 /// Tamaño máximo que el visor carga de una vez.
 const MAX_TEXT: u64 = 2 * 1024 * 1024;
@@ -123,6 +130,117 @@ fn root_for(state: &AppState, session: Option<i64>) -> CmdResult<std::path::Path
     }
 }
 
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSnapshot {
+    pub content: String,
+    pub sha256: String,
+    pub bytes: usize,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn ensure_not_symlink(file: &Path) -> CmdResult<()> {
+    let meta = std::fs::symlink_metadata(file).map_err(err)?;
+    if meta.file_type().is_symlink() {
+        return Err("enlace simbólico no permitido al leer o guardar".into());
+    }
+    if !meta.is_file() {
+        return Err("solo se pueden abrir o guardar archivos normales".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_scoped_file(
+    conn: &Connection,
+    expected_host_id: &str,
+    project_id: &str,
+    context: ContextKey,
+    relative_path: &str,
+) -> CmdResult<PathBuf> {
+    match project_identity::resolve(conn, expected_host_id, project_id, context)? {
+        ContextResolution::Available { project_path, .. } => {
+            paths::inside_strict(Path::new(&project_path), Path::new(relative_path))
+        }
+        ContextResolution::Unavailable { reason } => {
+            Err(format!("contexto no disponible: {reason}"))
+        }
+    }
+}
+
+pub(crate) fn read_file_snapshot(file: &Path) -> CmdResult<FileSnapshot> {
+    ensure_not_symlink(file)?;
+    let content = read_file(file)?;
+    let bytes = content.len();
+    let sha256 = sha256_hex(content.as_bytes());
+    Ok(FileSnapshot { content, sha256, bytes })
+}
+
+pub(crate) fn write_file_versioned(file: &Path, content: &str, expected_sha256: &str) -> CmdResult<String> {
+    let _save = SAVE_GATE.lock().map_err(err)?;
+    ensure_not_symlink(file)?;
+    write_file_checked(file, content, || {
+        ensure_not_symlink(file)?;
+        let current = read_file(file)?;
+        let current_sha = sha256_hex(current.as_bytes());
+        if current_sha != expected_sha256 {
+            return Err("conflict: el archivo cambió en disco; recarga o conserva tu borrador antes de guardar".into());
+        }
+        Ok(())
+    })?;
+    Ok(sha256_hex(content.as_bytes()))
+}
+
+/// Lectura versionada resuelta por identidad lógica (`hostId + projectId + context`).
+#[tauri::command]
+pub async fn scoped_read_text(
+    app: AppHandle,
+    expected_host_id: String,
+    project_id: String,
+    context: ContextKey,
+    relative_path: String,
+) -> CmdResult<FileSnapshot> {
+    crate::background_read(app, move |state| {
+        let file = {
+            let conn = state.db.lock().map_err(err)?;
+            resolve_scoped_file(&conn, &expected_host_id, &project_id, context, &relative_path)?
+        };
+        read_file_snapshot(&file)
+    })
+    .await
+}
+
+/// Guardado atómico versionado por SHA-256 resuelto por identidad lógica.
+#[tauri::command]
+pub async fn scoped_write_text(
+    app: AppHandle,
+    expected_host_id: String,
+    project_id: String,
+    context: ContextKey,
+    relative_path: String,
+    content: String,
+    expected_sha256: String,
+) -> CmdResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let file = {
+            let conn = state.db.lock().map_err(err)?;
+            resolve_scoped_file(&conn, &expected_host_id, &project_id, context, &relative_path)?
+        };
+        write_file_versioned(&file, &content, &expected_sha256)
+    })
+    .await
+    .map_err(err)?
+}
+
 /// Lee un archivo ya validado. Rechaza binarios y archivos grandes.
 pub(crate) fn read_file(file: &Path) -> CmdResult<String> {
     let mut options = std::fs::OpenOptions::new();
@@ -238,5 +356,88 @@ mod tests {
         write_file(&file, "new").unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o755);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn versioned_save_updates_on_matching_sha_and_rejects_stale_revision() {
+        let dir = temp_dir();
+        let file = dir.join("doc.txt");
+        std::fs::write(&file, "v1").unwrap();
+
+        let snap = read_file_snapshot(&file).unwrap();
+        assert_eq!(snap.content, "v1");
+        assert_eq!(snap.bytes, 2);
+        assert_eq!(snap.sha256.len(), 64);
+
+        let v2_sha = write_file_versioned(&file, "v2", &snap.sha256).unwrap();
+        assert_ne!(v2_sha, snap.sha256);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "v2");
+
+        // Guardado concurrente con el SHA obsoleto de v1 debe fallar sin pisar v2 ni dejar temporales.
+        let err = write_file_versioned(&file, "stale-v1-edit", &snap.sha256).unwrap_err();
+        assert!(err.starts_with("conflict:"), "error inesperado: {err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "v2");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scoped_file_resolution_enforces_identity_and_blocks_symlinks() {
+        let root = temp_dir();
+        let root_canon = paths::canonical(&root).unwrap();
+        let repo = root_canon.join("demo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+        let conn = crate::db::open(&root_canon.join("scoped.db")).unwrap();
+        crate::db::set_setting(&conn, "root", &paths::to_string(&root_canon)).unwrap();
+        let host = crate::db::host_id(&conn).unwrap();
+        let project_id = project_identity::register(&conn, &paths::to_string(&repo)).unwrap();
+
+        let resolved = resolve_scoped_file(
+            &conn,
+            &host,
+            &project_id,
+            ContextKey::General {},
+            "src/main.rs",
+        )
+        .unwrap();
+        assert_eq!(resolved, paths::canonical(&repo.join("src/main.rs")).unwrap());
+
+        // Host distinto o ruta de escape deben rechazarse.
+        let other_host = uuid::Uuid::new_v4().to_string();
+        assert!(resolve_scoped_file(
+            &conn,
+            &other_host,
+            &project_id,
+            ContextKey::General {},
+            "src/main.rs"
+        )
+        .unwrap_err()
+        .contains("host_mismatch"));
+        assert!(resolve_scoped_file(
+            &conn,
+            &host,
+            &project_id,
+            ContextKey::General {},
+            "../scoped.db"
+        )
+        .is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(repo.join("src/main.rs"), repo.join("src/link.rs")).unwrap();
+            assert!(resolve_scoped_file(
+                &conn,
+                &host,
+                &project_id,
+                ContextKey::General {},
+                "src/link.rs"
+            )
+            .is_err());
+        }
+
+        std::fs::remove_dir_all(root_canon).unwrap();
     }
 }

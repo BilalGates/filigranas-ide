@@ -11,7 +11,7 @@ const SEARCH_LIMIT: usize = 60;
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "BEGIN;
+        "SAVEPOINT migrate_brain;
          CREATE TABLE IF NOT EXISTS brain_entries (
            id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, task INTEGER REFERENCES tasks(id),
            kind TEXT NOT NULL CHECK(kind IN ('fact','decision','preference','constraint','evidence','outcome')),
@@ -47,7 +47,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            INSERT INTO brain_search(brain_search,rowid,title,body,source) VALUES('delete',old.id,old.title,old.body,old.source);
            INSERT INTO brain_search(rowid,title,body,source) VALUES(new.id,new.title,new.body,new.source);
          END;
-         COMMIT;",
+         RELEASE migrate_brain;",
     )
 }
 

@@ -10,7 +10,7 @@ use crate::{err, tasks, AppState, CmdResult};
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "BEGIN;
+        "SAVEPOINT migrate_runs;
          CREATE TABLE IF NOT EXISTS task_runs (
            id INTEGER PRIMARY KEY, task_id INTEGER REFERENCES tasks(id), session_id INTEGER REFERENCES sessions(id),
            scope TEXT NOT NULL, project TEXT NOT NULL, provider TEXT NOT NULL, model TEXT, turn TEXT,
@@ -23,7 +23,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS task_runs_task ON task_runs(task_id,id);
          CREATE INDEX IF NOT EXISTS task_runs_session ON task_runs(session_id,ended_ms);
          CREATE UNIQUE INDEX IF NOT EXISTS task_runs_turn ON task_runs(scope,turn) WHERE turn IS NOT NULL;
-         COMMIT;",
+         RELEASE migrate_runs;",
     )?;
     crate::db::add_columns(conn, "task_runs", &[
         ("attempt", "INTEGER CHECK(attempt IS NULL OR attempt > 0)"),

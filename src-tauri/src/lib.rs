@@ -1,5 +1,6 @@
 mod app_icon;
 mod acp;
+mod acp_projection;
 mod providers;
 mod antigravity;
 mod approval;
@@ -38,11 +39,14 @@ mod jev;
 mod larry;
 mod p5_process;
 mod paths;
+mod project_identity;
 mod post_merge;
 mod pr;
 mod pty;
 mod rpc;
 mod runs;
+#[cfg(test)]
+mod runtime_projection;
 mod services;
 mod system_curl;
 mod skills;
@@ -56,6 +60,8 @@ mod git_ops;
 mod window;
 mod workspace;
 mod work;
+#[cfg(test)]
+mod writer_admission_probe;
 mod updates;
 
 use std::sync::Mutex;
@@ -165,6 +171,7 @@ pub fn run() {
                 Err(error) => return Err(error.into()),
             };
             let conn = db::open(&data_dir.join("filigranas.db"))?;
+            db::host_id(&conn)?;
             runs::recovery(&conn)?;
             if let Err(e) = capabilities::snapshot_pending(&conn) { eprintln!("evidencia de capacidades: {e}"); }
             let root = db::get_setting(&conn, "root")?;
@@ -292,6 +299,7 @@ pub fn run() {
             git_ops::git_undo_commit,
             git_ops::git_commit_detail,
             workspace::get_workspace,
+            project_identity::workspace_context_identity,
             home::home_summary,
             home::recent_sessions,
             home::home_activity,
@@ -319,6 +327,8 @@ pub fn run() {
             files::list_dir,
             files::read_text,
             files::write_text,
+            files::scoped_read_text,
+            files::scoped_write_text,
             git::git_status,
             git::git_head,
             git::git_diff_texts,
@@ -336,6 +346,7 @@ pub fn run() {
             pty::pty_close,
             pty::pty_pid,
             pty::pty_busy,
+            pty::pty_scopes,
             codex::coordinator_open,
             codex::coordinator_send,
             codex::coordinator_interrupt,
@@ -368,6 +379,7 @@ pub fn run() {
             claude::session_create,
             claude::session_create_subsession,
             claude::session_history,
+            acp::session_acp_partial_projection,
             claude::session_history_delete,
             claude::session_result,
             claude::session_send,

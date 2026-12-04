@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::cli::{login_path, program};
 use crate::rpc::{Incoming, Rpc};
 use crate::{db, err, AppState, CmdResult};
+use crate::acp_projection::{Budget, Cursor, Handle as ProjectionHandle, Read as ProjectionRead, Scope};
 
 // Agentes por ACP (Agent Client Protocol): OpenCode, Antigravity y Devin.
 // JSON-RPC 2.0 por stdio, un proceso por sesión. El cliente no ofrece
@@ -66,6 +67,7 @@ struct Proc {
     /// Hay un `session/prompt` en curso (F38). Solo entonces los eventos del
     /// agente son de la ejecución abierta; antes son el replay de `session/load`.
     prompting: Arc<std::sync::atomic::AtomicBool>,
+    projection: ProjectionHandle,
 }
 
 /// Eventos del agente que dejan rastro en la ejecución (resultado, herramientas
@@ -133,6 +135,7 @@ pub struct Acp {
     procs: Mutex<HashMap<i64, Slot>>,
     /// Permisos sin contestar.
     pending: Pending,
+    projection_budget: Arc<Budget>,
 }
 
 #[derive(Serialize, Clone)]
@@ -141,7 +144,63 @@ struct Event {
     msg: Value,
 }
 
+/// Shared by the real worker and the pipe fixture. Projection commits before
+/// publication; the sink runs after the projection mutex has been released.
+fn publish_observed(projection: &ProjectionHandle, msg: Value, sink: impl FnOnce(Value)) {
+    projection.observe(&msg);
+    sink(msg);
+}
+
+fn projection_scope(conn: &rusqlite::Connection, session: &db::Session) -> CmdResult<Scope> {
+    if !ENGINES.contains(&session.engine.as_str()) || session.parent_session.is_some()
+        || session.delegated_by_pm || crate::chat::is_pm(conn, session.id).map_err(err)? {
+        return Err("la proyección solo admite sesiones directas ACP".into());
+    }
+    let project = crate::workspace::project_path(conn, &session.project)?;
+    if project != session.project { return Err("el ámbito del proyecto ha cambiado".into()); }
+    let host_id = db::get_setting(conn, "runtime.host-id").map_err(err)?.ok_or("sin identidad de host")?;
+    if !db::valid_identity_uuid(&host_id) { return Err("identidad de host inválida".into()); }
+    let scope = Scope { host_id, project, session_id: session.id.to_string() };
+    if !scope.bounded() { return Err("ámbito demasiado grande para proyección".into()); }
+    Ok(scope)
+}
+
+fn authorized_projection_scope(conn: &rusqlite::Connection, id: i64, expected_host: &str, expected_project: &str) -> CmdResult<Scope> {
+    let session = db::session(conn, id).map_err(err)?.ok_or("la sesión ya no existe")?;
+    // Never use a renderer-supplied path for filesystem resolution.
+    if session.project != expected_project { return Err("la sesión no pertenece al proyecto esperado".into()); }
+    let scope = projection_scope(conn, &session)?;
+    if scope.host_id != expected_host { return Err("el host de ejecución ha cambiado".into()); }
+    Ok(scope)
+}
+
+/// Partial ACP observations only. Reading cannot attach, spawn, load history,
+/// create a slot or inherit any permission. The normal main-webview guard applies.
+#[tauri::command]
+pub async fn session_acp_partial_projection(app: AppHandle, id: i64, expected_host: String, expected_project: String, after: Option<Cursor>) -> CmdResult<ProjectionRead> {
+    crate::background_read(app, move |state| {
+        let scope = {
+            let conn = state.db.lock().map_err(err)?;
+            authorized_projection_scope(&conn, id, &expected_host, &expected_project)?
+        };
+        state.acp.read_projection(id, &scope, after.as_ref())
+    }).await
+}
+
 impl Acp {
+    fn read_projection(&self, id: i64, scope: &Scope, after: Option<&Cursor>) -> CmdResult<ProjectionRead> {
+        let slot = self.procs.lock().map_err(err)?.get(&id).cloned();
+        let projection = match slot {
+            Some(slot) => match slot.try_lock() {
+                Ok(guard) => guard.as_ref().map(|p| p.projection.clone()),
+                Err(std::sync::TryLockError::WouldBlock) => return Ok(ProjectionHandle::Unavailable("process_slot_busy").read(scope, after)),
+                Err(std::sync::TryLockError::Poisoned(_)) => return Err("cerrojo de proceso ACP dañado".into()),
+            },
+            None => None,
+        };
+        // All process locks have been released before reading the projection.
+        Ok(projection.unwrap_or(ProjectionHandle::Unavailable("no_retained_process_projection")).read(scope, after))
+    }
     pub fn delegation_models(&self, app: &AppHandle, state: &AppState, session: &db::Session) -> CmdResult<(String, Vec<crate::routing::Model>)> {
         self.ensure(app, state, session)?;
         let slot = self.slot(session.id)?;
@@ -219,6 +278,8 @@ impl Acp {
     /// Proceso y sesión del agente, arrancándolo y cargando la sesión si hace
     /// falta. La carga reproduce el historial como `session/update`.
     fn ensure(&self, app: &AppHandle, state: &AppState, session: &db::Session) -> CmdResult<(Arc<Rpc>, String)> {
+        // Projection admission is optional; failed scope/budget never blocks ACP.
+        let scope = state.db.lock().ok().and_then(|conn| projection_scope(&conn, session).ok());
         let slot = self.slot(session.id)?;
         let mut guard = slot.lock().map_err(err)?;
         if let Some(p) = guard.as_mut() {
@@ -260,10 +321,14 @@ impl Acp {
         let captured = history.clone();
         let prompting = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let live = prompting.clone();
+        let projection = self.projection_budget.handle(scope);
         let emit = move |msg: Value| {
             let _ = handle.emit("session", Event { id, msg });
         };
-        let on_emit = emit.clone();
+        let on_emit = {
+            let (emit, projection) = (emit.clone(), projection.clone());
+            move |msg| publish_observed(&projection, msg, &emit)
+        };
         let tracker_handle = app.clone();
         let rpc = Rpc::start_with(
             stdout,
@@ -425,7 +490,7 @@ impl Acp {
         emit(json!({ "type": "ready", "model": model, "options": editable(&config) }));
 
         store_history(state, session.id, &history, &config)?;
-        *guard = Some(Proc { rpc: rpc.clone(), _child: child, engine: engine.to_string(), session_id: session_id.clone(), config, history, last_used: std::time::Instant::now(), cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)), prompting });
+        *guard = Some(Proc { rpc: rpc.clone(), _child: child, engine: engine.to_string(), session_id: session_id.clone(), config, history, last_used: std::time::Instant::now(), cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)), prompting, projection });
         Ok((rpc, session_id))
     }
 
@@ -461,7 +526,7 @@ impl Acp {
         } else { text };
         let (id, handle, engine) = (session.id, app.clone(), session.engine.clone());
         let slot = self.slot(id)?;
-        let (history, config, cancelled, prompting) = {
+        let (history, config, cancelled, prompting, projection) = {
             let mut guard = slot.lock().map_err(err)?;
             let proc = guard.as_mut().ok_or("la sesión no está en marcha")?;
             if engine == "agy" {
@@ -473,7 +538,7 @@ impl Acp {
                     db::set_session_option(&*state.db.lock().map_err(err)?,id,&key,value).map_err(err)?;
                 }
             }
-            (proc.history.clone(), proc.config.clone(), proc.cancelled.clone(), proc.prompting.clone())
+            (proc.history.clone(), proc.config.clone(), proc.cancelled.clone(), proc.prompting.clone(), proc.projection.clone())
         };
         if let Ok(mut h) = history.lock() { h.push(json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":text}})); }
         store_history(state, id, &history, &config)?;
@@ -486,6 +551,7 @@ impl Acp {
         crate::claude::notify_subsession(app, id);
         std::thread::spawn(move || {
             let tracker = &handle.state::<AppState>().tracker;
+            projection.observe(&json!({"type":"projection_prompt_started"}));
             prompting.store(true, std::sync::atomic::Ordering::SeqCst);
             let result = rpc.request("session/prompt", json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": text }] }), TURN);
             prompting.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -546,7 +612,7 @@ impl Acp {
                     json!({ "type": "error", "message": message })
                 }
             };
-            let _ = handle.emit("session", Event { id, msg });
+            publish_observed(&projection, msg, |msg| { let _ = handle.emit("session", Event { id, msg }); });
         });
         Ok(())
     }
@@ -926,5 +992,116 @@ mod tests {
         assert!(replay.iter().any(|u| u["sessionUpdate"] == json!("user_message_chunk")), "sin historial: {replay:?}");
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use std::sync::{mpsc, Barrier};
+
+    fn scope(id: &str) -> Scope {
+        Scope { host_id: "host".into(), project: "/synthetic".into(), session_id: id.into() }
+    }
+
+    #[test]
+    fn actual_rpc_ingress_commits_before_publication_without_a_view_or_provider() {
+        let budget=Arc::new(Budget::default()); let scope=scope("1");
+        let projection=budget.handle(Some(scope.clone()));
+        let before=serde_json::to_value(projection.read(&scope,None)).unwrap();
+        let start:Cursor=serde_json::from_value(before["through"].clone()).unwrap();
+        let (reader,mut server)=std::io::pipe().unwrap();
+        let appended=Arc::new(Barrier::new(2)); let release=Arc::new(Barrier::new(2));
+        let (tx,rx)=mpsc::channel();
+        let callback={
+            let (projection,appended,release)=(projection.clone(),appended.clone(),release.clone());
+            let mut first=true;
+            move |_: &Rpc, incoming| {
+                let msg=match incoming {
+                    Incoming::Notification{method,params} if method=="session/update"=>json!({"type":"update","update":params["update"]}),
+                    Incoming::Closed=>json!({"type":"exit"}),
+                    _=>return,
+                };
+                publish_observed(&projection,msg,|msg| {
+                    if first { first=false; appended.wait(); release.wait(); }
+                    tx.send(msg).unwrap();
+                });
+            }
+        };
+        let _rpc=Rpc::start_with(reader,std::io::sink(),callback,true);
+        let chunk=|text:&str|json!({"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}});
+        crate::rpc::tests::write(&mut server,chunk("prefix "));
+        appended.wait();
+        let middle=serde_json::to_value(projection.read(&scope,None)).unwrap();
+        assert_eq!(middle["text"],"prefix "); assert_eq!(middle["through"]["sequence"],"1");
+        let cursor:Cursor=serde_json::from_value(middle["through"].clone()).unwrap();
+        crate::rpc::tests::write(&mut server,chunk("suffix"));
+        release.wait(); rx.recv().unwrap(); rx.recv().unwrap();
+        let replay=serde_json::to_value(projection.read(&scope,Some(&cursor))).unwrap();
+        assert_eq!(replay["deltas"].as_array().unwrap().len(),1);
+        assert_eq!(replay["deltas"][0]["text"],"suffix");
+        assert_eq!(replay,serde_json::to_value(projection.read(&scope,Some(&cursor))).unwrap());
+        let all=serde_json::to_value(projection.read(&scope,Some(&start))).unwrap();
+        assert_eq!(all["deltas"].as_array().unwrap().len(),2);
+        assert_eq!(serde_json::to_value(projection.read(&scope,None)).unwrap()["text"],"prefix suffix");
+        drop(server); assert_eq!(rx.recv().unwrap()["type"],"exit");
+        assert_eq!(serde_json::to_value(projection.read(&scope,None)).unwrap()["sourceClosedObserved"],true);
+    }
+
+    #[test]
+    fn reading_absent_projection_does_not_create_slot_or_launch_provider() {
+        let acp=Acp::default(); let scope=scope("1");
+        for _ in 0..3 {
+            assert!(matches!(acp.read_projection(1,&scope,None).unwrap(),ProjectionRead::Unavailable{..}));
+        }
+        assert!(acp.procs.lock().unwrap().is_empty());
+        assert!(acp.pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn snapshot_of_busy_process_is_explicitly_unavailable_without_waiting_for_rpc() {
+        let acp=Acp::default(); let slot=Arc::new(Mutex::new(None));
+        acp.procs.lock().unwrap().insert(1,slot.clone());
+        let _busy=slot.lock().unwrap();
+        let value=serde_json::to_value(acp.read_projection(1,&scope("1"),None).unwrap()).unwrap();
+        assert_eq!(value["status"],"unavailable"); assert_eq!(value["reason"],"process_slot_busy");
+    }
+
+    #[test]
+    fn projection_admission_failure_never_suppresses_existing_event_publication() {
+        let projection=ProjectionHandle::Unavailable("projection_budget_exhausted");
+        let mut published=Vec::new();
+        for msg in [json!({"type":"update","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"still delivered"}}}),
+            json!({"type":"permission","requestId":"existing authority"}),json!({"type":"turn_end"})] {
+            publish_observed(&projection,msg,|msg|published.push(msg));
+        }
+        assert_eq!(published.len(),3); assert_eq!(published[0]["update"]["content"]["text"],"still delivered");
+    }
+
+    #[test]
+    fn command_scope_uses_backend_host_session_and_authorized_root() {
+        let root=std::env::temp_dir().join(format!("filigranas-acp-projection-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("a")).unwrap(); std::fs::create_dir_all(root.join("b")).unwrap();
+        let conn=db::open(std::path::Path::new(":memory:")).unwrap();
+        let host=db::host_id(&conn).unwrap();
+        let root=crate::paths::to_string(&crate::paths::canonical(&root).unwrap());
+        db::set_setting(&conn,"root",&root).unwrap();
+        let a=format!("{root}/a"); let b=format!("{root}/b");
+        let session=db::create_session(&conn,&a,"agy","native",&["test"]).unwrap();
+        let scope=authorized_projection_scope(&conn,session.id,&host,&a).unwrap();
+        assert_eq!(scope.project,a); assert_eq!(scope.host_id,host); assert_eq!(scope.session_id,session.id.to_string());
+        assert!(authorized_projection_scope(&conn,session.id,"another-host",&a).is_err());
+        assert!(authorized_projection_scope(&conn,session.id,&host,&b).is_err());
+        assert!(authorized_projection_scope(&conn,session.id+1,&host,&a).is_err());
+        db::set_setting(&conn,"root",&b).unwrap();
+        assert!(authorized_projection_scope(&conn,session.id,&host,&a).is_err());
+        db::set_setting(&conn,"root",&root).unwrap();
+        db::set_setting(&conn,"runtime.host-id","invalid-host").unwrap();
+        assert!(authorized_projection_scope(&conn,session.id,"invalid-host",&a).is_err());
+        let non_rfc="00000000-0000-4000-c000-000000000000";
+        db::set_setting(&conn,"runtime.host-id",non_rfc).unwrap();
+        assert!(authorized_projection_scope(&conn,session.id,non_rfc,&a).is_err());
+        assert_eq!(db::get_setting(&conn,"runtime.host-id").unwrap().as_deref(),Some(non_rfc));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

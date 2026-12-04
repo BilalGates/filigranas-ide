@@ -66,6 +66,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
+    crate::inbox::migrate(&conn)?;
     Ok(conn)
 }
 
@@ -105,26 +106,6 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
              name         TEXT NOT NULL
          );",
     )?;
-    migrate(&conn)?;
-    crate::browser::migrate(&conn)?;
-    crate::tasks::migrate(&conn)?;
-    crate::acp::migrate(&conn)?;
-    crate::runs::migrate(&conn)?;
-    crate::work::migrate(&conn)?;
-    crate::chat::migrate(&conn)?;
-    crate::brain::migrate(&conn)?;
-    crate::brain_links::migrate(&conn)?;
-    crate::jev::migrate(&conn)?;
-    crate::health::migrate(&conn)?;
-    crate::autoapprove::migrate(&conn)?;
-    crate::design::migrate(&conn)?;
-    crate::skills::migrate(&conn)?;
-    crate::capabilities::migrate(&conn)?;
-    crate::github::migrate(&conn)?;
-    crate::delivery_auto::migrate(&conn)?;
-    crate::composer::migrate(&conn)?;
-    crate::inbox::migrate(&conn)?;
-    Ok(conn)
     migrate(conn)?;
     crate::browser::migrate(conn)?;
     crate::tasks::migrate(conn)?;
@@ -143,6 +124,7 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     crate::github::migrate(conn)?;
     crate::delivery_auto::migrate(conn)?;
     crate::composer::migrate(conn)?;
+    crate::inbox::migrate(conn)?;
     Ok(())
 }
 

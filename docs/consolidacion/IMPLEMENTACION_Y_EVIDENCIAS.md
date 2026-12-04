@@ -221,3 +221,25 @@ A partir de 2026-12-04 el trabajo continúa en una única sesión directa sobre 
 | TS + Build (tras S10+S11) | `pnpm test && pnpm build` | **121 passed, 0 failed; build exit 0** | Contratos aditivos `ipc.ts` y `mock.ts` |
 
 Resumen estructurado: [verificacion-integrada.json](evidencias/2026-12-04-macos/verificacion-integrada.json).
+
+### 8.3 Entregas integradas en `main` y PRs activas (2026-12-04)
+
+| PR | Estado | Alcance implementado y verificado |
+|---|---|---|
+| **#73** | **MERGED** | Base E1 (`C0–S11`): migraciones v2 con backup WAL `0o600`, `runtime.host-id`, `projects.project_id`, continuidad de stream/permisos, proyección ACP parcial, S5 browser, S7 probe, S8 Codex `command/exec` sandbox, S9 ámbito estricto + SHA-256 + `pty_scopes`, S10 bloques multimodales ordenados (`CH-01..03`), S11 cola editable/pausable (`Q-01..02`), fix `dompurify >= 3.5.0` y tests Windows. |
+| **#74** | **MERGED** | E1.2 `codex::coordinator_steer` (`turn/steer` `Q-01`) y `codex::codex_pin_model` (`immediate` / `pending_next_turn`, `MD-01`). |
+| **#75** | **MERGED** | E2.1 `src-tauri/src/inbox.rs` (`IN-01..02`): tabla `inbox_items`, captura transversal/proyecto, búsqueda y promoción transaccional idempotente a `tasks`. |
+| **#82** | **MERGED** | Consolidado P0/E2–E3 (sustituye #76/#78/#79/#80/#81): `automation.rs` (`AU-04..05`: `automationRootId`, reservas atómicas `IMMEDIATE`, tope duro 3 reparaciones/incidente sin reset por SHA, 2 deploys staging, kill-switch global persistente, reconciliación `uncertain`), `studio_artifacts.rs` (`ST-01..03`), `quota_policy.rs` (`AU-01`, `AU-03`), `sandbox.rs` (`SB-01..03`: detección `sbx` sin fallback a Docker Engine) y `qa_policy.rs` (`QA-02`, `QA-06`). |
+| **#83** | **MERGED** | E2 `context_economy.rs` (`TK-01..02`, compactación versionada con fixture A/B ≥20% reducción), `handoff_tx.rs` (`AU-02`/`MD-02`, máquina de estados estricta + `origin_stopped` + `strictest_ceiling`), `cross_review.rs` (`OR-02`/`GH-01`, revisión sobre SHA fijo + invalidación `stale`). |
+| **#84** | **MERGED** | E3.2/E4.2 `remote_pairing.rs` (`RM-02..03`), `dokploy.rs` (`DP-01..04`) y `cloudflare.rs` (`CF-01..04`). |
+| **#85** | **MERGED** | Módulos frontend v1.3 (`src/qaCursor.ts` `QA-03`, `src/orderedComposer.ts` `CH-01..02`, `src/chatTurnCards.ts` `UI-01`) y `tests/v13FrontendModules.test.ts` (124/124 TS). |
+| **#86** | **MERGED** | E4.1 `delivery_auto.rs` conectado a `automation::reserve_action` (`CI-01..03`: kill-switch global y tope duro de 3 reparaciones a través de SHAs). |
+| **#87** | **OPEN (CI 3/3 verde)** | Puente UI v1.3 (`src/puente/v13.ts`, `src/main.ts`, `src/puente/adjuntos.ts`, `src/mock.ts`, `tests/browser/v13_ui_browser.py`): modales funcionales de Bandeja rápida, Control global (kill-switch, cuotas, diagnóstico `sbx`) y `ACT.dirigirTurno`; verificado con Playwright (`v13_ui_browser.py` + `workspace_selection_browser.py`). |
+| **#88** | **OPEN (CI 3/3 verde)** | `src-tauri/src/writer_lease.rs` (`WS-02` P0): tabla de producción `checkout_writer_leases`, reserva atómica `IMMEDIATE`, distinción PK/UNIQUE vs FK, canonicalización de checkout, fencing por `generation` y reconciliación con salida confirmada. |
+| **#89** | **OPEN (CI en curso)** | Cableado UI en `src/puente/studio.ts` (`ST-01..03` artefactos versionados y comentarios), `src/puente/herramientas.ts` (`ED-01` `scopedReadText`/`scopedWriteText` SHA-256) y `src/puente/terminales.ts` (`ED-01` `pty.scopes()`). |
+
+### 8.4 Bloqueos externos (sin simular pase nativo)
+
+- **Docker Sandboxes (`sbx`):** binario `sbx` no instalado en este Mac; bloquea ensayos reales `SB-04..06` / `GF Sandboxes`. El código bloquea explícitamente sin fallback a Docker Engine ordinario.
+- **Entornos externos reales:** sin ThinkPad remoto emparejado (`RM-06`), sin instancia Dokploy staging (`DP-*`) y sin zona Cloudflare de ensayo (`CF-*`).
+- **Especificación v1.3 truncada en §21:** siguen faltando los escenarios detallados `T00–T123` y las secciones `§§22–23`; por tanto, ningún gate (`G0–G11`, `GA`, `GF`, `GE1–GE5`) se declara certificado.

@@ -21,6 +21,8 @@ mod cli;
 mod codex;
 mod composer;
 mod containers;
+mod context_economy;
+mod cross_review;
 mod db;
 mod delegate;
 mod routing;
@@ -33,6 +35,7 @@ mod github;
 mod github_login;
 mod github_pr;
 mod handoff;
+mod handoff_tx;
 mod health;
 mod home;
 mod inbox;
@@ -408,6 +411,14 @@ pub fn run() {
             automation::automation_cancel_incident,
             automation::automation_reserve,
             automation::automation_reconcile,
+            context_economy::context_compact,
+            context_economy::context_compactions_list,
+            handoff_tx::handoff_tx_request,
+            handoff_tx::handoff_tx_advance,
+            cross_review::cross_review_create,
+            cross_review::cross_review_comment_add,
+            cross_review::cross_review_invalidate_head,
+            cross_review::cross_review_list,
             chat::chat_pm,
             chat::chat_set_kind,
             chat::chat_history,

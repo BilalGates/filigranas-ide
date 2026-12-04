@@ -266,11 +266,30 @@ mockIPC(
         const vision = engine === 'claude' || engine === 'codex';
         return { vision, interleavedImages: vision, steer: engine === 'codex' };
       }
-      case 'flow_queue_list':
-        return [];
-      case 'flow_queue_edit':
-      case 'flow_queue_pause':
+      case 'flow_queue_list': {
+        const project = String((args as Record<string, unknown> | undefined)?.project ?? '');
+        return mockFlowQueue.filter((q) => !project || q.project === project);
+      }
+      case 'flow_queue_edit': {
+        const run = Number((args as Record<string, unknown> | undefined)?.run);
+        const prompt = String((args as Record<string, unknown> | undefined)?.prompt ?? '');
+        const found = mockFlowQueue.find((q) => q.id === run);
+        if (found) found.prompt = prompt;
         return null;
+      }
+      case 'flow_queue_pause': {
+        const run = Number((args as Record<string, unknown> | undefined)?.run);
+        const paused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        const found = mockFlowQueue.find((q) => q.id === run);
+        if (found) found.outcome = paused ? 'paused' : 'queued';
+        return null;
+      }
+      case 'flow_cancel_run': {
+        const run = Number((args as Record<string, unknown> | undefined)?.run);
+        const idx = mockFlowQueue.findIndex((q) => q.id === run);
+        if (idx >= 0) mockFlowQueue.splice(idx, 1);
+        return null;
+      }
       case 'get_workspace':
         return workspace();
       case 'inbox_list': {
@@ -1246,6 +1265,29 @@ let mockGlobalPaused = false;
 const mockQuotaPolicies = new Map<string, string>();
 let mockInboxNextId = 1;
 let mockInboxTaskId = 500;
+const mockFlowQueue: {
+  id: number;
+  sessionId: number | null;
+  taskId: number | null;
+  project: string;
+  provider: string;
+  prompt: string;
+  effort: string | null;
+  outcome: 'queued' | 'paused';
+  startedMs: number;
+}[] = [
+  {
+    id: 701,
+    sessionId: null,
+    taskId: null,
+    project: `${ROOT}/bitacola`,
+    provider: 'codex',
+    prompt: 'Revisar cobertura de la cola antes de abrir PR',
+    effort: 'medium',
+    outcome: 'queued',
+    startedMs: Date.now() - 60_000,
+  },
+];
 const mockInbox: {
   id: number;
   project: string | null;

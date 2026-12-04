@@ -66,6 +66,7 @@ export function montarAdjuntos() {
       { l: 'Mejorar prompt', i: 'needle', disabled: !has, why: has ? '' : 'Escribe un borrador primero', fn: () => window.improvePrompt() },
       { sep: true },
       { l: 'Bandeja rápida de ideas', fn: () => ACT.abrirBandejaIdeas?.(el) },
+      { l: 'Cola de turnos', fn: () => ACT.abrirColaTurnos?.(el) },
       { l: 'Control global y cuotas', fn: () => ACT.abrirControlGlobal?.(el) },
     ], { label: 'Añadir' });
   };

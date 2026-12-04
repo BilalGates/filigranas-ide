@@ -1,17 +1,26 @@
 // Puente de superficies v1.3: Bandeja rápida (IN-01..02), Control global de automatizaciones
-// y cuotas (AU-01..05), diagnóstico de Docker Sandboxes (SB-01) y steer explícito (Q-01).
+// y cuotas (AU-01..05), diagnóstico de Docker Sandboxes (SB-01), steer explícito (Q-01),
+// cola editable/pausable (Q-02), validación de bloques ordenados (CH-01..02),
+// tarjetas de turno (UI-01) y cursor guante QA (QA-03).
 import {
   adapterCapabilities,
   automation,
   coordinator,
+  flowQueue,
+  flowRuntime,
   inbox,
   quotaPolicy,
   sandboxes,
   type GlobalAutomationStatus,
   type InboxItem,
+  type MessageBlock,
+  type QueuedItem,
   type QuotaPolicy,
   type SandboxDiagnostics,
 } from '../ipc';
+import { groupChatByTurns, type RawChatEntry } from '../chatTurnCards';
+import { validateBlocksForAdapter } from '../orderedComposer';
+import { cursorPositionForTarget, resolveQaCursorSpec, type QaCursorState } from '../qaCursor';
 import { rutaDe } from './modelo';
 
 const DIALOG_ID = 'filigranas-v13-modal';
@@ -246,12 +255,198 @@ async function dirigirTurnoActivo(texto: string) {
   toast(`Steer enviado al proveedor (turno ${receipt.turnId} · ${receipt.status})`);
 }
 
+const QA_CURSOR_ID = 'filigranas-qa-cursor';
+
+function actualizarCursorQa(state: QaCursorState, targetX = 0, targetY = 0) {
+  const calmMode = document.documentElement.dataset.calma === '1' || document.body.classList.contains('calm');
+  const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const spec = resolveQaCursorSpec(state, { calmMode, reducedMotion });
+  let el = document.getElementById(QA_CURSOR_ID);
+  if (!spec.visible) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = QA_CURSOR_ID;
+    el.setAttribute('aria-hidden', 'true');
+    el.style.position = 'fixed';
+    el.style.zIndex = '950';
+    el.style.pointerEvents = spec.pointerEvents;
+    el.style.width = `${spec.sizePx}px`;
+    el.style.height = `${spec.sizePx}px`;
+    document.body.append(el);
+  }
+  const pos = cursorPositionForTarget(targetX, targetY);
+  el.dataset.state = state;
+  el.dataset.animated = spec.animated ? '1' : '0';
+  el.style.left = `${pos.left}px`;
+  el.style.top = `${pos.top}px`;
+  el.style.transition = spec.animated ? 'left 120ms ease-out, top 120ms ease-out' : 'none';
+  el.innerHTML = spec.svg;
+}
+
+async function abrirColaTurnos() {
+  const ruta = rutaDe(S.project);
+  if (!ruta) {
+    toast('Abre un proyecto para inspeccionar la cola de turnos.');
+    return;
+  }
+  let items: QueuedItem[] = [];
+  try {
+    items = await flowQueue.list(ruta, null);
+  } catch (err) {
+    toast(`No se pudo cargar la cola: ${String(err)}`);
+  }
+
+  const renderQueue = (list: QueuedItem[]) =>
+    list.length
+      ? list
+          .map(
+            (q) => `
+        <div data-queue-item="${q.id}" style="border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;padding:10px 12px;display:grid;gap:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <strong style="font-size:12.5px;">Turno #${q.id} · ${esc(q.provider)}</strong>
+            <span data-queue-state="${q.id}" style="font-size:11px;color:var(--t2);">${esc(q.outcome)}</span>
+          </div>
+          <textarea data-queue-prompt="${q.id}" rows="2" style="width:100%;padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font:inherit;font-size:12px;">${esc(q.prompt)}</textarea>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn sm primary" data-q-save="${q.id}">Guardar edición</button>
+            <button type="button" class="btn sm ghost" data-q-toggle="${q.id}" data-paused="${q.outcome === 'paused' ? '1' : '0'}">${q.outcome === 'paused' ? 'Reanudar' : 'Pausar'}</button>
+            <button type="button" class="btn sm ghost" data-q-cancel="${q.id}">Cancelar</button>
+          </div>
+        </div>`,
+          )
+          .join('')
+      : '<p style="margin:0;color:var(--t2);font-size:12.5px;">No hay turnos en cola ni pausados en este proyecto.</p>';
+
+  openModal(
+    'Cola persistente de turnos (Q-02)',
+    `<div data-v13-queue-list style="display:grid;gap:8px;">${renderQueue(items)}</div>`,
+    (root) => {
+      const listEl = root.querySelector<HTMLElement>('[data-v13-queue-list]');
+      const reload = async () => {
+        items = await flowQueue.list(ruta, null);
+        if (listEl) listEl.innerHTML = renderQueue(items);
+      };
+      listEl?.addEventListener('click', async (ev) => {
+        const btn = (ev.target as Element | null)?.closest<HTMLButtonElement>('button');
+        if (!btn) return;
+        try {
+          if (btn.dataset.qSave) {
+            const id = Number(btn.dataset.qSave);
+            const ta = listEl.querySelector<HTMLTextAreaElement>(`[data-queue-prompt="${id}"]`);
+            const nextPrompt = ta?.value.trim() ?? '';
+            if (!nextPrompt) return;
+            await flowQueue.edit(ruta, id, nextPrompt, null);
+            await reload();
+            toast(`Turno #${id} actualizado`);
+          } else if (btn.dataset.qToggle) {
+            const id = Number(btn.dataset.qToggle);
+            const isPaused = btn.dataset.paused === '1';
+            await flowQueue.pause(ruta, id, !isPaused);
+            await reload();
+            toast(isPaused ? `Turno #${id} reanudado` : `Turno #${id} pausado`);
+          } else if (btn.dataset.qCancel) {
+            const id = Number(btn.dataset.qCancel);
+            await flowRuntime.cancelRun(ruta, id);
+            await reload();
+            toast(`Turno #${id} cancelado`);
+          }
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+    },
+  );
+}
+
+async function validarBloquesCompositor() {
+  const sid = S.session;
+  const sesion = sid ? S.sessions[sid] : null;
+  const engine = sesion?.engine ?? 'codex';
+  const draft = String(S.drafts[sid] ?? '');
+  const chips: { attachment?: { kind: string; name?: string; data?: string; url?: string } }[] = S.chipsBy[sid] ?? [];
+  const blocks: MessageBlock[] = [];
+  if (draft.length > 0) blocks.push({ kind: 'text', text: draft });
+  for (const c of chips) {
+    if (c.attachment?.kind === 'file' && c.attachment.name && c.attachment.data) {
+      blocks.push({ kind: 'file', name: c.attachment.name, data: c.attachment.data });
+    } else if (c.attachment?.kind === 'link' && c.attachment.url) {
+      blocks.push({ kind: 'link', url: c.attachment.url });
+    }
+  }
+  const caps = await adapterCapabilities(engine);
+  const res = validateBlocksForAdapter(blocks, caps);
+  if (!res.ok) {
+    toast(res.message);
+  }
+  return res;
+}
+
+function abrirResumenTurnos() {
+  const sid = S.session;
+  const sesion = sid ? S.sessions[sid] : null;
+  const rawTurns: any[] = (sid && S.threads?.[sid]) || [];
+  const entries: RawChatEntry[] = rawTurns.map((t, idx) => ({
+    id: String(t.id ?? `entry-${idx}`),
+    turnId: String(t.turnId ?? `turn-${Math.floor(idx / 2)}`),
+    agent: String(t.agent ?? sesion?.engine ?? 'agente'),
+    kind: (['user', 'assistant', 'tool', 'log', 'error', 'permission'].includes(t.kind)
+      ? t.kind
+      : t.role === 'user'
+        ? 'user'
+        : 'assistant') as RawChatEntry['kind'],
+    title: t.title ? String(t.title) : undefined,
+    text: String(t.text ?? ''),
+  }));
+  const groups = groupChatByTurns(entries);
+  const body = groups.length
+    ? groups
+        .map(
+          (g) => `
+      <div data-turn-group="${esc(g.turnId)}" style="border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;padding:10px 12px;display:grid;gap:8px;">
+        <div style="font-size:11.5px;color:var(--t2);">${esc(g.agent)} · ${esc(g.turnId)}</div>
+        ${g.cards
+          .map(
+            (c) =>
+              c.collapsed
+                ? `<details data-card-id="${esc(c.id)}"><summary style="cursor:pointer;font-size:12px;">${esc(c.title)} (${c.lineCount} líneas)</summary><pre style="margin:6px 0 0;white-space:pre-wrap;font-size:11.5px;">${esc(c.text)}</pre></details>`
+                : `<div data-card-id="${esc(c.id)}" data-pinned="${c.pinnedVisible ? '1' : '0'}" style="font-size:12.5px;white-space:pre-wrap;"><strong>${esc(c.title)}:</strong> ${esc(c.text)}</div>`,
+          )
+          .join('')}
+      </div>`,
+        )
+        .join('')
+    : '<p style="margin:0;color:var(--t2);font-size:12.5px;">No hay turnos registrados en esta conversación.</p>';
+
+  openModal('Tarjetas de turno (UI-01)', body);
+}
+
 export function montarV13() {
   ACT.abrirBandejaIdeas = () => {
     void abrirBandejaIdeas();
   };
   ACT.abrirControlGlobal = () => {
     void abrirControlGlobal();
+  };
+  ACT.abrirColaTurnos = () => {
+    void abrirColaTurnos();
+  };
+  ACT.resumenTurnos = () => {
+    abrirResumenTurnos();
+  };
+  ACT.validarBloquesCompositor = () => {
+    void validarBloquesCompositor();
+  };
+  ACT.mostrarCursorQa = (el?: HTMLElement) => {
+    const state = (el?.dataset.state as QaCursorState | undefined) ?? 'moving';
+    const x = Number(el?.dataset.x ?? 120);
+    const y = Number(el?.dataset.y ?? 120);
+    actualizarCursorQa(state, x, y);
+  };
+  ACT.ocultarCursorQa = () => {
+    actualizarCursorQa('user_control');
   };
   ACT.dirigirTurno = (el?: HTMLElement) => {
     const text = el?.dataset.text ?? String(S.drafts[S.session] ?? '').trim();

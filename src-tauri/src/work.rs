@@ -229,7 +229,21 @@ pub fn list_active(conn: &Connection, project: &str) -> CmdResult<Vec<Work>> {
     Ok(works)
 }
 
+fn resolve_git_common_dir(dir: &Path) -> CmdResult<String> {
+    let raw = pr::value(dir, &["rev-parse", "--git-common-dir"])
+        .map_err(|_| "work_checkout_not_repo_worktree: el directorio no pertenece a un repositorio Git válido".to_string())?;
+    let p = Path::new(raw.trim());
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        dir.join(p)
+    };
+    let canon = crate::paths::canonical(&abs).map_err(err)?;
+    Ok(crate::paths::to_string(&canon))
+}
+
 /// Registra un workspace/objetivo adicional aislado en su propio `checkout` (WS-01).
+/// Valida pertenencia real del worktree al repositorio `project`, rama activa y revisión HEAD.
 pub fn create_isolated(
     conn: &Connection,
     project: &str,
@@ -250,11 +264,29 @@ pub fn create_isolated(
         return Err("el checkout del workspace no existe".into());
     }
     let canonical = crate::paths::to_string(&crate::paths::canonical(checkout_path).map_err(err)?);
+    let project_canon = canonical_or_raw(project);
+    if canonical == project_canon {
+        return Err("work_checkout_must_be_isolated: el workspace aislado debe usar un worktree distinto del checkout principal".into());
+    }
+    let project_common = resolve_git_common_dir(Path::new(project))?;
+    let checkout_common = resolve_git_common_dir(checkout_path)?;
+    if project_common != checkout_common {
+        return Err("work_checkout_foreign_repo: el worktree no pertenece al mismo repositorio Git".into());
+    }
+    let actual_branch = pr::value(checkout_path, &["branch", "--show-current"])
+        .map_err(|_| "work_checkout_branch_unavailable: no se pudo leer la rama del worktree".to_string())?;
+    if actual_branch != branch {
+        return Err(format!(
+            "work_checkout_branch_mismatch: la rama del worktree es '{actual_branch}', esperada '{branch}'"
+        ));
+    }
+    let base_commit = pr::value(checkout_path, &["rev-parse", "--verify", "HEAD"])
+        .map_err(|_| "work_checkout_head_unavailable: el worktree no tiene un commit HEAD válido".to_string())?;
     let project_id = crate::project_identity::authorized_id_for_path(conn, project)?;
     let inserted = conn.execute(
-        "INSERT INTO work_sessions(project, objective, branch, state, project_id, checkout)
-         VALUES(?1, ?2, ?3, 'active', ?4, ?5)",
-        params![project, objective, branch, project_id, canonical],
+        "INSERT INTO work_sessions(project, objective, branch, base_commit, state, project_id, checkout)
+         VALUES(?1, ?2, ?3, ?4, 'active', ?5, ?6)",
+        params![project, objective, branch, base_commit, project_id, canonical],
     );
     match inserted {
         Ok(1) => {}
@@ -968,13 +1000,37 @@ mod tests {
         assert!(overlap(".", "docs"));
     }
 
+    fn add_worktree(project: &str, path: &Path, branch: &str) {
+        let p = path.to_string_lossy().into_owned();
+        pr::value(Path::new(project), &["worktree", "add", "-q", "-b", branch, &p, "HEAD"]).unwrap();
+    }
+
     #[test]
     fn multi_workspace_allows_distinct_checkouts_and_blocks_duplicate_checkout() {
         let (dir, project, mut conn) = fixture();
         let wt_a = dir.join("wt-a");
         let wt_b = dir.join("wt-b");
-        std::fs::create_dir_all(&wt_a).unwrap();
-        std::fs::create_dir_all(&wt_b).unwrap();
+        add_worktree(&project, &wt_a, "feat/aislado-a");
+        add_worktree(&project, &wt_b, "feat/aislado-b");
+
+        // Rechaza carpeta sin Git, repo ajeno, checkout principal y rama distinta.
+        let plain = dir.join("no-git");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert!(create_isolated(&conn, &project, "NoGit", "feat/x", &plain.to_string_lossy())
+            .unwrap_err()
+            .starts_with("work_checkout_not_repo_worktree:"));
+        assert!(create_isolated(&conn, &project, "Main", "main", &project)
+            .unwrap_err()
+            .starts_with("work_checkout_must_be_isolated:"));
+        assert!(create_isolated(&conn, &project, "BadBranch", "feat/otra", &wt_a.to_string_lossy())
+            .unwrap_err()
+            .starts_with("work_checkout_branch_mismatch:"));
+        let foreign = dir.join("foreign-repo");
+        std::fs::create_dir_all(&foreign).unwrap();
+        pr::value(&foreign, &["init", "-q", "-b", "feat/aislado-a"]).unwrap();
+        assert!(create_isolated(&conn, &project, "Foreign", "feat/aislado-a", &foreign.to_string_lossy())
+            .unwrap_err()
+            .starts_with("work_checkout_foreign_repo:"));
 
         let main_w = start(&mut conn, &project, "Principal", "feat", "principal", false).unwrap();
         let iso_a = create_isolated(
@@ -1019,7 +1075,7 @@ mod tests {
             &conn,
             &project,
             "Duplicado en A",
-            "feat/dup-a",
+            "feat/aislado-a",
             &wt_a.to_string_lossy(),
         )
         .unwrap_err();
@@ -1033,7 +1089,7 @@ mod tests {
     fn multi_workspace_isolates_join_assign_before_turn_and_context() {
         let (dir, project, mut conn) = fixture();
         let wt_a = dir.join("wt-iso-a");
-        std::fs::create_dir_all(&wt_a).unwrap();
+        add_worktree(&project, &wt_a, "feat/aislado-a");
 
         let _main_w = start(&mut conn, &project, "Principal", "feat", "principal", false).unwrap();
         let iso_a = create_isolated(
@@ -1071,7 +1127,7 @@ mod tests {
     fn isolated_workspace_does_not_prevent_starting_shared_work() {
         let (dir, project, mut conn) = fixture();
         let checkout = dir.join("aislado");
-        std::fs::create_dir_all(&checkout).unwrap();
+        add_worktree(&project, &checkout, "feat/aislado");
         let isolated = create_isolated(&conn, &project, "Aislado", "feat/aislado", &checkout.to_string_lossy()).unwrap();
         assert!(current(&conn, &project).unwrap().is_none());
         let shared = start(&mut conn, &project, "Principal", "feat", "principal", false).unwrap();

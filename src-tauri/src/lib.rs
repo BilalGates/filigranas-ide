@@ -8,6 +8,7 @@ mod attachments;
 #[cfg(all(debug_assertions, feature = "p0-acceptance"))]
 mod p0_acceptance;
 mod autoapprove;
+mod automation;
 mod brain;
 mod capabilities;
 mod brain_graph;
@@ -44,11 +45,15 @@ mod project_identity;
 mod post_merge;
 mod pr;
 mod pty;
+mod qa_policy;
+mod quota_policy;
 mod rpc;
 mod runs;
+mod sandbox;
 #[cfg(test)]
 mod runtime_projection;
 mod services;
+mod studio_artifacts;
 mod system_curl;
 mod skills;
 mod instructions;
@@ -284,6 +289,10 @@ pub fn run() {
             design::design_generate,
             design::design_review,
             design::design_send,
+            studio_artifacts::studio_artifact_publish,
+            studio_artifacts::studio_artifact_list,
+            studio_artifacts::studio_artifact_comment_add,
+            studio_artifacts::studio_artifact_comment_list,
             git_ops::git_fetch,
             git_ops::git_pull,
             git_ops::git_push,
@@ -325,6 +334,9 @@ pub fn run() {
             browser::browser_bookmark,
             browser::browser_bookmark_remove,
             browser::browser_history_clear,
+            qa_policy::qa_session_open,
+            qa_policy::qa_session_control,
+            qa_policy::qa_authorize_action,
             files::list_dir,
             files::read_text,
             files::write_text,
@@ -348,6 +360,9 @@ pub fn run() {
             pty::pty_pid,
             pty::pty_busy,
             pty::pty_scopes,
+            sandbox::sandbox_diagnostics,
+            sandbox::sandbox_create,
+            sandbox::sandbox_list,
             codex::coordinator_open,
             codex::coordinator_send,
             codex::coordinator_steer,
@@ -357,6 +372,13 @@ pub fn run() {
             codex::coordinator_pending_approvals,
             codex::codex_rate_limits,
             codex::codex_pin_model,
+            quota_policy::quota_classify_error,
+            quota_policy::quota_policy_get,
+            quota_policy::quota_policy_set,
+            quota_policy::quota_wait_schedule,
+            quota_policy::quota_waits_due,
+            quota_policy::quota_waits_list,
+            quota_policy::quota_wait_pause,
             work::work_current,
             work::work_start,
             work::work_assign,
@@ -380,6 +402,12 @@ pub fn run() {
             inbox::inbox_save,
             inbox::inbox_delete,
             inbox::inbox_promote_to_task,
+            automation::automation_status,
+            automation::automation_set_global_paused,
+            automation::automation_revoke,
+            automation::automation_cancel_incident,
+            automation::automation_reserve,
+            automation::automation_reconcile,
             chat::chat_pm,
             chat::chat_set_kind,
             chat::chat_history,

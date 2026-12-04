@@ -77,6 +77,184 @@ export const inbox = {
     }),
 };
 
+export type AutomationRoot = {
+  rootId: string;
+  project: string;
+  incidentKey: string;
+  objective: string;
+  policy: string;
+  authRev: number;
+  status: 'active' | 'paused' | 'cancelled';
+  repairsUsed: number;
+  stagingDeploysUsed: number;
+  createdAt: number;
+  updatedAt: number;
+};
+export type AutomationRevocation = {
+  scopeKind: 'provider' | 'target';
+  scopeValue: string;
+  reason: string;
+  revokedAt: number;
+};
+export type GlobalAutomationStatus = {
+  globalPaused: boolean;
+  revocations: AutomationRevocation[];
+  roots: AutomationRoot[];
+};
+export type AutomationAction = {
+  id: number;
+  rootId: string;
+  kind: 'repair' | 'staging_deploy' | 'external_mutation';
+  provider: string;
+  targetKey: string;
+  headSha: string | null;
+  intentJson: string;
+  status: 'reserved' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'uncertain';
+  observed: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+export const automation = {
+  status: (project: string | null = null) => invoke<GlobalAutomationStatus>('automation_status', { project }),
+  setGlobalPaused: (paused: boolean) => invoke<boolean>('automation_set_global_paused', { paused }),
+  revoke: (scopeKind: 'provider' | 'target', scopeValue: string, reason: string | null = null) =>
+    invoke<void>('automation_revoke', { scopeKind, scopeValue, reason }),
+  cancelIncident: (project: string, incidentKey: string) =>
+    invoke<boolean>('automation_cancel_incident', { project, incidentKey }),
+  reconcile: (actionId: number, status: AutomationAction['status'], observed: string | null = null) =>
+    invoke<AutomationAction>('automation_reconcile', { actionId, status, observed }),
+};
+
+export type StudioArtifact = {
+  id: number;
+  project: string;
+  logicalKey: string;
+  version: number;
+  title: string;
+  mime: string;
+  sha256: string;
+  bytes: number;
+  workId: number | null;
+  sessionId: number | null;
+  runId: number | null;
+  previewCsp: string;
+  iframeSandbox: string;
+  createdAt: number;
+};
+export type StudioArtifactComment = {
+  id: number;
+  artifactId: number;
+  regionJson: string | null;
+  body: string;
+  createdAt: number;
+};
+export const studioArtifacts = {
+  publish: (input: {
+    project: string;
+    logicalKey: string;
+    title: string;
+    mime: string;
+    contentUtf8: string;
+    workId?: number | null;
+    sessionId?: number | null;
+    runId?: number | null;
+  }) => invoke<StudioArtifact>('studio_artifact_publish', { input }),
+  list: (project: string, logicalKey: string | null = null) =>
+    invoke<StudioArtifact[]>('studio_artifact_list', { project, logicalKey }),
+  addComment: (artifactId: number, body: string, regionJson: string | null = null) =>
+    invoke<StudioArtifactComment>('studio_artifact_comment_add', { artifactId, regionJson, body }),
+  listComments: (artifactId: number) =>
+    invoke<StudioArtifactComment[]>('studio_artifact_comment_list', { artifactId }),
+};
+
+export type QuotaReason =
+  | 'rate_limit_temp'
+  | 'quota_exhausted'
+  | 'context_limit'
+  | 'local_budget'
+  | 'credential_revoked'
+  | 'provider_down'
+  | 'network_error'
+  | 'protocol_error';
+export type QuotaPolicy = 'manual' | 'wait_resume' | 'auto_handoff' | 'handoff_or_wait';
+export type QuotaWait = {
+  id: number;
+  project: string;
+  scope: string;
+  provider: string;
+  reason: QuotaReason | string;
+  policy: QuotaPolicy | string;
+  attempt: number;
+  maxAttempts: number;
+  nextRetryMs: number;
+  paused: boolean;
+  status: 'waiting' | 'paused' | 'resumed' | 'exhausted' | 'cancelled';
+  createdMs: number;
+  updatedMs: number;
+};
+export const quotaPolicy = {
+  classify: (httpStatus: number | null, message: string) =>
+    invoke<QuotaReason>('quota_classify_error', { httpStatus, message }),
+  get: (project: string, scope: string | null = null) =>
+    invoke<QuotaPolicy>('quota_policy_get', { project, scope }),
+  set: (project: string, policy: QuotaPolicy, scope: string | null = null) =>
+    invoke<QuotaPolicy>('quota_policy_set', { project, scope, policy }),
+  listWaits: (project: string | null = null) =>
+    invoke<QuotaWait[]>('quota_waits_list', { project }),
+  dueWaits: () => invoke<QuotaWait[]>('quota_waits_due'),
+  pauseWait: (id: number, paused: boolean) =>
+    invoke<QuotaWait>('quota_wait_pause', { id, paused }),
+};
+
+export type SandboxDiagnostics = {
+  available: boolean;
+  backend: 'sbx' | null;
+  version: string | null;
+  dockerEngineDetected: boolean;
+  fallbackForbidden: boolean;
+  reason: string;
+};
+export type SandboxEnvironment = {
+  runtimeId: string;
+  hostId: string;
+  project: string;
+  workspaceId: string;
+  backend: string;
+  status: 'created' | 'running' | 'stopped' | 'removed' | 'failed';
+  createdAt: number;
+  updatedAt: number;
+};
+export const sandboxes = {
+  diagnostics: () => invoke<SandboxDiagnostics>('sandbox_diagnostics'),
+  create: (input: { project: string; workspaceId: string; mounts?: string[] | null }) =>
+    invoke<SandboxEnvironment>('sandbox_create', { input }),
+  list: (project: string | null = null) => invoke<SandboxEnvironment[]>('sandbox_list', { project }),
+};
+
+export type QaSession = {
+  id: number;
+  project: string;
+  workspaceId: string;
+  pageKey: string;
+  leaseHolder: 'none' | 'agent' | 'user';
+  status: 'idle' | 'running' | 'paused' | 'user_control' | 'stopped';
+  allowlist: string[];
+  updatedAt: number;
+};
+export const qaPolicy = {
+  openSession: (project: string, workspaceId: string, pageKey: string, allowlist: string[]) =>
+    invoke<QaSession>('qa_session_open', { project, workspaceId, pageKey, allowlist }),
+  control: (id: number, action: 'take_control' | 'pause' | 'resume' | 'stop') =>
+    invoke<QaSession>('qa_session_control', { id, action }),
+  authorizeAction: (check: {
+    sessionId: number;
+    url: string;
+    mutating: boolean;
+    mutatingAuthorized: boolean;
+    touchesAuthOrCaptcha: boolean;
+  }) => invoke<string>('qa_authorize_action', { check }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

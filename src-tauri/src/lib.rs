@@ -18,6 +18,7 @@ mod chat;
 mod claude;
 mod close_guard;
 mod cli;
+mod cloudflare;
 mod codex;
 mod composer;
 mod containers;
@@ -29,6 +30,7 @@ mod routing;
 mod delivery_auto;
 mod design;
 mod design_components;
+mod dokploy;
 mod files;
 mod git;
 mod github;
@@ -50,6 +52,7 @@ mod pr;
 mod pty;
 mod qa_policy;
 mod quota_policy;
+mod remote_pairing;
 mod rpc;
 mod runs;
 mod sandbox;
@@ -419,6 +422,17 @@ pub fn run() {
             cross_review::cross_review_comment_add,
             cross_review::cross_review_invalidate_head,
             cross_review::cross_review_list,
+            remote_pairing::remote_invite_create,
+            remote_pairing::remote_invite_accept,
+            remote_pairing::remote_devices_list,
+            remote_pairing::remote_device_revoke,
+            remote_pairing::remote_lease_acquire,
+            dokploy::dokploy_link_save,
+            dokploy::dokploy_deploy_plan,
+            dokploy::dokploy_rollback_plan,
+            cloudflare::cloudflare_zone_save,
+            cloudflare::cloudflare_dns_plan_create,
+            cloudflare::cloudflare_dns_plan_transition,
             chat::chat_pm,
             chat::chat_set_kind,
             chat::chat_history,

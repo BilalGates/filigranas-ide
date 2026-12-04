@@ -1,0 +1,270 @@
+//! Integración Dokploy: vinculación por IDs estables, gate de producción y rollback seguro (DP-01..04).
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use crate::{err, workspace, AppState, CmdResult};
+
+pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS dokploy_links (
+           id                   INTEGER PRIMARY KEY,
+           project              TEXT NOT NULL,
+           environment          TEXT NOT NULL CHECK(environment IN ('staging','production')),
+           app_id               TEXT NOT NULL,
+           endpoint_url         TEXT NOT NULL,
+           auto_deploy_detected INTEGER NOT NULL DEFAULT 0,
+           created_at           INTEGER NOT NULL DEFAULT (unixepoch()),
+           UNIQUE(project, environment)
+         );
+         CREATE TABLE IF NOT EXISTS dokploy_deployments (
+           id                       INTEGER PRIMARY KEY,
+           link_id                  INTEGER NOT NULL REFERENCES dokploy_links(id) ON DELETE CASCADE,
+           revision_sha             TEXT NOT NULL,
+           image_digest             TEXT,
+           action                   TEXT NOT NULL CHECK(action IN ('deploy','rollback')),
+           status                   TEXT NOT NULL DEFAULT 'planned'
+                                    CHECK(status IN ('planned','running','verified','failed','uncertain')),
+           production_gate_approved INTEGER NOT NULL DEFAULT 0,
+           created_at               INTEGER NOT NULL DEFAULT (unixepoch())
+         );",
+    )
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DokployLink {
+    pub id: i64,
+    pub project: String,
+    pub environment: String,
+    pub app_id: String,
+    pub endpoint_url: String,
+    pub auto_deploy_detected: bool,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DokployDeployment {
+    pub id: i64,
+    pub link_id: i64,
+    pub revision_sha: String,
+    pub image_digest: Option<String>,
+    pub action: String,
+    pub status: String,
+    pub production_gate_approved: bool,
+    pub created_at: i64,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkDokployInput {
+    pub project: String,
+    pub environment: String,
+    pub app_id: String,
+    pub endpoint_url: String,
+    pub auto_deploy_detected: Option<bool>,
+}
+
+fn read_link(conn: &Connection, id: i64) -> CmdResult<DokployLink> {
+    conn.query_row(
+        "SELECT id, project, environment, app_id, endpoint_url, auto_deploy_detected, created_at
+         FROM dokploy_links WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(DokployLink {
+                id: r.get(0)?,
+                project: r.get(1)?,
+                environment: r.get(2)?,
+                app_id: r.get(3)?,
+                endpoint_url: r.get(4)?,
+                auto_deploy_detected: r.get::<_, i64>(5)? != 0,
+                created_at: r.get(6)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(err)?
+    .ok_or_else(|| "vínculo Dokploy no encontrado".into())
+}
+
+pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployInput) -> CmdResult<DokployLink> {
+    if !matches!(input.environment.as_str(), "staging" | "production") {
+        return Err("entorno Dokploy no válido (usa staging o production)".into());
+    }
+    let app_id = input.app_id.trim();
+    let url = input.endpoint_url.trim();
+    if app_id.is_empty() || (!url.starts_with("https://") && !url.starts_with("http://")) {
+        return Err("appId y endpointUrl http/https son obligatorios".into());
+    }
+    let auto_dep = i64::from(input.auto_deploy_detected.unwrap_or(false));
+    conn.execute(
+        "INSERT INTO dokploy_links(project, environment, app_id, endpoint_url, auto_deploy_detected)
+         VALUES(?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(project, environment) DO UPDATE
+           SET app_id = excluded.app_id, endpoint_url = excluded.endpoint_url, auto_deploy_detected = excluded.auto_deploy_detected",
+        params![resolved_project, input.environment, app_id, url, auto_dep],
+    )
+    .map_err(err)?;
+    let id: i64 = conn
+        .query_row(
+            "SELECT id FROM dokploy_links WHERE project = ?1 AND environment = ?2",
+            params![resolved_project, input.environment],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    read_link(conn, id)
+}
+
+/// Planifica un despliegue verificable exigiendo gate explícito para producción (DP-02).
+pub fn plan_deploy(
+    conn: &Connection,
+    link_id: i64,
+    revision_sha: &str,
+    image_digest: Option<&str>,
+    production_gate_approved: bool,
+) -> CmdResult<DokployDeployment> {
+    let link = read_link(conn, link_id)?;
+    let sha = revision_sha.trim();
+    if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("revisionSha inválida para despliegue".into());
+    }
+    if link.environment == "production" && !production_gate_approved {
+        return Err("dokploy_production_gate_required: producción exige aprobación explícita separada".into());
+    }
+    conn.execute(
+        "INSERT INTO dokploy_deployments(link_id, revision_sha, image_digest, action, status, production_gate_approved)
+         VALUES(?1, ?2, ?3, 'deploy', 'planned', ?4)",
+        params![link_id, sha, image_digest, i64::from(production_gate_approved)],
+    )
+    .map_err(err)?;
+    read_deployment(conn, conn.last_insert_rowid())
+}
+
+/// Planifica un rollback con autorización separada; nunca permite restaurar DB/volúmenes automáticamente (DP-04).
+pub fn plan_rollback(
+    conn: &Connection,
+    link_id: i64,
+    target_revision_sha: &str,
+    rollback_authorized: bool,
+    restore_db_or_volumes: bool,
+) -> CmdResult<DokployDeployment> {
+    let _ = read_link(conn, link_id)?;
+    if restore_db_or_volumes {
+        return Err("dokploy_db_restore_forbidden: nunca se restauran bases de datos o volúmenes automáticamente".into());
+    }
+    if !rollback_authorized {
+        return Err("dokploy_rollback_auth_required: el rollback requiere autorización explícita separada".into());
+    }
+    let sha = target_revision_sha.trim();
+    if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("targetRevisionSha inválida para rollback".into());
+    }
+    conn.execute(
+        "INSERT INTO dokploy_deployments(link_id, revision_sha, action, status, production_gate_approved)
+         VALUES(?1, ?2, 'rollback', 'planned', 1)",
+        params![link_id, sha],
+    )
+    .map_err(err)?;
+    read_deployment(conn, conn.last_insert_rowid())
+}
+
+fn read_deployment(conn: &Connection, id: i64) -> CmdResult<DokployDeployment> {
+    conn.query_row(
+        "SELECT id, link_id, revision_sha, image_digest, action, status, production_gate_approved, created_at
+         FROM dokploy_deployments WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(DokployDeployment {
+                id: r.get(0)?,
+                link_id: r.get(1)?,
+                revision_sha: r.get(2)?,
+                image_digest: r.get(3)?,
+                action: r.get(4)?,
+                status: r.get(5)?,
+                production_gate_approved: r.get::<_, i64>(6)? != 0,
+                created_at: r.get(7)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(err)?
+    .ok_or_else(|| "despliegue Dokploy no encontrado".into())
+}
+
+#[tauri::command]
+pub fn dokploy_link_save(app: AppHandle, input: LinkDokployInput) -> CmdResult<DokployLink> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    let project = workspace::project_path(&conn, &input.project)?;
+    save_link(&conn, &project, input)
+}
+
+#[tauri::command]
+pub fn dokploy_deploy_plan(
+    app: AppHandle,
+    link_id: i64,
+    revision_sha: String,
+    image_digest: Option<String>,
+    production_gate_approved: bool,
+) -> CmdResult<DokployDeployment> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    plan_deploy(&conn, link_id, &revision_sha, image_digest.as_deref(), production_gate_approved)
+}
+
+#[tauri::command]
+pub fn dokploy_rollback_plan(
+    app: AppHandle,
+    link_id: i64,
+    target_revision_sha: String,
+    rollback_authorized: bool,
+    restore_db_or_volumes: bool,
+) -> CmdResult<DokployDeployment> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    plan_rollback(&conn, link_id, &target_revision_sha, rollback_authorized, restore_db_or_volumes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enforces_production_gate_and_forbids_automatic_db_restore_on_rollback() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let prod = save_link(
+            &conn,
+            "/repo/a",
+            LinkDokployInput {
+                project: "/repo/a".into(),
+                environment: "production".into(),
+                app_id: "app-prod-1".into(),
+                endpoint_url: "https://panel.example.com".into(),
+                auto_deploy_detected: Some(true),
+            },
+        )
+        .unwrap();
+        assert!(prod.auto_deploy_detected);
+
+        // Producción sin gate aprobado debe rechazarse.
+        assert!(plan_deploy(&conn, prod.id, "abcdef1", None, false)
+            .unwrap_err()
+            .starts_with("dokploy_production_gate_required:"));
+
+        let dep = plan_deploy(&conn, prod.id, "abcdef1", Some("sha256:1234"), true).unwrap();
+        assert_eq!(dep.action, "deploy");
+        assert!(dep.production_gate_approved);
+
+        // Rollback sin autorización o con restauración de DB debe rechazarse.
+        assert!(plan_rollback(&conn, prod.id, "1234567", false, false)
+            .unwrap_err()
+            .starts_with("dokploy_rollback_auth_required:"));
+        assert!(plan_rollback(&conn, prod.id, "1234567", true, true)
+            .unwrap_err()
+            .starts_with("dokploy_db_restore_forbidden:"));
+
+        let rb = plan_rollback(&conn, prod.id, "1234567", true, false).unwrap();
+        assert_eq!(rb.action, "rollback");
+    }
+}

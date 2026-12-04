@@ -1,21 +1,27 @@
 name: Release
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       channel:
         type: choice
         options: [development, stable]
         default: development
+      ref:
+        description: Validated commit SHA on main for development builds (defaults to main HEAD)
+        type: string
+        default: ''
       candidate:
         description: Validated development release tag required for stable
         type: string
+        default: ''
+      publish:
+        description: Publish GitHub release and update channel manifest (uncheck for build-only installers)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
-  group: filigranas-releases
-  queue: max
+  group: filigranas-release-${{ inputs.channel || 'development' }}
   cancel-in-progress: false
 jobs:
   verify:
@@ -36,6 +42,7 @@ jobs:
       - id: inputs
         env:
           CHANNEL: ${{ inputs.channel || 'development' }}
+          TARGET_REF: ${{ inputs.ref }}
           CANDIDATE: ${{ inputs.candidate }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -46,6 +53,9 @@ jobs:
             test "$(gh release view "$CANDIDATE" --json isDraft,isPrerelease --jq '.isDraft == false and .isPrerelease == true')" = true
             git merge-base --is-ancestor "$CANDIDATE" origin/main
             git checkout --detach "$CANDIDATE"
+          elif [ -n "$TARGET_REF" ]; then
+            git merge-base --is-ancestor "$TARGET_REF" origin/main
+            git checkout --detach "$TARGET_REF"
           fi
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
       - id: version
@@ -178,6 +188,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: [prepare, build]
+    if: inputs.publish == true
     runs-on: ubuntu-24.04
     environment: release-publishing
     permissions:
@@ -220,5 +231,9 @@ jobs:
           fi
           if ! gh release view "channel-$CHANNEL" >/dev/null 2>&1; then
             gh release create "channel-$CHANNEL" --target "$SOURCE_SHA" --title "Canal $CHANNEL" --notes "Manifiesto de actualizaciones de Filigranas." --prerelease --latest=false
+          else
+            if gh release download "channel-$CHANNEL" -p latest.json -O current-latest.json >/dev/null 2>&1; then
+              node scripts/release/check-monotonic.mjs "$VERSION" current-latest.json
+            fi
           fi
           gh release upload "channel-$CHANNEL" latest.json --clobber

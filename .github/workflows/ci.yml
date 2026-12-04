@@ -3,15 +3,15 @@ name: CI
 "on":
   workflow_call:
   pull_request:
-  # Los pushes a main no lanzan CI: Release lo reutiliza (verify) en cada push
-  # a main, así cada integración pide una máquina macOS menos.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.run_id }}
-  cancel-in-progress: false
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   desktop:

@@ -57,6 +57,20 @@ function registrar(a: Ambito, rel: string): string {
 async function leer(id: string) {
   const f = FILES[id]; if (!f) return;
   try {
+    const ruta = rutaDe(f.proj);
+    const projectId = ruta ? M.ws?.projects.find((p) => p.path === ruta)?.projectId ?? null : null;
+    if (f.session == null && M.ws?.hostId && projectId) {
+      try {
+        const snap = await api.scopedReadText(M.ws.hostId, projectId, { kind: 'general' }, f.path);
+        if (snap.content.length > MAX) { f.error = 'demasiado grande'; f.text = ''; }
+        else { f.text = snap.content; f.sha256 = snap.sha256; f.scoped = { hostId: M.ws.hostId, projectId }; }
+        f.cargando = false;
+        pintarPronto();
+        return;
+      } catch (err) {
+        if (!String(err).includes('identity_not_persisted_in_simulation')) throw err;
+      }
+    }
     const t = await api.readText(f.abs, f.session);
     if (t.length > MAX) { f.error = 'demasiado grande'; f.text = ''; } else f.text = t;
   } catch (err) { f.error = String(err); }
@@ -240,7 +254,11 @@ export function montarHerramientas() {
     if (!tab || !tab.dirty || !f) return;
     tab.saving = true; render();
     try {
-      await api.writeText(f.abs, tab.text, f.session, f.text);
+      if (f.session == null && f.scoped && typeof f.sha256 === 'string') {
+        f.sha256 = await api.scopedWriteText(f.scoped.hostId, f.scoped.projectId, { kind: 'general' }, f.path, tab.text, f.sha256);
+      } else {
+        await api.writeText(f.abs, tab.text, f.session, f.text);
+      }
       f.text = tab.text; tab.saving = false; tab.dirty = false; tab.saveErr = false; tab.stitch = true; render();
       setTimeout(() => { tab.stitch = false; const st = document.querySelector(`[data-tab="${CSS.escape(id)}"] .stitch`) as HTMLElement | null; if (st) { st.style.transition = 'opacity .18s'; st.style.opacity = '0'; setTimeout(() => st.remove(), 200); } }, 900);
       invalidarCambios();

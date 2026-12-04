@@ -4,6 +4,7 @@ use std::process::Stdio;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
 use crate::{err, workspace, AppState, CmdResult};
@@ -29,9 +30,19 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            status                   TEXT NOT NULL DEFAULT 'planned'
                                     CHECK(status IN ('planned','running','verified','failed','uncertain')),
            production_gate_approved INTEGER NOT NULL DEFAULT 0,
+           provider_deployment_id   TEXT,
            created_at               INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE TABLE IF NOT EXISTS dokploy_approvals (
+           token_hash   TEXT PRIMARY KEY,
+           link_id      INTEGER NOT NULL REFERENCES dokploy_links(id) ON DELETE CASCADE,
+           action       TEXT NOT NULL CHECK(action IN ('deploy','rollback')),
+           revision_sha TEXT NOT NULL,
+           expires_at   INTEGER NOT NULL,
+           consumed_at  INTEGER
          );",
-    )
+    )?;
+    crate::db::add_columns(conn, "dokploy_deployments", &[("provider_deployment_id", "TEXT")])
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -56,7 +67,90 @@ pub struct DokployDeployment {
     pub action: String,
     pub status: String,
     pub production_gate_approved: bool,
+    pub provider_deployment_id: Option<String>,
     pub created_at: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DokployApprovalGrant {
+    pub token: String,
+    pub link_id: i64,
+    pub action: String,
+    pub revision_sha: String,
+    pub expires_at: i64,
+}
+
+fn sha256_hex(input: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(input.as_bytes());
+    format!("{:x}", h.finalize())
+}
+
+/// Emite un token de aprobación de un solo uso ligado a `(link_id, action, revision_sha)` (DP-02/DP-04).
+#[allow(dead_code)]
+pub fn grant_dokploy_approval(
+    conn: &Connection,
+    link_id: i64,
+    action: &str,
+    revision_sha: &str,
+    ttl_secs: i64,
+) -> CmdResult<DokployApprovalGrant> {
+    let _ = read_link(conn, link_id)?;
+    if !matches!(action, "deploy" | "rollback") {
+        return Err("acción Dokploy no válida (deploy o rollback)".into());
+    }
+    let sha = revision_sha.trim();
+    if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("revisionSha inválida para aprobación Dokploy".into());
+    }
+    let ttl = ttl_secs.clamp(10, 300);
+    let now: i64 = conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).map_err(err)?;
+    let expires_at = now + ttl;
+    let token = format!("dkapp-{}", uuid::Uuid::new_v4());
+    let hash = sha256_hex(&token);
+    conn.execute(
+        "INSERT INTO dokploy_approvals(token_hash, link_id, action, revision_sha, expires_at)
+         VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![hash, link_id, action, sha, expires_at],
+    )
+    .map_err(err)?;
+    Ok(DokployApprovalGrant {
+        token,
+        link_id,
+        action: action.into(),
+        revision_sha: sha.into(),
+        expires_at,
+    })
+}
+
+fn consume_dokploy_approval(
+    conn: &Connection,
+    link_id: i64,
+    action: &str,
+    revision_sha: &str,
+    raw_token: Option<&str>,
+    err_prefix: &str,
+) -> CmdResult<()> {
+    let tok = raw_token
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| format!("{err_prefix}: se requiere token de aprobación emitido por el backend"))?;
+    let hash = sha256_hex(tok);
+    let consumed = conn
+        .execute(
+            "UPDATE dokploy_approvals SET consumed_at = unixepoch()
+             WHERE token_hash = ?1 AND link_id = ?2 AND action = ?3 AND revision_sha = ?4
+               AND consumed_at IS NULL AND expires_at >= unixepoch()",
+            params![hash, link_id, action, revision_sha],
+        )
+        .map_err(err)?;
+    if consumed != 1 {
+        return Err(format!(
+            "{err_prefix}: token de aprobación inválido, caducado, ya consumido o fuera de ámbito"
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize, Debug)]
@@ -119,50 +213,52 @@ pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployIn
     read_link(conn, id)
 }
 
-/// Planifica un despliegue verificable exigiendo gate explícito para producción (DP-02).
+/// Planifica un despliegue verificable exigiendo token de aprobación backend para producción (DP-02).
+/// Nunca confía únicamente en booleanos enviados por el frontend.
 pub fn plan_deploy(
     conn: &Connection,
     link_id: i64,
     revision_sha: &str,
     image_digest: Option<&str>,
-    production_gate_approved: bool,
+    approval_token: Option<&str>,
 ) -> CmdResult<DokployDeployment> {
     let link = read_link(conn, link_id)?;
     let sha = revision_sha.trim();
     if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("revisionSha inválida para despliegue".into());
     }
-    if link.environment == "production" && !production_gate_approved {
-        return Err("dokploy_production_gate_required: producción exige aprobación explícita separada".into());
-    }
+    let prod_approved = if link.environment == "production" {
+        consume_dokploy_approval(conn, link_id, "deploy", sha, approval_token, "dokploy_production_gate_required")?;
+        true
+    } else {
+        false
+    };
     conn.execute(
         "INSERT INTO dokploy_deployments(link_id, revision_sha, image_digest, action, status, production_gate_approved)
          VALUES(?1, ?2, ?3, 'deploy', 'planned', ?4)",
-        params![link_id, sha, image_digest, i64::from(production_gate_approved)],
+        params![link_id, sha, image_digest, i64::from(prod_approved)],
     )
     .map_err(err)?;
     read_deployment(conn, conn.last_insert_rowid())
 }
 
-/// Planifica un rollback con autorización separada; nunca permite restaurar DB/volúmenes automáticamente (DP-04).
+/// Planifica un rollback con token de aprobación backend separado; nunca permite restaurar DB/volúmenes automáticamente (DP-04).
 pub fn plan_rollback(
     conn: &Connection,
     link_id: i64,
     target_revision_sha: &str,
-    rollback_authorized: bool,
+    approval_token: Option<&str>,
     restore_db_or_volumes: bool,
 ) -> CmdResult<DokployDeployment> {
     let _ = read_link(conn, link_id)?;
     if restore_db_or_volumes {
         return Err("dokploy_db_restore_forbidden: nunca se restauran bases de datos o volúmenes automáticamente".into());
     }
-    if !rollback_authorized {
-        return Err("dokploy_rollback_auth_required: el rollback requiere autorización explícita separada".into());
-    }
     let sha = target_revision_sha.trim();
     if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("targetRevisionSha inválida para rollback".into());
     }
+    consume_dokploy_approval(conn, link_id, "rollback", sha, approval_token, "dokploy_rollback_auth_required")?;
     conn.execute(
         "INSERT INTO dokploy_deployments(link_id, revision_sha, action, status, production_gate_approved)
          VALUES(?1, ?2, 'rollback', 'planned', 1)",
@@ -307,7 +403,23 @@ pub fn execute_deployment_via_api(
     .to_string();
 
     match curl_post_json(&endpoint, token, &payload) {
-        Ok((code, _body)) if (200..300).contains(&code) => {
+        Ok((code, body)) if (200..300).contains(&code) => {
+            // Correlacionar identificador de despliegue devuelto por Dokploy si viene en la respuesta.
+            let provider_dep_id = serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|v| {
+                    v.get("deploymentId")
+                        .or_else(|| v.get("id"))
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                });
+            if let Some(pid) = provider_dep_id {
+                let _ = conn.execute(
+                    "UPDATE dokploy_deployments SET provider_deployment_id = ?2 WHERE id = ?1",
+                    params![deployment_id, pid],
+                );
+            }
             // Aceptado por Dokploy: permanece en `running` hasta verificación real de estado + SHA/digest.
             read_deployment(conn, deployment_id)
         }
@@ -374,6 +486,23 @@ pub fn verify_deployment_via_api(
     }
     let parsed: serde_json::Value = serde_json::from_str(&body)
         .map_err(|_| "dokploy_verify_invalid_json".to_string())?;
+    if let Some(expected_dep_id) = dep.provider_deployment_id.as_deref() {
+        let observed_dep_id = parsed
+            .get("deploymentId")
+            .or_else(|| parsed.get("latestDeploymentId"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if !observed_dep_id.is_empty() && observed_dep_id != expected_dep_id {
+            let _ = conn.execute(
+                "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1",
+                [deployment_id],
+            );
+            return Err(format!(
+                "dokploy_deployment_id_mismatch: esperado {expected_dep_id}, observado '{observed_dep_id}'"
+            ));
+        }
+    }
     let app_status = parsed
         .get("applicationStatus")
         .or_else(|| parsed.get("status"))
@@ -444,7 +573,7 @@ pub fn verify_deployment_via_api(
 
 fn read_deployment(conn: &Connection, id: i64) -> CmdResult<DokployDeployment> {
     conn.query_row(
-        "SELECT id, link_id, revision_sha, image_digest, action, status, production_gate_approved, created_at
+        "SELECT id, link_id, revision_sha, image_digest, action, status, production_gate_approved, provider_deployment_id, created_at
          FROM dokploy_deployments WHERE id = ?1",
         [id],
         |r| {
@@ -456,7 +585,8 @@ fn read_deployment(conn: &Connection, id: i64) -> CmdResult<DokployDeployment> {
                 action: r.get(4)?,
                 status: r.get(5)?,
                 production_gate_approved: r.get::<_, i64>(6)? != 0,
-                created_at: r.get(7)?,
+                provider_deployment_id: r.get(7)?,
+                created_at: r.get(8)?,
             })
         },
     )
@@ -479,11 +609,12 @@ pub fn dokploy_deploy_plan(
     link_id: i64,
     revision_sha: String,
     image_digest: Option<String>,
-    production_gate_approved: bool,
+    _production_gate_approved: Option<bool>,
+    approval_token: Option<String>,
 ) -> CmdResult<DokployDeployment> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
-    plan_deploy(&conn, link_id, &revision_sha, image_digest.as_deref(), production_gate_approved)
+    plan_deploy(&conn, link_id, &revision_sha, image_digest.as_deref(), approval_token.as_deref())
 }
 
 #[tauri::command]
@@ -491,12 +622,13 @@ pub fn dokploy_rollback_plan(
     app: AppHandle,
     link_id: i64,
     target_revision_sha: String,
-    rollback_authorized: bool,
+    _rollback_authorized: Option<bool>,
     restore_db_or_volumes: bool,
+    approval_token: Option<String>,
 ) -> CmdResult<DokployDeployment> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
-    plan_rollback(&conn, link_id, &target_revision_sha, rollback_authorized, restore_db_or_volumes)
+    plan_rollback(&conn, link_id, &target_revision_sha, approval_token.as_deref(), restore_db_or_volumes)
 }
 
 #[cfg(test)]
@@ -520,24 +652,30 @@ mod tests {
         .unwrap();
         assert!(prod.auto_deploy_detected);
 
-        // Producción sin gate aprobado debe rechazarse.
-        assert!(plan_deploy(&conn, prod.id, "abcdef1", None, false)
+        // Producción sin token backend debe rechazarse.
+        assert!(plan_deploy(&conn, prod.id, "abcdef1", None, None)
             .unwrap_err()
             .starts_with("dokploy_production_gate_required:"));
 
-        let dep = plan_deploy(&conn, prod.id, "abcdef1", Some("sha256:1234"), true).unwrap();
+        let prod_grant = grant_dokploy_approval(&conn, prod.id, "deploy", "abcdef1", 60).unwrap();
+        let dep = plan_deploy(&conn, prod.id, "abcdef1", Some("sha256:1234"), Some(&prod_grant.token)).unwrap();
         assert_eq!(dep.action, "deploy");
         assert!(dep.production_gate_approved);
+        // Replay del mismo token debe rechazarse.
+        assert!(plan_deploy(&conn, prod.id, "abcdef1", None, Some(&prod_grant.token))
+            .unwrap_err()
+            .starts_with("dokploy_production_gate_required:"));
 
-        // Rollback sin autorización o con restauración de DB debe rechazarse.
-        assert!(plan_rollback(&conn, prod.id, "1234567", false, false)
+        // Rollback sin token backend o con restauración de DB debe rechazarse.
+        assert!(plan_rollback(&conn, prod.id, "1234567", None, false)
             .unwrap_err()
             .starts_with("dokploy_rollback_auth_required:"));
-        assert!(plan_rollback(&conn, prod.id, "1234567", true, true)
+        let rb_grant = grant_dokploy_approval(&conn, prod.id, "rollback", "1234567", 60).unwrap();
+        assert!(plan_rollback(&conn, prod.id, "1234567", Some(&rb_grant.token), true)
             .unwrap_err()
             .starts_with("dokploy_db_restore_forbidden:"));
 
-        let rb = plan_rollback(&conn, prod.id, "1234567", true, false).unwrap();
+        let rb = plan_rollback(&conn, prod.id, "1234567", Some(&rb_grant.token), false).unwrap();
         assert_eq!(rb.action, "rollback");
     }
 
@@ -599,7 +737,7 @@ mod tests {
         .unwrap();
 
         // 200 OK on deploy only moves to `running` (never `verified`).
-        let d1 = plan_deploy(&conn, stg.id, "abcdef1", None, false).unwrap();
+        let d1 = plan_deploy(&conn, stg.id, "abcdef1", None, None).unwrap();
         let accepted = execute_deployment_via_api(&conn, d1.id, "dk-secret-1").unwrap();
         assert_eq!(accepted.status, "running");
         // Mismatched SHA on verify fails.
@@ -609,16 +747,16 @@ mod tests {
         assert_eq!(read_deployment(&conn, d1.id).unwrap().status, "failed");
 
         // Matching SHA + digest + done transitions to `verified`.
-        let d2 = plan_deploy(&conn, stg.id, "abcdef2", Some("sha256:aaa"), false).unwrap();
+        let d2 = plan_deploy(&conn, stg.id, "abcdef2", Some("sha256:aaa"), None).unwrap();
         assert_eq!(execute_deployment_via_api(&conn, d2.id, "dk-secret-1").unwrap().status, "running");
         let verified = verify_deployment_via_api(&conn, d2.id, "dk-secret-1", None).unwrap();
         assert_eq!(verified.status, "verified");
 
-        let d3 = plan_deploy(&conn, stg.id, "abcdef3", None, false).unwrap();
+        let d3 = plan_deploy(&conn, stg.id, "abcdef3", None, None).unwrap();
         assert!(execute_deployment_via_api(&conn, d3.id, "dk-secret-1").is_err());
         assert_eq!(read_deployment(&conn, d3.id).unwrap().status, "failed");
 
-        let d4 = plan_deploy(&conn, stg.id, "abcdef4", None, false).unwrap();
+        let d4 = plan_deploy(&conn, stg.id, "abcdef4", None, None).unwrap();
         assert!(execute_deployment_via_api(&conn, d4.id, "dk-secret-1").is_err());
         assert_eq!(read_deployment(&conn, d4.id).unwrap().status, "uncertain");
 

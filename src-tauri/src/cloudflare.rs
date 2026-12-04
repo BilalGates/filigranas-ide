@@ -21,18 +21,20 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            created_at  INTEGER NOT NULL DEFAULT (unixepoch())
          );
          CREATE TABLE IF NOT EXISTS cloudflare_dns_plans (
-           id           INTEGER PRIMARY KEY,
-           zone_id      TEXT NOT NULL REFERENCES cloudflare_zones(zone_id) ON DELETE CASCADE,
-           record_type  TEXT NOT NULL CHECK(record_type IN ('A','AAAA','CNAME')),
-           record_name  TEXT NOT NULL,
-           before_value TEXT,
-           after_value  TEXT NOT NULL,
-           status       TEXT NOT NULL DEFAULT 'planned'
-                        CHECK(status IN ('planned','approved','applied','uncertain','reconciled','cancelled')),
-           created_at   INTEGER NOT NULL DEFAULT (unixepoch()),
-           updated_at   INTEGER NOT NULL DEFAULT (unixepoch())
+           id                 INTEGER PRIMARY KEY,
+           zone_id            TEXT NOT NULL REFERENCES cloudflare_zones(zone_id) ON DELETE CASCADE,
+           record_type        TEXT NOT NULL CHECK(record_type IN ('A','AAAA','CNAME')),
+           record_name        TEXT NOT NULL,
+           before_value       TEXT,
+           after_value        TEXT NOT NULL,
+           provider_record_id TEXT,
+           status             TEXT NOT NULL DEFAULT 'planned'
+                              CHECK(status IN ('planned','approved','applied','uncertain','reconciled','cancelled')),
+           created_at         INTEGER NOT NULL DEFAULT (unixepoch()),
+           updated_at         INTEGER NOT NULL DEFAULT (unixepoch())
          );",
-    )
+    )?;
+    crate::db::add_columns(conn, "cloudflare_dns_plans", &[("provider_record_id", "TEXT")])
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -55,6 +57,7 @@ pub struct DnsPlan {
     pub record_name: String,
     pub before_value: Option<String>,
     pub after_value: String,
+    pub provider_record_id: Option<String>,
     pub status: String,
     pub created_at: i64,
     pub updated_at: i64,
@@ -102,7 +105,7 @@ fn read_zone(conn: &Connection, zone_id: &str) -> CmdResult<CloudflareZone> {
 
 fn read_plan(conn: &Connection, id: i64) -> CmdResult<DnsPlan> {
     conn.query_row(
-        "SELECT id, zone_id, record_type, record_name, before_value, after_value, status, created_at, updated_at
+        "SELECT id, zone_id, record_type, record_name, before_value, after_value, provider_record_id, status, created_at, updated_at
          FROM cloudflare_dns_plans WHERE id = ?1",
         [id],
         |r| {
@@ -113,9 +116,10 @@ fn read_plan(conn: &Connection, id: i64) -> CmdResult<DnsPlan> {
                 record_name: r.get(3)?,
                 before_value: r.get(4)?,
                 after_value: r.get(5)?,
-                status: r.get(6)?,
-                created_at: r.get(7)?,
-                updated_at: r.get(8)?,
+                provider_record_id: r.get(6)?,
+                status: r.get(7)?,
+                created_at: r.get(8)?,
+                updated_at: r.get(9)?,
             })
         },
     )
@@ -286,11 +290,51 @@ pub fn apply_dns_plan_via_api(
     if zone.dns_writer != "cloudflare_direct" {
         return Err("cloudflare_writer_delegated: escritor DNS delegado".into());
     }
-    let url = format!(
-        "{}/zones/{}/dns_records",
-        api_base_url.trim_end_matches('/'),
-        zone.zone_id
+    let base = api_base_url.trim_end_matches('/');
+    // 1. Inspeccionar estado actual en el proveedor para diferenciar CREATE (POST) vs UPDATE (PUT) y detectar conflictos.
+    let lookup_url = format!(
+        "{base}/zones/{}/dns_records?type={}&name={}",
+        zone.zone_id, plan.record_type, plan.record_name
     );
+    let (lcode, lbody) = cf_curl_request("GET", &lookup_url, token, None)?;
+    let ljson: serde_json::Value = serde_json::from_str(&lbody).unwrap_or_default();
+    if !(200..300).contains(&lcode) || ljson.get("success").and_then(|v| v.as_bool()) != Some(true) {
+        return Err(format!("cloudflare_lookup_failed (HTTP {lcode}): {}", lbody.trim()));
+    }
+    let existing = ljson
+        .get("result")
+        .and_then(|r| r.as_array())
+        .and_then(|arr| arr.first());
+
+    let (method, url) = match (existing, plan.before_value.as_deref()) {
+        (Some(rec), Some(expected_before)) => {
+            let cur_content = rec.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            if cur_content != expected_before {
+                return Err(format!(
+                    "cloudflare_dns_conflict: esperado beforeValue '{expected_before}', encontrado '{cur_content}'"
+                ));
+            }
+            let rec_id = rec
+                .get("id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "cloudflare_missing_record_id".to_string())?;
+            ("PUT", format!("{base}/zones/{}/dns_records/{rec_id}", zone.zone_id))
+        }
+        (Some(rec), None) => {
+            let cur_content = rec.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            return Err(format!(
+                "cloudflare_dns_conflict: ya existe un registro ({cur_content}) y el plan no declaró beforeValue"
+            ));
+        }
+        (None, Some(expected_before)) => {
+            return Err(format!(
+                "cloudflare_dns_conflict: el plan esperaba beforeValue '{expected_before}' pero el registro no existe"
+            ));
+        }
+        (None, None) => ("POST", format!("{base}/zones/{}/dns_records", zone.zone_id)),
+    };
+
     let payload = serde_json::json!({
         "type": plan.record_type,
         "name": plan.record_name,
@@ -299,12 +343,23 @@ pub fn apply_dns_plan_via_api(
     })
     .to_string();
 
-    match cf_curl_request("POST", &url, token, Some(&payload)) {
+    match cf_curl_request(method, &url, token, Some(&payload)) {
         Ok((code, body)) => {
             let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
             let confirmed = (200..300).contains(&code)
                 && parsed.get("success").and_then(|v| v.as_bool()) == Some(true);
             if confirmed {
+                if let Some(rec_id) = parsed
+                    .get("result")
+                    .and_then(|r| r.get("id"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = conn.execute(
+                        "UPDATE cloudflare_dns_plans SET provider_record_id = ?2 WHERE id = ?1",
+                        params![plan_id, rec_id],
+                    );
+                }
                 return set_plan_status_provider_confirmed(conn, plan_id, "applied");
             }
             Err(format!(
@@ -489,10 +544,20 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let responses = [
+                // 0: GET lookup for p1 (empty -> CREATE)
+                ("HTTP/1.1 200 OK", r#"{"success":true,"result":[]}"#),
+                // 1: POST create for p1 -> provider rejects
                 ("HTTP/1.1 200 OK", r#"{"success":false,"errors":[{"message":"denied"}]}"#),
+                // 2: GET lookup for p1 retry (empty -> CREATE)
+                ("HTTP/1.1 200 OK", r#"{"success":true,"result":[]}"#),
+                // 3: POST create for p1 -> provider confirms with real record id
                 ("HTTP/1.1 200 OK", r#"{"success":true,"result":{"id":"rec-1"}}"#),
+                // 4: GET lookup for p2 (existing with matching beforeValue -> UPDATE via PUT)
+                ("HTTP/1.1 200 OK", r#"{"success":true,"result":[{"id":"rec-2","content":"203.0.113.19"}]}"#),
+                // 5: PUT update for p2 -> DROP -> uncertain
                 ("DROP", ""),
-                ("HTTP/1.1 200 OK", r#"{"success":true,"result":[{"content":"203.0.113.20"}]}"#),
+                // 6: GET reconcile for p2 -> confirms afterValue
+                ("HTTP/1.1 200 OK", r#"{"success":true,"result":[{"id":"rec-2","content":"203.0.113.20"}]}"#),
             ];
             for (idx, (status_line, body)) in responses.into_iter().enumerate() {
                 let (mut stream, _) = listener.accept().unwrap();
@@ -501,6 +566,9 @@ mod tests {
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 if idx == 0 {
                     assert!(req.contains("Authorization: Bearer cf-tok-1"), "{req}");
+                }
+                if idx == 5 {
+                    assert!(req.starts_with("PUT /zones/z-live/dns_records/rec-2 "), "{req}");
                 }
                 if status_line == "DROP" {
                     drop(stream);
@@ -545,18 +613,19 @@ mod tests {
         assert!(apply_dns_plan_via_api(&conn, p1.id, "cf-tok-1", &base).is_err());
         assert_eq!(read_plan(&conn, p1.id).unwrap().status, "approved");
 
-        // Provider success:true marks applied.
+        // Provider success:true marks applied and stores real provider record id.
         let applied = apply_dns_plan_via_api(&conn, p1.id, "cf-tok-1", &base).unwrap();
         assert_eq!(applied.status, "applied");
+        assert_eq!(applied.provider_record_id.as_deref(), Some("rec-1"));
 
-        // Dropped connection marks uncertain, then GET reconciles.
+        // Update with matching beforeValue uses PUT; dropped connection marks uncertain, then GET reconciles.
         let p2 = create_dns_plan(
             &conn,
             CreateDnsPlanInput {
                 zone_id: "z-live".into(),
                 record_type: "A".into(),
                 record_name: "stg.example.com".into(),
-                before_value: None,
+                before_value: Some("203.0.113.19".into()),
                 after_value: "203.0.113.20".into(),
             },
         )

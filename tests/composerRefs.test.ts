@@ -83,3 +83,18 @@ test('el mensaje enviado se pinta con sus fichas y sus citas aparte', () => {
   ]);
   assert.deepEqual(splitRefBlocks('sin bloques'), { text: 'sin bloques', quotes: [], refs: '' });
 });
+
+test('bloques nativos siguen el orden inline, preservan saltos y no duplican imágenes referenciadas dos veces', async () => {
+  const { composeOrderedOutgoing } = await import('../src/composerRefs.ts');
+  const a = numberChip([], png('a.png'));
+  const b = numberChip([a], png('b.png'));
+  const outgoing = composeOrderedOutgoing('primero [Imagen 2]\n\ninstrucción B\n[Imagen 1]\ninstrucción A, compara con [Imagen 2]', [a, b]);
+  assert.deepEqual(outgoing.blocks, [
+    { kind: 'text', text: 'primero [Imagen 2: b.png]' }, b.attachment,
+    { kind: 'text', text: '\n\ninstrucción B\n[Imagen 1: a.png]' }, a.attachment,
+    { kind: 'text', text: '\ninstrucción A, compara con [Imagen 2: b.png]' },
+  ]);
+  assert.equal(outgoing.blocks?.filter(b => b.kind === 'text').map(b => b.text).join(''), outgoing.text);
+  assert.equal(a.attachment.name, 'a.png');
+  assert.equal(composeOrderedOutgoing('solo texto', []).blocks, undefined);
+});

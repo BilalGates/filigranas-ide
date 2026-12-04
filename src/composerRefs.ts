@@ -4,6 +4,8 @@
 // quitar uno quita el otro. Al enviar, cada token se sustituye por una
 // referencia explícita (nombre o ruta) en su sitio. Lógica pura, sin DOM.
 
+import type { ChatAttachment, MessageBlock } from './ipc.ts';
+
 export type RefKind = 'image' | 'file' | 'ref' | 'link' | 'quote';
 
 /** Lo que el compositor necesita saber de una ficha para referenciarla. */
@@ -135,6 +137,30 @@ export function composeOutgoing<C extends RefChip>(draft: string, chips: readonl
   if (quotes.length) text += `${text ? '\n\n' : ''}Citas:\n${quotes.join('\n')}`;
   if (refs.length) text += `${text ? '\n\n' : ''}Referencias:\n${refs.join('\n')}`;
   return { text, attachments: files.map((c) => c.attachment as NonNullable<C['attachment']>) };
+}
+
+/** Conserva los anclajes inline también en el payload nativo, no solo en el texto. */
+export function composeOrderedOutgoing<C extends RefChip & { attachment?: ChatAttachment }>(draft: string, chips: readonly C[]) {
+  const outgoing = composeOutgoing(draft, chips);
+  if (!outgoing.attachments.length) return { ...outgoing, blocks: undefined };
+  const blocks: MessageBlock[] = [];
+  const emitted = new Set<C>();
+  let last = 0;
+  for (const match of outgoing.text.matchAll(SENT_TOKEN)) {
+    const chip = chips.find(c => c.attachment && c.ref === Number(match[2]) && LABEL[kindOf(c)] === match[1]);
+    if (!chip || emitted.has(chip)) continue;
+    const end = match.index! + match[0].length;
+    if (end > last) blocks.push({ kind: 'text', text: outgoing.text.slice(last, end) });
+    blocks.push({ ...chip.attachment! });
+    emitted.add(chip);
+    last = end;
+  }
+  if (last < outgoing.text.length) blocks.push({ kind: 'text', text: outgoing.text.slice(last) });
+  // Las fichas históricas sin anclaje conservan su posición al final.
+  for (const attachment of outgoing.attachments) {
+    if (!chips.some(c => emitted.has(c) && c.attachment === attachment)) blocks.push({ ...attachment });
+  }
+  return { ...outgoing, blocks };
 }
 
 /** Separa del mensaje enviado los bloques de citas y referencias del final. */

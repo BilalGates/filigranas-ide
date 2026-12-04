@@ -6,7 +6,7 @@
 // diario de permisos y de streaming, reconciliación con el núcleo y fusión
 // tardía del historial (F50).
 import { listen } from '@tauri-apps/api/event';
-import { sessions, type CItem, type ChatAttachment, type Decision, type Session, type SessionEvent } from '../ipc';
+import { sessions, type CItem, type ChatAttachment, type MessageBlock, type Decision, type Session, type SessionEvent } from '../ipc';
 import { permissionJournal } from '../permissionJournal';
 import { streamJournal } from '../streamJournal';
 import { localMessageId, mergeLateHistory, withoutMessage } from '../localMessages';
@@ -387,7 +387,7 @@ export class Conversacion {
   }
 
   /** Envía un mensaje propio; se pinta al momento y se retira si falla (F12). */
-  async enviar(texto: string, esfuerzo: string | null, tarea: number | null, adjuntos: ChatAttachment[] = []) {
+  async enviar(texto: string, esfuerzo: string | null, tarea: number | null, adjuntos: ChatAttachment[] = [], blocks?: MessageBlock[]) {
     const id = localMessageId();
     this.hora(id);
     this.e.envios[id] = 'sending';
@@ -395,7 +395,7 @@ export class Conversacion {
     this.e.error = null; this.e.enMarcha = true;
     this.cambio();
     try {
-      await sessions.send(this.id, texto, this.claude ? esfuerzo : null, tarea, adjuntos, this.sesion.engine);
+      await sessions.send(this.id, texto, this.claude ? esfuerzo : null, tarea, adjuntos, this.sesion.engine, blocks);
       delete this.e.envios[id];
     } catch (err) {
       this.e.envios[id] = 'failed';

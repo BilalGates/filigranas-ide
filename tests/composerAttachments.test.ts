@@ -17,7 +17,7 @@ test('adjuntos del compositor: admite una imagen sola y aplica los límites del 
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { attachmentEcho, splitAttachments } from '../src/chatAttachments.ts';
-import { composeOutgoing } from '../src/composerRefs.ts';
+import { composeOrderedOutgoing as composeOutgoing } from '../src/composerRefs.ts';
 
 // Ejecuta el punto de entrada real del puente con transporte y estado aislados.
 const workbench = readFileSync(new URL('../src/puente/workbench.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -34,7 +34,7 @@ function composer(fail = false, sid = 's1') {
 }
 test('una imagen sin texto viaja como bytes al proveedor y se retira del borrador', async () => {
   const c = composer(); await c.send();
-  assert.deepEqual(c.calls, [['', 'medium', null, [c.attachment]]]);
+  assert.deepEqual(c.calls, [['', 'medium', null, [c.attachment], [c.attachment]]]);
   assert.deepEqual(c.state.chipsBy.s1, []);
   assert.deepEqual(splitAttachments(attachmentEcho('', [c.attachment])).attachments, [{ kind: 'image', name: 'captura.png' }]);
 });
@@ -66,4 +66,19 @@ test('el texto con tokens viaja con las referencias en su sitio y no se envía v
   // Un borrador vacío o de solo espacios no se envía.
   c.state.drafts.s1 = '   '; await send();
   assert.equal(calls.length, 1);
+});
+
+test('el envío real entrega bloques texto-imagen-texto y restaura el mismo documento tras fallo', async () => {
+  for (const fail of [false, true]) {
+    const c = composer(fail);
+    c.state.chipsBy.s1 = [{ ...c.chip, kind: 'image', ref: 1 }];
+    c.state.drafts.s1 = 'antes [Imagen 1]\n\ndespués';
+    await c.send();
+    assert.deepEqual(c.calls[0][4], [
+      { kind: 'text', text: 'antes [Imagen 1: captura.png]' }, c.attachment,
+      { kind: 'text', text: '\n\ndespués' },
+    ]);
+    assert.equal(c.state.drafts.s1, fail ? 'antes [Imagen 1]\n\ndespués' : '');
+    assert.equal(c.state.chipsBy.s1.length, fail ? 1 : 0);
+  }
 });

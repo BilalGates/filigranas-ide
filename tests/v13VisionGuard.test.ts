@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { stripTypeScriptTypes } from 'node:module';
-import { composeOutgoing } from '../src/composerRefs.ts';
+import { composeOrderedOutgoing as composeOutgoing } from '../src/composerRefs.ts';
 import { validateBlocksForAdapter } from '../src/orderedComposer.ts';
 
 const workbench = readFileSync(new URL('../src/puente/workbench.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');

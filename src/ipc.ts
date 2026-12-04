@@ -8,6 +8,54 @@ export type Project = { name: string; path: string; folder?: string | null; grou
 export type Workspace = { root: string | null; groups: Group[]; projects: Project[] };
 export type Entry = { name: string; path: string; dir: boolean };
 
+export type AutomationRoot = {
+  rootId: string;
+  project: string;
+  incidentKey: string;
+  objective: string;
+  policy: string;
+  authRev: number;
+  status: 'active' | 'paused' | 'cancelled';
+  repairsUsed: number;
+  stagingDeploysUsed: number;
+  createdAt: number;
+  updatedAt: number;
+};
+export type AutomationRevocation = {
+  scopeKind: 'provider' | 'target';
+  scopeValue: string;
+  reason: string;
+  revokedAt: number;
+};
+export type GlobalAutomationStatus = {
+  globalPaused: boolean;
+  revocations: AutomationRevocation[];
+  roots: AutomationRoot[];
+};
+export type AutomationAction = {
+  id: number;
+  rootId: string;
+  kind: 'repair' | 'staging_deploy' | 'external_mutation';
+  provider: string;
+  targetKey: string;
+  headSha: string | null;
+  intentJson: string;
+  status: 'reserved' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'uncertain';
+  observed: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+export const automation = {
+  status: (project: string | null = null) => invoke<GlobalAutomationStatus>('automation_status', { project }),
+  setGlobalPaused: (paused: boolean) => invoke<boolean>('automation_set_global_paused', { paused }),
+  revoke: (scopeKind: 'provider' | 'target', scopeValue: string, reason: string | null = null) =>
+    invoke<void>('automation_revoke', { scopeKind, scopeValue, reason }),
+  cancelIncident: (project: string, incidentKey: string) =>
+    invoke<boolean>('automation_cancel_incident', { project, incidentKey }),
+  reconcile: (actionId: number, status: AutomationAction['status'], observed: string | null = null) =>
+    invoke<AutomationAction>('automation_reconcile', { actionId, status, observed }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

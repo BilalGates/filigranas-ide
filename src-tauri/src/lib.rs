@@ -7,6 +7,7 @@ mod attachments;
 #[cfg(all(debug_assertions, feature = "p0-acceptance"))]
 mod p0_acceptance;
 mod autoapprove;
+mod automation;
 mod brain;
 mod capabilities;
 mod brain_graph;
@@ -359,6 +360,12 @@ pub fn run() {
             tasks::task_link,
             tasks::task_runs,
             tasks::task_parallel_limit,
+            automation::automation_status,
+            automation::automation_set_global_paused,
+            automation::automation_revoke,
+            automation::automation_cancel_incident,
+            automation::automation_reserve,
+            automation::automation_reconcile,
             chat::chat_pm,
             chat::chat_set_kind,
             chat::chat_history,

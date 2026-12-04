@@ -257,6 +257,17 @@ mockIPC(
       }
       case 'get_workspace':
         return workspace();
+      case 'automation_status':
+        return { globalPaused: false, revocations: [], roots: [] };
+      case 'automation_set_global_paused':
+        return Boolean((args as Record<string, unknown> | undefined)?.paused);
+      case 'automation_revoke':
+        return null;
+      case 'automation_cancel_incident':
+        return false;
+      case 'automation_reserve':
+      case 'automation_reconcile':
+        throw new Error('automation_not_persisted_in_simulation');
       case 'system_metrics':
         return { cpuPercent: 18.4, ramUsedBytes: 11.4 * 1024 ** 3, ramTotalBytes: 16 * 1024 ** 3, ramPercent: 71.2 };
       case 'home_summary':

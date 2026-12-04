@@ -2,12 +2,14 @@
   "date": "2026-12-04",
   "base": "f6abf6d",
   "mode": "single-session",
-  "scope": "C0+S1+S2+S3(test-only)+S4(ACP partial)+N1/N2+S5(harness fix)+S6(identity v2)+S7(writer_admission_probe test-only)+S8(Codex command/exec sandbox ignored test)+S9(ED-01 scoped versioned files & PtyScope), candidato local sin commit",
+  "scope": "C0+S1+S2+S3(test-only)+S4(ACP partial)+N1/N2+S5(harness fix)+S6(identity v2)+S7(writer_admission_probe test-only)+S8(Codex command/exec sandbox ignored test)+S9(ED-01 scoped versioned files & PtyScope)+S10(CH-01..03 ordered multimodal blocks)+S11(Q-01..02 persistent queue edit/pause & steer capability), commits locales en sesion/workspace-v13",
   "provenance": {
     "s5HarnessFix": "recovered from historical worktree v13-sol-runtime (tmp patch absent) and refined to select latest resource entry",
     "s7Probe": "recovered from historical worktree v13-sol-runtime (tmp patch absent), reviewed and verified in-session",
     "s8CodexSandbox": "implemented and verified in-session against codex-cli 0.173.0 schema",
-    "s9ScopedFilesAndPty": "implemented and verified in-session (paths::inside_strict, scoped_read_text/scoped_write_text SHA-256, PtyScope/pty_scopes)"
+    "s9ScopedFilesAndPty": "implemented and verified in-session (paths::inside_strict, scoped_read_text/scoped_write_text SHA-256, PtyScope/pty_scopes)",
+    "s10OrderedBlocks": "implemented and verified in-session (CH-01..03 ordered multimodal blocks, MIME content validation, adapter_capabilities)",
+    "s11QueueAndSteer": "implemented and verified in-session (Q-01..02 persistent queue list/edit/pause and explicit steer capability)"
   },
   "checks": [
     {
@@ -32,7 +34,7 @@
     },
     {
       "command": "cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --quiet",
-      "passed": 340,
+      "passed": 345,
       "failed": 0,
       "ignored": 21
     },

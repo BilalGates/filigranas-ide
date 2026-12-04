@@ -1040,19 +1040,71 @@ pub fn list_queued(conn: &Connection, project: &str, session: Option<i64>) -> Cm
     Ok(rows)
 }
 
-/// Edita el prompt y esfuerzo de un elemento aún en cola (`queued` o `paused`).
+/// Edita el prompt, esfuerzo y/o bloques multimodales de un elemento aún en cola (`queued` o `paused`).
 /// Nunca muta un intento ya en `preparing`, `running` o finalizado.
-pub fn edit_queued(conn: &Connection, project: &str, run: i64, prompt: &str, effort: Option<&str>) -> CmdResult<()> {
-    if prompt.trim().is_empty() {
+/// Si se proporciona `blocks`, reemplaza `queue_blocks_json`; si solo se edita el texto sobre un
+/// turno que ya contenía imágenes/archivos/enlaces en `queue_blocks_json`, conserva todos los
+/// bloques no textuales en su posición relativa en lugar de borrarlos.
+pub fn edit_queued(
+    conn: &Connection,
+    project: &str,
+    run: i64,
+    prompt: &str,
+    effort: Option<&str>,
+    blocks: Option<Vec<crate::attachments::MessageBlock>>,
+) -> CmdResult<()> {
+    if prompt.trim().is_empty() && blocks.as_ref().is_none_or(|b| b.is_empty()) {
         return Err("el mensaje en cola no puede quedar vacío".into());
     }
     ensure_queue_blocks_col(conn).map_err(err)?;
-    // Al editar el prompt de un turno en cola se invalida queue_blocks_json para evitar
-    // que wake_queue despache bloques obsoletos ignorando la edición del usuario.
+    let next_blocks_json: Option<String> = match blocks {
+        Some(b) if !b.is_empty() => Some(serde_json::to_string(&b).map_err(err)?),
+        Some(_) => None,
+        None => {
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT queue_blocks_json FROM task_runs
+                     WHERE id = ?1 AND project = ?2 AND ended_ms IS NULL AND outcome IN ('queued', 'paused')",
+                    params![run, project],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(err)?
+                .flatten();
+            if let Some(raw) = existing {
+                if let Ok(mut parsed) = serde_json::from_str::<Vec<crate::attachments::MessageBlock>>(&raw) {
+                    let has_non_text = parsed
+                        .iter()
+                        .any(|b| !matches!(b, crate::attachments::MessageBlock::Text { .. }));
+                    if has_non_text {
+                        let mut replaced = false;
+                        for b in &mut parsed {
+                            if let crate::attachments::MessageBlock::Text { text } = b {
+                                if !replaced {
+                                    *text = prompt.to_string();
+                                    replaced = true;
+                                }
+                            }
+                        }
+                        if !replaced {
+                            parsed.insert(0, crate::attachments::MessageBlock::Text { text: prompt.to_string() });
+                        }
+                        Some(serde_json::to_string(&parsed).map_err(err)?)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+    };
     let updated = conn.execute(
-        "UPDATE task_runs SET prompt = ?3, queue_effort = ?4, queue_blocks_json = NULL
+        "UPDATE task_runs SET prompt = ?3, queue_effort = ?4, queue_blocks_json = ?5
          WHERE id = ?1 AND project = ?2 AND ended_ms IS NULL AND outcome IN ('queued', 'paused')",
-        params![run, project, prompt, effort],
+        params![run, project, prompt, effort, next_blocks_json],
     ).map_err(err)?;
     if updated != 1 {
         return Err("el intento ya no está pendiente en cola o pertenece a otro proyecto".into());
@@ -1084,12 +1136,19 @@ pub fn flow_queue_list(app: AppHandle, project: String, session: Option<i64>) ->
 }
 
 #[tauri::command]
-pub fn flow_queue_edit(app: AppHandle, project: String, run: i64, prompt: String, effort: Option<String>) -> CmdResult<()> {
+pub fn flow_queue_edit(
+    app: AppHandle,
+    project: String,
+    run: i64,
+    prompt: String,
+    effort: Option<String>,
+    blocks: Option<Vec<crate::attachments::MessageBlock>>,
+) -> CmdResult<()> {
     let state = app.state::<AppState>();
     {
         let conn = state.db.lock().map_err(err)?;
         let project = crate::workspace::project_path(&conn, &project)?;
-        edit_queued(&conn, &project, run, &prompt, effort.as_deref())?;
+        edit_queued(&conn, &project, run, &prompt, effort.as_deref(), blocks)?;
     }
     tasks::changed(&app);
     Ok(())
@@ -1134,9 +1193,9 @@ mod queue_control_tests {
         assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![r2, r1]);
 
         // Editar en cola funciona y rechaza otro proyecto o texto vacío.
-        edit_queued(&conn, "/proj-a", r2, "editado 2", Some("high")).unwrap();
-        assert!(edit_queued(&conn, "/proj-b", r2, "ajeno", None).is_err());
-        assert!(edit_queued(&conn, "/proj-a", r2, "   ", None).is_err());
+        edit_queued(&conn, "/proj-a", r2, "editado 2", Some("high"), None).unwrap();
+        assert!(edit_queued(&conn, "/proj-b", r2, "ajeno", None, None).is_err());
+        assert!(edit_queued(&conn, "/proj-a", r2, "   ", None, None).is_err());
         let only_s2 = list_queued(&conn, "/proj-a", Some(s2)).unwrap();
         assert_eq!(only_s2.len(), 1);
         assert_eq!(only_s2[0].prompt, "editado 2");
@@ -1147,7 +1206,7 @@ mod queue_control_tests {
         let claimed = claim_queued(&conn).unwrap().unwrap();
         assert_eq!(claimed.0, r1);
         // r1 ahora está en 'preparing': no puede editarse ni pausarse.
-        assert!(edit_queued(&conn, "/proj-a", r1, "tarde", None).is_err());
+        assert!(edit_queued(&conn, "/proj-a", r1, "tarde", None, None).is_err());
         assert!(set_queued_paused(&conn, "/proj-a", r1, true).is_err());
 
         // Reanudar r2 lo devuelve a 'queued' y permite reclamarlo.
@@ -1180,6 +1239,49 @@ mod queue_control_tests {
             .err()
             .expect("debe rechazar adaptador sin visión");
         assert!(denied.starts_with("adapter_no_vision:"), "{denied}");
+
+        // Recorrido completo: imagen A + instrucción A + imagen B + instrucción B -> encolar -> editar -> reiniciar (reabrir SQLite) -> despachar.
+        let proj = dir.to_string_lossy().to_string();
+        let db_file = dir.join("queue-restart.sqlite");
+        let run_id = {
+            let disk = crate::db::open(&db_file).unwrap();
+            ensure_queue_blocks_col(&disk).unwrap();
+            let sid = crate::db::create_session(&disk, &proj, "claude", "S-restart", &["S-restart"]).unwrap().id;
+            let rid = prepare(&disk, &proj, &session_scope(sid), "claude", Some(sid), None, "instrucción A\ninstrucción B", false).unwrap();
+            let initial_blocks = serde_json::to_string(&vec![
+                crate::attachments::MessageBlock::File { name: "img-a.png".into(), data: png_b64.into() },
+                crate::attachments::MessageBlock::Text { text: "instrucción A".into() },
+                crate::attachments::MessageBlock::File { name: "img-b.png".into(), data: png_b64.into() },
+                crate::attachments::MessageBlock::Text { text: "instrucción B".into() },
+            ])
+            .unwrap();
+            disk.execute(
+                "UPDATE task_runs SET outcome='queued', queue_effort='high', queue_blocks_json=?2 WHERE id=?1",
+                params![rid, initial_blocks],
+            )
+            .unwrap();
+            // Editar texto sin borrar imágenes A y B.
+            edit_queued(&disk, &proj, rid, "instrucción A editada", Some("high"), None).unwrap();
+            rid
+        };
+        let reopened = crate::db::open(&db_file).unwrap();
+        let (stored_prompt, stored_blocks): (String, Option<String>) = reopened
+            .query_row("SELECT prompt, queue_blocks_json FROM task_runs WHERE id=?1", [run_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let dispatched = prepare_queued_message(&dir, "claude", stored_prompt, stored_blocks.as_deref()).unwrap();
+        assert!(dispatched.is_ordered());
+        let crate::attachments::SerializedMessage::Interleaved { claude: c2, .. } =
+            dispatched.serialize_for(crate::attachments::AdapterCapabilities::for_engine("claude")).unwrap()
+        else {
+            panic!("esperaba bloques intercalados tras reinicio");
+        };
+        assert_eq!(c2.len(), 4);
+        assert_eq!(c2[0]["type"], "image");
+        assert_eq!(c2[1]["text"], "instrucción A editada");
+        assert_eq!(c2[2]["type"], "image");
+        assert_eq!(c2[3]["text"], "instrucción B");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -137,6 +137,70 @@ export function composeOutgoing<C extends RefChip>(draft: string, chips: readonl
   return { text, attachments: files.map((c) => c.attachment as NonNullable<C['attachment']>) };
 }
 
+/**
+ * Construye el documento de bloques multimodales ordenados (`text` / `file` / `link`)
+ * preservando la posición exacta de cada ficha incrustada en el borrador (CH-01..02).
+ */
+export function composeOrderedBlocks<C extends RefChip>(draft: string, chips: readonly C[]) {
+  const order = (c: C) => { const at = c.ref != null ? draft.indexOf(tokenOf(c)) : -1; return at < 0 ? Infinity : at; };
+  const files = chips.filter((c) => c.attachment).map((c, i) => ({ c, i })).sort((a, b) => order(a.c) - order(b.c) || a.i - b.i).map((x) => x.c);
+  const replace = new Map<string, string>();
+  const tokenToAttachment = new Map<string, NonNullable<C['attachment']>>();
+  const usedAttachments = new Set<NonNullable<C['attachment']>>();
+  for (const c of files) {
+    if (c.ref != null && c.attachment) tokenToAttachment.set(tokenOf(c), c.attachment);
+  }
+  const refs: string[] = [], quotes: string[] = [];
+  for (const c of chips) {
+    if (c.attachment) continue;
+    const inline = c.ref != null && draft.includes(tokenOf(c));
+    const where = (c.full ?? c.label).replace(/[\]\n]/g, ' ');
+    if (c.quote) {
+      const head = `[${LABEL.quote} ${c.ref ?? quotes.length + 1}] ${c.quote.who}${c.quote.time ? ` · ${c.quote.time}` : ''}`;
+      quotes.push(`- ${head}:\n${quoted(c.quote.text)}`);
+      continue;
+    }
+    if (inline) replace.set(tokenOf(c), `[${LABEL[kindOf(c)]} ${c.ref}: ${where}]`);
+    if (c.sel) refs.push(`- ${inline ? `[${LABEL[kindOf(c)]} ${c.ref}] ` : ''}${c.full ?? c.label}:\n\n\`\`\`\n${c.sel}\n\`\`\``);
+    else if (!inline) refs.push(`- ${c.full ?? c.label}`);
+  }
+  type OutBlock = { kind: 'text'; text: string } | { kind: 'file'; name: string; data: string } | { kind: 'link'; url: string };
+  const blocks: OutBlock[] = [];
+  const pushText = (chunk: string) => {
+    if (!chunk) return;
+    const prev = blocks[blocks.length - 1];
+    if (prev && prev.kind === 'text') prev.text += chunk;
+    else blocks.push({ kind: 'text', text: chunk });
+  };
+  const pushAtt = (att: NonNullable<C['attachment']>) => {
+    const fileData = (att as { data?: string }).data;
+    if (att.kind === 'link' && att.url) blocks.push({ kind: 'link', url: att.url });
+    else if (att.kind === 'file' && att.name && fileData) blocks.push({ kind: 'file', name: att.name, data: fileData });
+  };
+  let cursor = 0;
+  TOKEN.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TOKEN.exec(draft)) !== null) {
+    pushText(draft.slice(cursor, m.index));
+    const tok = m[0];
+    const att = tokenToAttachment.get(tok);
+    if (att) {
+      pushAtt(att);
+      usedAttachments.add(att);
+    } else {
+      pushText(replace.get(tok) ?? tok);
+    }
+    cursor = m.index + tok.length;
+  }
+  pushText(draft.slice(cursor));
+  for (const c of files) {
+    if (c.attachment && !usedAttachments.has(c.attachment)) pushAtt(c.attachment);
+  }
+  if (quotes.length) pushText(`${blocks.length ? '\n\n' : ''}Citas:\n${quotes.join('\n')}`);
+  if (refs.length) pushText(`${blocks.length ? '\n\n' : ''}Referencias:\n${refs.join('\n')}`);
+  return blocks;
+}
+
 /** Separa del mensaje enviado los bloques de citas y referencias del final. */
 export function splitRefBlocks(text: string) {
   const at = text.search(/\n\n(?:Citas|Referencias):\n/);

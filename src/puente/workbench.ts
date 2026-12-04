@@ -17,7 +17,7 @@ import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, ses
 import { montarAdjuntos } from './adjuntos';
 import { agruparPintado } from '../streamPaint';
 import { montarCompositor } from './compositor';
-import { composeOutgoing } from '../composerRefs';
+import { composeOrderedBlocks, composeOutgoing } from '../composerRefs';
 
 type Charla = Conversacion | Coordinador;
 const convs = new Map<string, Charla>();
@@ -374,6 +374,7 @@ export function montarWorkbench() {
   trasPintar(() => { document.querySelectorAll('.eff-c').forEach((b) => b.setAttribute('aria-haspopup', 'menu')); });
 
   if (typeof window !== 'undefined') {
+    (window as any).__v13ComposeBlocks = (draft: string, chips: any[]) => composeOrderedBlocks(draft, chips);
     (window as any).__v13CheckVision = async (engine: string, texto: string, adjuntos: ChatAttachment[]) => {
       const blocks: MessageBlock[] = [];
       if (texto.length > 0) blocks.push({ kind: 'text', text: texto });
@@ -444,7 +445,12 @@ export function montarWorkbench() {
       let c = conv(sid);
       if (!c) { await asegurar(sid); c = conv(sid); }
       if (!c) throw new Error('No se pudo abrir la conversación.');
-      const envio = c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos);
+      const orderedBlocks = adjuntos.length > 0 && typeof window !== 'undefined' && typeof (window as any).__v13ComposeBlocks === 'function'
+        ? (window as any).__v13ComposeBlocks(escrito, chips)
+        : null;
+      const envio = orderedBlocks && typeof (c as any).enviarConBloques === 'function'
+        ? (c as any).enviarConBloques(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos, orderedBlocks)
+        : c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos);
       enviando.delete(original);
       await envio;
       if (c.e.error) throw new Error(c.e.error);

@@ -255,6 +255,101 @@ export const qaPolicy = {
   }) => invoke<string>('qa_authorize_action', { check }),
 };
 
+export type HistoryTurn = { role: string; text: string; isToolLog: boolean };
+export type ContextCompaction = {
+  id: number;
+  project: string;
+  scope: string;
+  version: number;
+  sourceSha256: string;
+  originalChars: number;
+  compactedChars: number;
+  reductionPercent: number;
+  criteriaPreserved: string;
+  summaryText: string;
+  createdAt: number;
+};
+export const contextEconomy = {
+  compact: (project: string, scope: string, turns: HistoryTurn[], criteria: string, keepRecent = 2) =>
+    invoke<ContextCompaction>('context_compact', { project, scope, turns, criteria, keepRecent }),
+  list: (project: string, scope: string | null = null) =>
+    invoke<ContextCompaction[]>('context_compactions_list', { project, scope }),
+};
+
+export type HandoffTx = {
+  id: number;
+  project: string;
+  logicalThread: string;
+  fromProvider: string;
+  toProvider: string;
+  checkout: string;
+  permissionCeiling: 'read_only' | 'ask' | 'auto' | 'full';
+  checkpointJson: string | null;
+  originStopped: boolean;
+  state: 'requested' | 'stopping_origin' | 'checkpoint_ready' | 'target_ready' | 'transferring' | 'resumed' | 'aborted';
+  createdAt: number;
+  updatedAt: number;
+};
+export const handoffTx = {
+  request: (input: {
+    project: string;
+    logicalThread: string;
+    fromProvider: string;
+    toProvider: string;
+    checkout: string;
+    ceilings: string[];
+  }) => invoke<HandoffTx>('handoff_tx_request', { input }),
+  advance: (id: number, nextState: HandoffTx['state'], opts?: { originStopped?: boolean; checkpointJson?: string }) =>
+    invoke<HandoffTx>('handoff_tx_advance', {
+      id,
+      nextState,
+      originStopped: opts?.originStopped ?? null,
+      checkpointJson: opts?.checkpointJson ?? null,
+    }),
+};
+
+export type CrossReview = {
+  id: number;
+  project: string;
+  headSha: string;
+  reviewerEngine: string;
+  reviewerModel: string | null;
+  status: 'open' | 'approved' | 'changes_requested' | 'stale';
+  summary: string;
+  createdAt: number;
+};
+export type CrossReviewComment = {
+  id: number;
+  reviewId: number;
+  filePath: string;
+  lineNumber: number | null;
+  severity: 'info' | 'low' | 'medium' | 'high';
+  body: string;
+  createdAt: number;
+};
+export const crossReview = {
+  create: (input: {
+    project: string;
+    headSha: string;
+    reviewerEngine: string;
+    reviewerModel?: string | null;
+    status?: 'open' | 'approved' | 'changes_requested';
+    summary: string;
+  }) => invoke<CrossReview>('cross_review_create', { input }),
+  addComment: (reviewId: number, filePath: string, body: string, opts?: { lineNumber?: number; severity?: CrossReviewComment['severity'] }) =>
+    invoke<CrossReviewComment>('cross_review_comment_add', {
+      reviewId,
+      filePath,
+      lineNumber: opts?.lineNumber ?? null,
+      severity: opts?.severity ?? 'medium',
+      body,
+    }),
+  invalidateHead: (project: string, currentHeadSha: string) =>
+    invoke<number>('cross_review_invalidate_head', { project, currentHeadSha }),
+  list: (project: string, headSha: string | null = null) =>
+    invoke<CrossReview[]>('cross_review_list', { project, headSha }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

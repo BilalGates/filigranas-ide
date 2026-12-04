@@ -326,6 +326,17 @@ mockIPC(
       case 'qa_session_control':
       case 'qa_authorize_action':
         throw new Error('qa_policy_not_persisted_in_simulation');
+      case 'context_compactions_list':
+      case 'cross_review_list':
+        return [];
+      case 'cross_review_invalidate_head':
+        return 0;
+      case 'context_compact':
+      case 'handoff_tx_request':
+      case 'handoff_tx_advance':
+      case 'cross_review_create':
+      case 'cross_review_comment_add':
+        throw new Error('e2_state_not_persisted_in_simulation');
       case 'system_metrics':
         return { cpuPercent: 18.4, ramUsedBytes: 11.4 * 1024 ** 3, ramTotalBytes: 16 * 1024 ** 3, ramPercent: 71.2 };
       case 'home_summary':

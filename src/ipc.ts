@@ -1465,9 +1465,12 @@ export const dockerContainers = {
 
 // Sesiones de trabajo compartidas, independientes de los chats de proveedor.
 export type WorkAgent = { sessionId: number; name: string; paths: string[]; running: boolean; closed: boolean; isolated: boolean };
-export type WorkSession = { id: number; objective: string; branch: string; baseCommit: string | null; state: 'active' | 'review' | 'finished'; tests: string | null; evidence: string | null; reviewedHead: string | null; prUrl: string | null; agents: WorkAgent[] };
+export type WorkSession = { id: number; objective: string; branch: string; baseCommit: string | null; state: 'active' | 'review' | 'finished'; tests: string | null; evidence: string | null; reviewedHead: string | null; prUrl: string | null; checkout?: string | null; agents: WorkAgent[] };
 export const workSessions = {
   current: (project: string) => invoke<WorkSession | null>('work_current', { project }),
+  listActive: (project: string) => invoke<WorkSession[]>('work_list_active', { project }),
+  createIsolated: (project: string, objective: string, branch: string, checkout: string) =>
+    invoke<WorkSession>('work_create_isolated', { project, objective, branch, checkout }),
   start: (project: string, objective: string, kind: string, description: string, includeExisting: boolean) => invoke<WorkSession>('work_start', { project, objective, kind, description, includeExisting }),
   assign: (project: string, session: number, paths: string[]) => invoke<void>('work_assign', { project, session, paths }),
   prepare: (project: string, tests: string, evidence: string) => invoke<void>('work_prepare', { project, tests, evidence }),

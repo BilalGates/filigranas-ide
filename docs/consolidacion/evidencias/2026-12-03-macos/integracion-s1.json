@@ -1,0 +1,32 @@
+[
+  {
+    "path": "src/streamJournal.ts",
+    "sha256": "82ce5e2d8ba72f3809dad019a52387fec486ce1d2560c87a6893f93fed262f69",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: retención, orden de montaje, no duplicación, límite/gap y fronteras; sin snapshots durables nativos"
+  },
+  {
+    "path": "src/nucleo/conversacion.ts",
+    "sha256": "7d8712d2554e03bb90e128a3d61a71092db3ca0c0cefd90d65d1a15e966e5942",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: retención, orden de montaje, no duplicación, límite/gap y fronteras; sin snapshots durables nativos"
+  },
+  {
+    "path": "tests/core.test.ts",
+    "sha256": "0c46c5c340bb22ad4bd991c6dd2d2c648a385b98e8bb8c37d1656c11521cfc7b",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: retención, orden de montaje, no duplicación, límite/gap y fronteras; sin snapshots durables nativos"
+  },
+  {
+    "path": "tests/runtimeContinuity.test.ts",
+    "sha256": "74f885b025f5dc4f938c404efb65dc12992170adf32b0883dfa252ac23ecce41",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: retención, orden de montaje, no duplicación, límite/gap y fronteras; sin snapshots durables nativos"
+  },
+  {
+    "path": "docs/consolidacion/sesiones/SOL_RUNTIME.md",
+    "sha256": "cac71dafb2eff77c9fd892a04e44468d91f1e4cfac293be1eb2c0f6cd9f610fe",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: retención, orden de montaje, no duplicación, límite/gap y fronteras; sin snapshots durables nativos"
+  }
+]

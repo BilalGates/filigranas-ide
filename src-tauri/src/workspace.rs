@@ -17,6 +17,7 @@ pub struct Group {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
+    project_id: String,
     name: String,
     path: String,
     /// Carpeta relativa a la raíz que contiene el repositorio, si no es la raíz.
@@ -28,6 +29,7 @@ pub struct Project {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
+    host_id: String,
     root: Option<String>,
     groups: Vec<Group>,
     projects: Vec<Project>,
@@ -53,6 +55,24 @@ fn is_linked_worktree(path: &Path) -> bool {
 
 fn skipped(name: &str) -> bool {
     name.starts_with('.') || SKIP_DIRS.contains(&name)
+}
+
+/// The same discovery rules as scan, evaluated along one candidate's ancestors.
+/// At most MAX_DEPTH directory metadata checks; never scans sibling repositories.
+pub(crate) fn is_discovered_project(root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else { return false; };
+    let components: Vec<_> = relative.components().collect();
+    if components.is_empty() || components.len() > MAX_DEPTH { return false; }
+    let mut current = root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        let std::path::Component::Normal(name) = component else { return false; };
+        if skipped(&name.to_string_lossy()) { return false; }
+        current.push(name);
+        if !std::fs::symlink_metadata(&current).is_ok_and(|meta| meta.file_type().is_dir()) { return false; }
+        if index + 1 == components.len() { return is_main_repo(&current); }
+        if is_main_repo(&current) || is_linked_worktree(&current) { return false; }
+    }
+    false
 }
 
 /// Repositorios Git bajo `root`, hasta `MAX_DEPTH` niveles. Las carpetas
@@ -169,6 +189,12 @@ fn load(conn: &Connection) -> CmdResult<Workspace> {
         meta = read_meta(conn)?;
     }
 
+    let mut identities = HashMap::new();
+    for (_, path, _) in &found {
+        let path = paths::to_string(path);
+        identities.insert(path.clone(), crate::project_identity::register(conn, &path).map_err(err)?);
+    }
+
     let mut stmt = conn
         .prepare("SELECT id, name FROM groups ORDER BY position, name COLLATE NOCASE")
         .map_err(err)?;
@@ -183,11 +209,11 @@ fn load(conn: &Connection) -> CmdResult<Workspace> {
         .map(|(name, path, folder)| {
             let path = paths::to_string(&path);
             let (group_id, archived) = meta.get(&path).copied().unwrap_or((None, false));
-            Project { name, path, folder, group_id, archived }
+            Project { project_id: identities[&path].clone(), name, path, folder, group_id, archived }
         })
         .collect();
 
-    Ok(Workspace { root, groups, projects })
+    Ok(Workspace { host_id: db::host_id(conn).map_err(err)?, root, groups, projects })
 }
 
 pub(crate) fn project_names(conn: &Connection) -> CmdResult<std::collections::BTreeMap<String, String>> {
@@ -337,6 +363,7 @@ pub fn delete_group(state: State<AppState>, id: i64) -> CmdResult<Workspace> {
 pub fn move_project(state: State<AppState>, path: String, group_id: Option<i64>) -> CmdResult<Workspace> {
     let conn = state.db.lock().map_err(err)?;
     let path = project_path(&conn, &path)?;
+    crate::project_identity::register(&conn, &path).map_err(err)?;
     conn.execute(
         "INSERT INTO projects (path, group_id) VALUES (?1, ?2)
          ON CONFLICT(path) DO UPDATE SET group_id = excluded.group_id",
@@ -351,6 +378,7 @@ pub fn move_project(state: State<AppState>, path: String, group_id: Option<i64>)
 pub fn set_archived(state: State<AppState>, path: String, archived: bool) -> CmdResult<Workspace> {
     let conn = state.db.lock().map_err(err)?;
     let path = project_path(&conn, &path)?;
+    crate::project_identity::register(&conn, &path).map_err(err)?;
     conn.execute(
         "INSERT INTO projects (path, archived) VALUES (?1, ?2)
          ON CONFLICT(path) DO UPDATE SET archived = excluded.archived",
@@ -437,6 +465,49 @@ fn reveal(path: &str) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn candidate_authorization_matches_discovery_including_ancestors_and_symlinks() {
+        let tmp = std::env::temp_dir().join(format!("filigranas-identity-discovery-{}", uuid::Uuid::new_v4()));
+        let candidates = ["direct", "group/repo", "a/b/repo", "a/b/c/too-deep", "direct/sub", ".hidden/repo", "group/.hidden", "node_modules/repo", "group/target", "linked/child", "plain"];
+        for name in candidates { std::fs::create_dir_all(tmp.join(name).join(".git")).unwrap(); }
+        std::fs::create_dir_all(tmp.join("linked")).unwrap();
+        std::fs::write(tmp.join("linked/.git"), "gitdir: legacy").unwrap();
+        std::fs::remove_dir_all(tmp.join("plain/.git")).unwrap();
+        #[cfg(unix)] {
+            std::os::unix::fs::symlink(tmp.join("direct"), tmp.join("alias")).unwrap();
+            std::os::unix::fs::symlink(tmp.join("group"), tmp.join("alias-parent")).unwrap();
+        }
+        let found: std::collections::HashSet<_> = scan(&tmp).unwrap().into_iter().map(|(_, p, _)| p).collect();
+        for name in candidates.into_iter().chain(["alias", "alias-parent/repo"]) {
+            let path=tmp.join(name);
+            assert_eq!(is_discovered_project(&tmp,&path), found.contains(&path), "{name}");
+        }
+        assert!(!is_discovered_project(&tmp,&tmp));
+        assert!(!is_discovered_project(&tmp,&tmp.join("group/../direct")));
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn discovery_registers_direct_projects_and_preserves_identity_with_metadata_changes() {
+        let tmp=std::env::temp_dir().join(format!("filigranas-register-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(tmp.join("direct/.git")).unwrap();
+        std::fs::create_dir_all(tmp.join("group/nested/.git")).unwrap();
+        let conn=db::open(Path::new(":memory:")).unwrap();
+        db::set_setting(&conn,"root",&paths::to_string(&tmp)).unwrap();
+        let first=load(&conn).unwrap();
+        let ids: std::collections::HashMap<_,_> = first.projects.iter().map(|p|(p.path.clone(),p.project_id.clone())).collect();
+        assert_eq!(ids.len(),2);
+        for p in &first.projects {
+            assert!(uuid::Uuid::parse_str(&p.project_id).is_ok());
+            db::set_coordinator_thread(&conn,&p.path,Some("thread-native"),1).unwrap();
+            conn.execute("UPDATE projects SET archived=1 WHERE path=?1",[&p.path]).unwrap();
+        }
+        let second=load(&conn).unwrap();
+        for p in second.projects { assert_eq!(ids[&p.path],p.project_id); assert!(p.archived); }
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM groups",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
 
     #[test]
     fn scan_detects_only_git_children() {

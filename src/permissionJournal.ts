@@ -39,16 +39,22 @@ export const permissionJournal = {
   clear() { bySession.clear(); },
 };
 
-let started = false;
-/** Empieza a escuchar una sola vez por proceso. */
-export async function startPermissionJournal() {
-  if (started) return;
-  started = true;
+/** Comparte el alta concurrente; un fallo permite reintentar sin duplicar la sana. */
+function startOnce(register: () => Promise<unknown>): () => Promise<void> {
+  let starting: Promise<void> | null = null;
+  return () => starting ??= register().then(() => {}, (error) => {
+    starting = null;
+    throw error;
+  });
+}
+
+/** Empieza a escuchar una sola vez por proceso, después de confirmar el alta. */
+export const startPermissionJournal = startOnce(async () => {
   const { listen } = await import('@tauri-apps/api/event');
   await listen<{ id: number; msg: Msg }>('session', ({ payload }) => {
     if (payload && typeof payload.id === 'number' && payload.msg) { permissionJournal.record(payload.id, payload.msg); streamJournal.record(payload.id, payload.msg); }
   });
-}
+});
 
 /** Aprobaciones pendientes del Project Manager con Codex, por hilo. */
 type Approval = { requestId: unknown; method: string; params: any };
@@ -75,12 +81,9 @@ export const coordinatorJournal = {
   clear() { byThread.clear(); },
 };
 
-let coordinatorStarted = false;
-export async function startCoordinatorJournal() {
-  if (coordinatorStarted) return;
-  coordinatorStarted = true;
+export const startCoordinatorJournal = startOnce(async () => {
   const { listen } = await import('@tauri-apps/api/event');
   await listen<{ method: string; params: any; requestId: unknown }>('coordinator', ({ payload }) => {
     if (payload) coordinatorJournal.record(payload.method, payload.params, payload.requestId);
   });
-}
+});

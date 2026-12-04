@@ -1,0 +1,39 @@
+{
+  "patchSha256": "00fd89352c61d4d89ac1c6a663b1a6662be6ce5434c6241062c3d7da72798b66",
+  "files": [
+    {
+      "path": "src-tauri/src/acp.rs",
+      "sha256": "0233f09cb9b3783f41e3a3320c58dea68333522cb5271d62817c6472a960fba9"
+    },
+    {
+      "path": "src-tauri/src/db.rs",
+      "sha256": "12c598d16a0810b2c9a8ecadf469c1b46c387b926f755e31ab2a2ea6a5728d87"
+    },
+    {
+      "path": "src-tauri/src/lib.rs",
+      "sha256": "6c3b29b588403dc88b61434e9c5c473e07c2749e54e9be318b65f72e72cc8f72"
+    },
+    {
+      "path": "src-tauri/src/workspace.rs",
+      "sha256": "bcb3bcca15e5ec734fe426b8d6a069c9a998242d6ac67525c451269744908a2c"
+    },
+    {
+      "path": "src-tauri/src/work.rs",
+      "sha256": "d7ac73c35d05e0a683e3034c2de5fca94cb6b44d0912d81eb9ba1f6752668e33"
+    },
+    {
+      "path": "src-tauri/src/project_identity.rs",
+      "sha256": "0ac44c82b16e521162e30da676c3792f808b851fc3542dce5a30066a8168db84"
+    },
+    {
+      "path": "src/ipc.ts",
+      "sha256": "2ed97716a959f147233d5c52d8405ecf4ef676b9603ebc7994178b9175dd7acc"
+    },
+    {
+      "path": "src/mock.ts",
+      "sha256": "78e47744d522d52355b8a51e25d7354b6d40874cca4ef2624e36e36d88f865d1"
+    }
+  ],
+  "review": "coordinador y Carbon: migración aditiva v2/UUID común/FK/backfill, contexto compuesto readonly y preflight de writers; sin multiworkspace operativo ni identidad Git física",
+  "schemaVersion": 2
+}

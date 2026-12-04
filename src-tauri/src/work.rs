@@ -123,6 +123,7 @@ pub fn branch_name(kind: &str, objective: &str) -> CmdResult<String> {
 fn start(conn: &mut Connection, project: &str, objective: &str, kind: &str, description: &str, include_existing: bool) -> CmdResult<Work> {
     let objective = objective.trim();
     if objective.is_empty() { return Err("falta el objetivo de la sesión".into()); }
+    let project_id = crate::project_identity::authorized_id_for_path(conn, project)?;
     idle(conn, project)?;
     if current(conn, project)?.is_some_and(|w| w.state != "finished") {
         return Err("ya hay una sesión de trabajo abierta en este proyecto".into());
@@ -143,8 +144,8 @@ fn start(conn: &mut Connection, project: &str, objective: &str, kind: &str, desc
     } else if pr::value(repo, &["rev-parse", "--verify", "refs/heads/main"]).is_ok() { "refs/heads/main" } else { "HEAD" };
     let base_commit = if head.is_some() { Some(pr::value(repo, &["rev-parse", base])?) } else { None };
     let tx = conn.transaction().map_err(err)?;
-    tx.execute("INSERT INTO work_sessions(project,objective,branch,base_commit) VALUES(?1,?2,?3,?4)",
-        params![project,objective,branch,base_commit]).map_err(err)?;
+    tx.execute("INSERT INTO work_sessions(project,objective,branch,base_commit,project_id) VALUES(?1,?2,?3,?4,?5)",
+        params![project,objective,branch,base_commit,project_id]).map_err(err)?;
     let id = tx.last_insert_rowid();
     // Vincula chats todavía sin sesión de trabajo; conserva su historia al cerrar.
     tx.execute("INSERT INTO work_agents(session_id,work_id)
@@ -474,6 +475,8 @@ mod tests {
         pr::value(&repo, &["commit", "--allow-empty", "-qm", "base"]).unwrap();
         pr::value(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]).unwrap();
         let conn = db::open(&dir.join("app.db")).unwrap();
+        db::set_setting(&conn, "root", &dir.to_string_lossy()).unwrap();
+        crate::project_identity::register(&conn, &project).unwrap();
         (dir, project, conn)
     }
 
@@ -489,6 +492,24 @@ mod tests {
         std::fs::write(repo.join("feature.txt"), "resultado\n").unwrap();
         pr::value(repo, &["add", "feature.txt"]).unwrap();
         pr::value(repo, &["commit", "-qm", "feat: resultado compartido"]).unwrap();
+    }
+
+    #[test]
+    fn identity_preflight_fails_before_git_and_existing_start_persists_its_fk() {
+        let (dir,project,mut conn)=fixture();
+        let head=pr::value(Path::new(&project), &["rev-parse","HEAD"]).unwrap();
+        conn.execute("UPDATE projects SET project_id='corrupt' WHERE path=?1",[&project]).unwrap();
+        let error=start(&mut conn,&project,"Objetivo","feat","identidad",false).unwrap_err();
+        assert!(error.contains("identidad"),"{error}");
+        assert_eq!(pr::value(Path::new(&project), &["rev-parse","HEAD"]).unwrap(),head);
+        assert_eq!(pr::value(Path::new(&project), &["branch","--show-current"]).unwrap(),"main");
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM work_sessions",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        // Explicit fixture repair only; production never replaces a damaged ID.
+        let id=uuid::Uuid::new_v4().to_string();
+        conn.execute("UPDATE projects SET project_id=?2 WHERE path=?1",params![project,id]).unwrap();
+        let work=start(&mut conn,&project,"Objetivo","feat","identidad",false).unwrap();
+        assert_eq!(conn.query_row("SELECT project_id FROM work_sessions WHERE id=?1",[work.id],|r|r.get::<_,String>(0)).unwrap(),id);
+        drop(conn); std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

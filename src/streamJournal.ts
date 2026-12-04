@@ -1,29 +1,32 @@
 /**
- * Búfer compartido de eventos de sesión, fuera de cualquier interfaz montada.
- * Mientras una conversación está montada no guarda nada; al desmontarse
- * (cambio de interfaz) empieza a retener los eventos desde la última frontera
- * de contenido ya persistido (mensaje completo o fin de turno), y al volver a
- * montarse los devuelve para que el texto en curso no se pierda. Los permisos
- * van por su propio diario y no se guardan aquí.
+ * Fragmento de sesión aún sin confirmar en el historial, fuera de la vista.
+ * Retiene también los eventos recibidos con la conversación montada: el prefijo
+ * sigue siendo necesario si se desmonta a mitad de mensaje. Montar devuelve una
+ * copia sin consumirla; el mensaje completo o fin de turno libera el fragmento.
+ * No es un diario durable ni reemplaza el replay autoritativo del backend.
  */
 type Msg = { type?: string; [k: string]: unknown };
 const MAX = 4000;
-const detached = new Map<number, Msg[]>();
+const fragments = new Map<number, Msg[]>();
+const gaps = new Set<number>();
 
 const BOUNDARY = new Set(['assistant', 'result', 'turn_end', 'exit', 'paused', 'error']);
 const SKIP = new Set(['control_request', 'permission', 'rate_limit_event', 'model_catalog']);
 
 export const streamJournal = {
-  /** La conversación se desmontó: empieza a retener. */
-  detach(session: number) { if (!detached.has(session)) detached.set(session, []); },
-  /** La conversación se monta: devuelve lo retenido y deja de retener. */
-  attach(session: number): Msg[] { const list = detached.get(session) ?? []; detached.delete(session); return list; },
-  /** Registra un evento (solo si la sesión está desmontada). */
+  /** El diario ya escucha fuera de la vista; desmontar no descarta su prefijo. */
+  detach(_session: number) {},
+  /** Copia del fragmento abierto; se conserva para posteriores montajes. */
+  attach(session: number): Msg[] { return [...(fragments.get(session) ?? [])]; },
   record(session: number, msg: Msg) {
-    const list = detached.get(session); if (!list || !msg?.type || SKIP.has(msg.type)) return;
-    if (BOUNDARY.has(msg.type)) { list.length = 0; return; }   // lo completo ya está en el historial
-    list.push(msg); if (list.length > MAX) list.splice(0, list.length - MAX);
+    if (!msg?.type || SKIP.has(msg.type)) return;
+    if (BOUNDARY.has(msg.type)) { fragments.delete(session); gaps.delete(session); return; }
+    let list = fragments.get(session);
+    if (!list) fragments.set(session, (list = []));
+    list.push(msg);
+    if (list.length > MAX) { list.splice(0, list.length - MAX); gaps.add(session); }
   },
-  size(session: number) { return detached.get(session)?.length ?? 0; },
-  clear() { detached.clear(); },
+  hasGap(session: number) { return gaps.has(session); },
+  size(session: number) { return fragments.get(session)?.length ?? 0; },
+  clear() { fragments.clear(); gaps.clear(); },
 };

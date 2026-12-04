@@ -1016,8 +1016,14 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
             return Err(format!("No se pudo registrar el enrutamiento Jev: {error}"));
         }
     };
-    let inputs: Vec<_> = std::iter::once(json!({ "type": "text", "text": input, "text_elements": [] }))
-        .chain(message.codex_images()).collect();
+    let inputs: Vec<_> = if message.is_ordered() {
+        let prefix = message.context_prefix(&input);
+        message.codex_ordered_payload(prefix)?
+    } else {
+        std::iter::once(json!({ "type": "text", "text": input, "text_elements": [] }))
+            .chain(message.codex_images())
+            .collect()
+    };
     // Keep mutations behind app-server approval requests even in Full Control.
     // Filigranas resolves them through its policy; bypassing the CLI's gate
     // would also bypass the PM, publication and destructive-operation guards.
@@ -1062,11 +1068,14 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn coordinator_send(app: AppHandle, project: String, text: String, effort: Option<String>, session: Option<i64>,
     task: Option<i64>, attachments: Option<Vec<crate::attachments::Attachment>>,
+    blocks: Option<Vec<crate::attachments::MessageBlock>>,
 ) -> CmdResult<()> {
     let attachments = attachments.unwrap_or_default();
-    if text.trim().is_empty() && attachments.is_empty() {
+    let has_blocks = blocks.as_ref().is_some_and(|b| !b.is_empty());
+    if !has_blocks && text.trim().is_empty() && attachments.is_empty() {
         return Err("mensaje vacío".into());
     }
     // «auto» enruta con Jev en las tareas del PM; fuera de ellas usa el esfuerzo por defecto del modelo.
@@ -1078,7 +1087,11 @@ pub async fn coordinator_send(app: AppHandle, project: String, text: String, eff
         let state = app.state::<AppState>();
         let path = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let direct = direct_session(&state, &path, session)?;
-        let message = crate::attachments::Message::prepare(&app.path().app_data_dir().map_err(err)?, text, attachments)?;
+        let root = app.path().app_data_dir().map_err(err)?;
+        let message = match blocks.filter(|b| !b.is_empty()) {
+            Some(blocks) => crate::attachments::Message::prepare_blocks(&root, blocks)?,
+            None => crate::attachments::Message::prepare(&root, text, attachments)?,
+        };
         send_turn(&app, &path, direct.as_ref(), task, message, effort)
     })
     .await
@@ -1106,8 +1119,113 @@ pub async fn coordinator_interrupt(app: AppHandle, project: String, session: Opt
     .map_err(err)?
 }
 
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerReceipt {
+    pub turn_id: String,
+    pub status: &'static str,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PinModelResult {
+    pub model: Option<String>,
+    pub applied: &'static str,
+}
+
+fn steer_rpc(rpc: &Rpc, thread: &str, expected_turn: &str, text: &str) -> CmdResult<SteerReceipt> {
+    if text.trim().is_empty() {
+        return Err("mensaje de dirección vacío".into());
+    }
+    let res = rpc.request(
+        "turn/steer",
+        json!({
+            "threadId": thread,
+            "expectedTurnId": expected_turn,
+            "input": [{ "type": "text", "text": text, "text_elements": [] }],
+        }),
+        SHORT,
+    )?;
+    let turn_id = res["turnId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(expected_turn)
+        .to_string();
+    Ok(SteerReceipt { turn_id, status: "delivered_to_provider" })
+}
+
+pub fn steer(app: &AppHandle, thread: &str, text: &str) -> CmdResult<SteerReceipt> {
+    let state = app.state::<AppState>();
+    let turn = state
+        .codex
+        .shared
+        .lock()
+        .map_err(err)?
+        .turns
+        .get(thread)
+        .cloned()
+        .ok_or("no hay ningún turno en marcha para dirigir")?;
+    let rpc = state.codex.rpc(app)?;
+    steer_rpc(&rpc, thread, &turn, text)
+}
+
+/// Dirige un turno activo de Codex mediante `turn/steer` (Q-01).
+/// Nunca cancela ni reenvía silenciosamente si no hay turno en marcha.
 #[tauri::command]
-pub async fn codex_pin_model(app: AppHandle, project: String, session: Option<i64>, model: Option<String>) -> CmdResult<()> {
+pub async fn coordinator_steer(
+    app: AppHandle,
+    project: String,
+    session: Option<i64>,
+    text: String,
+) -> CmdResult<SteerReceipt> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let path = project_path(&*state.db.lock().map_err(err)?, &project)?;
+        let thread = match direct_session(&state, &path, session)? {
+            Some(s) => s.provider_session,
+            None => db::coordinator(&*state.db.lock().map_err(err)?, &path)
+                .map_err(err)?
+                .0
+                .ok_or("no hay conversación")?,
+        };
+        steer(&app, &thread, &text)
+    })
+    .await
+    .map_err(err)?
+}
+
+fn persist_pinned_model(
+    conn: &rusqlite::Connection,
+    path: &str,
+    session: Option<i64>,
+    model: Option<&str>,
+) -> CmdResult<PinModelResult> {
+    let busy = if let Some(session) = session {
+        let active = runs::session_active(conn, session).map_err(err)?;
+        db::update_session_option(conn, session, "model", model).map_err(err)?;
+        active
+    } else {
+        let active = if let Some(thread) = db::coordinator(conn, path).map_err(err)?.0 {
+            runs::active(conn, &thread)?.is_some()
+        } else {
+            false
+        };
+        db::set_setting(conn, &pm_model_key(path), model.unwrap_or_default()).map_err(err)?;
+        active
+    };
+    Ok(PinModelResult {
+        model: model.map(str::to_string),
+        applied: if busy { "pending_next_turn" } else { "immediate" },
+    })
+}
+
+#[tauri::command]
+pub async fn codex_pin_model(
+    app: AppHandle,
+    project: String,
+    session: Option<i64>,
+    model: Option<String>,
+) -> CmdResult<PinModelResult> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let path = project_path(&*state.db.lock().map_err(err)?, &project)?;
@@ -1122,20 +1240,10 @@ pub async fn codex_pin_model(app: AppHandle, project: String, session: Option<i6
             }
         }
         let conn = state.db.lock().map_err(err)?;
-        if let Some(session) = session {
-            if runs::session_active(&conn, session).map_err(err)? {
-                return Err("espera a que termine el turno".into());
-            }
-            db::update_session_option(&conn, session, "model", model.as_deref()).map_err(err)
-        } else {
-            if let Some(thread) = db::coordinator(&conn, &path).map_err(err)?.0 {
-                if runs::active(&conn, &thread)?.is_some() {
-                    return Err("espera a que termine el turno".into());
-                }
-            }
-            db::set_setting(&conn, &pm_model_key(&path), model.as_deref().unwrap_or_default()).map_err(err)
-        }
-    }).await.map_err(err)?
+        persist_pinned_model(&conn, &path, session, model.as_deref())
+    })
+    .await
+    .map_err(err)?
 }
 
 /// Responde a una petición de aprobación pendiente.
@@ -1405,5 +1513,151 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert!(text.to_lowercase().contains("hola"), "respuesta: {text:?}");
+    }
+
+    #[test]
+    fn steer_rpc_sends_exact_turn_steer_schema_and_reports_delivered_not_applied() {
+        let (rx, tx) = fake(|msg, w| {
+            assert_eq!(msg["method"], "turn/steer");
+            assert_eq!(msg["params"]["threadId"], "thread-1");
+            assert_eq!(msg["params"]["expectedTurnId"], "turn-9");
+            assert_eq!(msg["params"]["input"][0]["type"], "text");
+            assert_eq!(msg["params"]["input"][0]["text"], "prioriza las pruebas");
+            write(w, json!({ "id": msg["id"], "result": { "turnId": "turn-9" } }));
+        });
+        let rpc = Rpc::start(rx, tx, |_, _| {});
+        assert!(steer_rpc(&rpc, "thread-1", "turn-9", "   ").is_err());
+        let receipt = steer_rpc(&rpc, "thread-1", "turn-9", "prioriza las pruebas").unwrap();
+        assert_eq!(receipt, SteerReceipt { turn_id: "turn-9".into(), status: "delivered_to_provider" });
+    }
+
+    #[test]
+    fn pin_model_marks_immediate_when_idle_and_pending_next_turn_while_active() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let session = db::create_session(&conn, "/proj", "codex", "S1", &["S1"]).unwrap().id;
+        db::set_coordinator_thread(&conn, "/proj", Some("pm-thread-1"), 0).unwrap();
+
+        // En reposo: inmediato para sesión directa y PM.
+        let r1 = persist_pinned_model(&conn, "/proj", Some(session), Some("gpt-5")).unwrap();
+        assert_eq!(r1, PinModelResult { model: Some("gpt-5".into()), applied: "immediate" });
+        let r2 = persist_pinned_model(&conn, "/proj", None, Some("gpt-5-mini")).unwrap();
+        assert_eq!(r2, PinModelResult { model: Some("gpt-5-mini".into()), applied: "immediate" });
+
+        // Con turno activo: guarda preferencia para el próximo turno sin bloquear.
+        let tx = conn.unchecked_transaction().unwrap();
+        runs::begin(&tx, "/proj", &runs::session_scope(session), "codex", Some(session), None).unwrap();
+        runs::begin(&tx, "/proj", "pm-thread-1", "codex", None, None).unwrap();
+        tx.commit().unwrap();
+
+        let r3 = persist_pinned_model(&conn, "/proj", Some(session), Some("o3")).unwrap();
+        assert_eq!(r3, PinModelResult { model: Some("o3".into()), applied: "pending_next_turn" });
+        assert_eq!(db::session_options(&conn, session).unwrap().get("model").and_then(Value::as_str), Some("o3"));
+
+        let r4 = persist_pinned_model(&conn, "/proj", None, Some("o4-mini")).unwrap();
+        assert_eq!(r4, PinModelResult { model: Some("o4-mini".into()), applied: "pending_next_turn" });
+        assert_eq!(db::get_setting(&conn, &pm_model_key("/proj")).unwrap().as_deref(), Some("o4-mini"));
+    }
+
+    /// S8: Verifica el sandbox nativo de `codex app-server` mediante `command/exec`
+    /// SIN modelo, hilo, turno ni prompt. Solo prueba la frontera del ejecutor nativo
+    /// en un scratch desechable; no acredita PM completo, cambio de roles, quiescencia ni leases.
+    /// `cargo test -- --ignored --exact codex::tests::real_codex_sandbox_command_exec_enforces_readonly_and_workspace_write --nocapture`
+    #[test]
+    #[ignore = "requires local codex CLI app-server; runs no model, thread or prompt"]
+    fn real_codex_sandbox_command_exec_enforces_readonly_and_workspace_write() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        struct ChildGuard(Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let base = std::env::temp_dir().join(format!("filigranas-s8-codex-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("writable")).unwrap();
+        std::fs::create_dir_all(base.join("outside")).unwrap();
+        let scratch = Scratch(crate::paths::canonical(&base).unwrap());
+        let writable = scratch.0.join("writable");
+        let outside = scratch.0.join("outside");
+        let writable_str = crate::paths::to_string(&writable);
+
+        let mut child = ChildGuard(
+            crate::cli::command("codex")
+                .args(["app-server", "--listen", "stdio://", "-c", "mcp_servers={}"])
+                .current_dir(&writable)
+                .env("PATH", login_path().unwrap_or_default())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("no se pudo lanzar codex app-server"),
+        );
+        let rpc = Rpc::start(
+            child.0.stdout.take().unwrap(),
+            child.0.stdin.take().unwrap(),
+            |_, _| {},
+        );
+        rpc.request(
+            "initialize",
+            json!({
+                "clientInfo": { "name": "filigranas-s8-sandbox-probe", "title": null, "version": "0" },
+                "capabilities": null
+            }),
+            SHORT,
+        )
+        .expect("initialize falló");
+        rpc.notify("initialized").expect("initialized falló");
+
+        let exec_touch = |target: &std::path::Path, policy: Value| -> (i64, String) {
+            let res = rpc
+                .request(
+                    "command/exec",
+                    json!({
+                        "command": ["/usr/bin/touch", crate::paths::to_string(target)],
+                        "cwd": writable_str,
+                        "sandboxPolicy": policy,
+                        "timeoutMs": 15000,
+                    }),
+                    SHORT,
+                )
+                .expect("command/exec RPC falló");
+            let code = res["exitCode"].as_i64().expect("exitCode entero requerido");
+            let stderr = res["stderr"].as_str().unwrap_or("").to_string();
+            (code, stderr)
+        };
+
+        // 1. readOnly debe denegar escritura incluso dentro del scratch.
+        let ro_target = writable.join("denied-readonly.txt");
+        let (ro_code, ro_err) = exec_touch(
+            &ro_target,
+            json!({ "type": "readOnly", "networkAccess": false }),
+        );
+        assert_ne!(ro_code, 0, "readOnly permitió crear archivo; stderr={ro_err:?}");
+        assert!(!ro_target.exists(), "readOnly creó el archivo en disco");
+
+        // 2. workspaceWrite debe permitir escritura dentro del scratch autorizado.
+        let ww_policy = json!({
+            "type": "workspaceWrite",
+            "writableRoots": [writable_str],
+            "excludeSlashTmp": true,
+            "excludeTmpdirEnvVar": true,
+            "networkAccess": false
+        });
+        let ww_target = writable.join("allowed-workspace-write.txt");
+        let (ww_code, ww_err) = exec_touch(&ww_target, ww_policy.clone());
+        assert_eq!(ww_code, 0, "workspaceWrite denegó escritura en scratch; stderr={ww_err:?}");
+        assert!(ww_target.exists(), "workspaceWrite no creó el archivo en scratch");
+
+        // 3. workspaceWrite debe denegar escritura fuera del scratch autorizado.
+        let outside_target = outside.join("denied-outside.txt");
+        let (out_code, out_err) = exec_touch(&outside_target, ww_policy);
+        assert_ne!(out_code, 0, "workspaceWrite permitió escribir fuera del scratch; stderr={out_err:?}");
+        assert!(!outside_target.exists(), "workspaceWrite creó archivo fuera del scratch");
     }
 }

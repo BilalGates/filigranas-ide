@@ -1,0 +1,26 @@
+[
+  {
+    "path": "src/permissionJournal.ts",
+    "sha256": "1f562a9da4f8fd3dbbcbb6c32a9ae10be524d78e264ad3b49e4385d234bb520d",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: promesa compartida por canal, rechazo recuperable, retry acotado, no duplicación y diagnóstico por transición; orquestador probado"
+  },
+  {
+    "path": "src/main.ts",
+    "sha256": "deebcf5364e35abda318f8c91122464e2b407c03fbbc13aa399bd52e501c0aad",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: promesa compartida por canal, rechazo recuperable, retry acotado, no duplicación y diagnóstico por transición; orquestador probado"
+  },
+  {
+    "path": "tests/journalStartup.test.ts",
+    "sha256": "376f0eb3c0795f5a257045732006e82c01187c4ee5736a7a390e769ad85d1862",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: promesa compartida por canal, rechazo recuperable, retry acotado, no duplicación y diagnóstico por transición; orquestador probado"
+  },
+  {
+    "path": "docs/consolidacion/sesiones/SOL_RUNTIME.md",
+    "sha256": "eb0f5030be9964760ffa1e00202e50c7e323c5afb2720d4f53a7e45a62b718b9",
+    "source": "sesion/v13-sol-runtime",
+    "review": "coordinador: promesa compartida por canal, rechazo recuperable, retry acotado, no duplicación y diagnóstico por transición; orquestador probado"
+  }
+]

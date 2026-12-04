@@ -2,14 +2,77 @@ use std::path::Path;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-/// Abre (o crea) la base de datos local y aplica el esquema.
+/// Versión del contrato persistido. Una versión futura nunca se abre con este binario.
+const SCHEMA_VERSION: i64 = 2;
+
+fn schema_error(message: impl Into<String>) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
+}
+
+/// Copia SQLite coherente, incluidos datos que solo están en WAL. Nunca copia el
+/// archivo principal a pelo ni reemplaza una copia anterior. Contiene datos privados.
+fn backup_before_migration(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
+    let name = path.file_name().ok_or_else(|| schema_error("ruta de base inválida"))?;
+    let backup = path.with_file_name(format!("{}.pre-v{SCHEMA_VERSION}-{}.sqlite3", name.to_string_lossy(), uuid::Uuid::new_v4()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)] {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&backup).map_err(|e| schema_error(format!("no se pudo reservar copia de migración: {e}")))?;
+    let result = (|| {
+        conn.execute("VACUUM main INTO ?1", [backup.to_string_lossy().as_ref()])?;
+        file.sync_all().map_err(|e| schema_error(format!("no se pudo sincronizar copia: {e}")))?;
+        let copy = Connection::open_with_flags(&backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        check_integrity(&copy)?;
+        #[cfg(unix)]
+        std::fs::File::open(backup.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
+            .and_then(|dir| dir.sync_all()).map_err(|e| schema_error(format!("no se pudo sincronizar directorio de copia: {e}")))?;
+        Ok(())
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(&backup); }
+    result
+}
+
+fn check_integrity(conn: &Connection) -> rusqlite::Result<()> {
+    let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if integrity != "ok" { return Err(schema_error("integridad SQLite inválida; no se migró la base")); }
+    if conn.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(schema_error("referencias SQLite inválidas; no se migró la base"));
+    }
+    Ok(())
+}
+
+/// Abre el perfil bajo su lock exclusivo (lib.rs). Los esquemas anteriores se
+/// respaldan antes de escribir; todas las migraciones y su versión se confirman juntas.
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if !(0..=SCHEMA_VERSION).contains(&version) {
+        return Err(schema_error(format!("versión SQLite {version} no compatible (máximo {SCHEMA_VERSION})")));
+    }
+    if version < SCHEMA_VERSION {
+        check_integrity(&conn)?;
+        let existing: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')", [], |r| r.get(0))?;
+        if existing && path != Path::new(":memory:") { backup_before_migration(&conn, path)?; }
+    }
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
+    if version < SCHEMA_VERSION {
+        let tx = conn.unchecked_transaction()?;
+        if version == 0 { migrate_schema(&tx)?; }
+        if version < 2 { crate::project_identity::migrate(&tx)?; }
+        check_integrity(&tx)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        tx.commit()?;
+    }
+    crate::quota_policy::migrate(&conn)?;
+    Ok(conn)
+}
+
+fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA foreign_keys = ON;
-         PRAGMA secure_delete = ON;
-         CREATE TABLE IF NOT EXISTS settings (
+        "CREATE TABLE IF NOT EXISTS settings (
              key   TEXT PRIMARY KEY,
              value TEXT NOT NULL
          );
@@ -43,41 +106,55 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
              name         TEXT NOT NULL
          );",
     )?;
-    migrate(&conn)?;
-    crate::browser::migrate(&conn)?;
-    crate::tasks::migrate(&conn)?;
-    crate::acp::migrate(&conn)?;
-    crate::runs::migrate(&conn)?;
-    crate::work::migrate(&conn)?;
-    crate::chat::migrate(&conn)?;
-    crate::brain::migrate(&conn)?;
-    crate::brain_links::migrate(&conn)?;
-    crate::jev::migrate(&conn)?;
-    crate::health::migrate(&conn)?;
-    crate::autoapprove::migrate(&conn)?;
-    crate::design::migrate(&conn)?;
-    crate::skills::migrate(&conn)?;
-    crate::capabilities::migrate(&conn)?;
-    crate::github::migrate(&conn)?;
-    crate::delivery_auto::migrate(&conn)?;
-    crate::composer::migrate(&conn)?;
-    crate::quota_policy::migrate(&conn)?;
-    Ok(conn)
+    migrate(conn)?;
+    crate::browser::migrate(conn)?;
+    crate::tasks::migrate(conn)?;
+    crate::acp::migrate(conn)?;
+    crate::runs::migrate(conn)?;
+    crate::work::migrate(conn)?;
+    crate::chat::migrate(conn)?;
+    crate::brain::migrate(conn)?;
+    crate::brain_links::migrate(conn)?;
+    crate::jev::migrate(conn)?;
+    crate::health::migrate(conn)?;
+    crate::autoapprove::migrate(conn)?;
+    crate::design::migrate(conn)?;
+    crate::skills::migrate(conn)?;
+    crate::capabilities::migrate(conn)?;
+    crate::github::migrate(conn)?;
+    crate::delivery_auto::migrate(conn)?;
+    crate::composer::migrate(conn)?;
+    crate::quota_policy::migrate(conn)?;
+    Ok(())
+}
+
+/// Savepoint anidable: los módulos también se migran de forma independiente en
+/// fixtures históricos. Un error revierte el paso y deja la transacción exterior viva.
+pub(crate) fn schema_step<T>(conn: &Connection, step: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    conn.execute_batch("SAVEPOINT filigranas_schema_step")?;
+    match step() {
+        Ok(value) => { conn.execute_batch("RELEASE filigranas_schema_step")?; Ok(value) }
+        Err(error) => {
+            conn.execute_batch("ROLLBACK TO filigranas_schema_step; RELEASE filigranas_schema_step")?;
+            Err(error)
+        }
+    }
 }
 
 /// Internal schema declarations only; names and types must be static constants.
 pub(crate) fn add_columns(conn: &Connection, table: &str, columns: &[(&str, &str)]) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    for (column, definition) in columns {
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
-            [table, column], |row| row.get(0),
-        )?;
-        if !exists {
-            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"))?;
+    schema_step(conn, || {
+        for (column, definition) in columns {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
+                [table, column], |row| row.get(0),
+            )?;
+            if !exists {
+                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"))?;
+            }
         }
-    }
-    tx.commit()
+        Ok(())
+    })
 }
 
 /// Cambios aditivos sobre bases ya creadas: solo añaden columnas que falten.
@@ -127,6 +204,26 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Canonical UUIDv4 identities use the RFC4122 variant across host/resource boundaries.
+pub(crate) fn valid_identity_uuid(value: &str) -> bool {
+    uuid::Uuid::parse_str(value).is_ok_and(|id| id.get_version_num() == 4
+        && id.get_variant() == uuid::Variant::RFC4122 && id.to_string() == value)
+}
+
+/// Identidad del host de ejecución en este perfil. No depende de proyecto,
+/// ruta, hostname ni cliente; no es una credencial ni abre acceso remoto.
+/// Una identidad dañada exige recuperación explícita: nunca se rota en silencio.
+pub(crate) fn host_id(conn: &Connection) -> rusqlite::Result<String> {
+    const KEY: &str = "runtime.host-id";
+    conn.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO NOTHING",
+        params![KEY, uuid::Uuid::new_v4().to_string()])?;
+    let id = get_setting(conn, KEY)?.ok_or_else(|| schema_error("falta identidad del host"))?;
+    if !valid_identity_uuid(&id) {
+        return Err(schema_error("identidad del host inválida; no se reemplazó"));
+    }
+    Ok(id)
+}
+
 /// Hilo guardado y perfil del coordinador de un proyecto.
 pub fn coordinator(conn: &Connection, path: &str) -> rusqlite::Result<(Option<String>, String)> {
     conn.query_row("SELECT coordinator_thread, coordinator_profile FROM projects WHERE path = ?1", [path], |r| {
@@ -138,6 +235,7 @@ pub fn coordinator(conn: &Connection, path: &str) -> rusqlite::Result<(Option<St
 
 /// Guarda el hilo del coordinador y la versión de herramientas con que se creó.
 pub fn set_coordinator_thread(conn: &Connection, path: &str, thread: Option<&str>, tools: i64) -> rusqlite::Result<()> {
+    crate::project_identity::register(conn, path)?;
     conn.execute(
         "INSERT INTO projects (path, coordinator_thread, coordinator_tools, coordinator_profile) VALUES (?1, ?2, ?3, 'pm')
          ON CONFLICT(path) DO UPDATE SET coordinator_thread = excluded.coordinator_thread,
@@ -605,5 +703,163 @@ mod tests {
         assert!(sessions_in(&conn, &[]).unwrap().is_empty());
         assert!(pm_claude_sessions_in(&conn, &[]).unwrap().is_empty());
         assert!(pm_codex_projects_in(&conn, &[]).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("filigranas-schema-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn db(&self) -> PathBuf { self.0.join("profile.db") }
+        fn backups(&self) -> Vec<PathBuf> {
+            std::fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().path())
+                .filter(|p| p.file_name().unwrap().to_string_lossy().contains(".pre-v")).collect()
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+    fn version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn fresh_and_reopened_profile_is_versioned_without_redundant_backup() {
+        let f = Fixture::new();
+        let conn = open(&f.db()).unwrap();
+        assert_eq!(version(&conn), SCHEMA_VERSION);
+        set_setting(&conn, "draft", "texto\ncon saltos").unwrap();
+        drop(conn);
+        let conn = open(&f.db()).unwrap();
+        assert_eq!(get_setting(&conn, "draft").unwrap().as_deref(), Some("texto\ncon saltos"));
+        assert!(f.backups().is_empty());
+        check_integrity(&conn).unwrap();
+    }
+
+    #[test]
+    fn legacy_wal_backup_can_be_restored_and_migrated_without_losing_committed_data() {
+        let f = Fixture::new();
+        let old = Connection::open(f.db()).unwrap();
+        old.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+            CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO settings VALUES('checkpoint','en WAL');").unwrap();
+        // Mantener la conexión abierta garantiza que VACUUM debe leer también WAL.
+        let conn = open(&f.db()).unwrap();
+        assert_eq!(get_setting(&conn, "checkpoint").unwrap().as_deref(), Some("en WAL"));
+        let backups = f.backups();
+        assert_eq!(backups.len(), 1);
+        let backup = Connection::open(&backups[0]).unwrap();
+        assert_eq!(version(&backup), 0);
+        assert_eq!(get_setting(&backup, "checkpoint").unwrap().as_deref(), Some("en WAL"));
+        assert!(!backup.prepare("SELECT 1 FROM sqlite_master WHERE name='sessions'").unwrap().exists([]).unwrap());
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&backups[0]).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let restored = f.0.join("restored.db");
+        drop(backup);
+        std::fs::copy(&backups[0], &restored).unwrap();
+        let restored = open(&restored).unwrap();
+        assert_eq!(version(&restored), SCHEMA_VERSION);
+        assert_eq!(get_setting(&restored, "checkpoint").unwrap().as_deref(), Some("en WAL"));
+        drop(old);
+    }
+
+    #[test]
+    fn failure_late_in_migration_rolls_back_all_modules_and_preserves_backup() {
+        let f = Fixture::new();
+        let old = Connection::open(f.db()).unwrap();
+        // Impide la migración de Brain después de haber migrado sesiones, tareas y runs.
+        old.execute_batch("CREATE TABLE brain_entries(id INTEGER PRIMARY KEY, sentinel TEXT);
+            INSERT INTO brain_entries VALUES(7,'conservar');").unwrap();
+        assert!(open(&f.db()).is_err());
+        assert_eq!(version(&old), 0);
+        assert_eq!(old.query_row("SELECT count(*) FROM sqlite_master WHERE type='table'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(old.query_row("SELECT sentinel FROM brain_entries WHERE id=7", [], |r| r.get::<_, String>(0)).unwrap(), "conservar");
+        assert_eq!(f.backups().len(), 1);
+        check_integrity(&old).unwrap();
+    }
+
+    #[test]
+    fn future_version_is_rejected_without_writing_or_creating_backup() {
+        let f = Fixture::new();
+        let old = Connection::open(f.db()).unwrap();
+        old.execute_batch("PRAGMA user_version=999; CREATE TABLE future(data TEXT);").unwrap();
+        drop(old);
+        let before = std::fs::read(f.db()).unwrap();
+        assert!(open(&f.db()).unwrap_err().to_string().contains("999"));
+        assert_eq!(std::fs::read(f.db()).unwrap(), before);
+        assert!(f.backups().is_empty());
+    }
+
+    #[test]
+    fn invalid_foreign_keys_are_rejected_without_migrating_or_deleting_data() {
+        let f = Fixture::new();
+        let old = Connection::open(f.db()).unwrap();
+        old.execute_batch("PRAGMA foreign_keys=OFF; CREATE TABLE parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE child(id INTEGER REFERENCES parent(id)); INSERT INTO child VALUES(42);").unwrap();
+        assert!(open(&f.db()).unwrap_err().to_string().contains("referencias"));
+        assert_eq!(version(&old), 0);
+        assert_eq!(old.query_row("SELECT id FROM child", [], |r| r.get::<_, i64>(0)).unwrap(), 42);
+        assert!(f.backups().is_empty());
+    }
+
+    #[test]
+    fn nested_column_failure_rolls_back_step_and_keeps_outer_transaction_usable() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE sample(id INTEGER);").unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        assert!(add_columns(&tx, "sample", &[("valid", "TEXT"), ("broken", "TEXT CHECK(")]).is_err());
+        assert!(!conn.prepare("SELECT 1 FROM pragma_table_info('sample') WHERE name='valid'").unwrap().exists([]).unwrap());
+        add_columns(&tx, "sample", &[("recovered", "TEXT")]).unwrap();
+        tx.commit().unwrap();
+        assert!(conn.prepare("SELECT 1 FROM pragma_table_info('sample') WHERE name='recovered'").unwrap().exists([]).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    #[test]
+    fn identity_survives_reopen_and_project_changes_but_is_distinct_per_profile() {
+        let dir = std::env::temp_dir().join(format!("filigranas-host-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("profile.db");
+        let conn = open(&file).unwrap();
+        let id = host_id(&conn).unwrap();
+        set_setting(&conn, "root", "/another/root").unwrap();
+        set_coordinator_thread(&conn, "/project", Some("native-thread"), 1).unwrap();
+        assert_eq!(host_id(&conn).unwrap(), id);
+        drop(conn);
+        let conn = open(&file).unwrap();
+        assert_eq!(host_id(&conn).unwrap(), id);
+        let other = open(Path::new(":memory:")).unwrap();
+        assert_ne!(host_id(&other).unwrap(), id);
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_identity_fails_without_rotating_or_touching_conversations() {
+        let conn = open(Path::new(":memory:")).unwrap();
+        set_setting(&conn, "runtime.host-id", "corrupt").unwrap();
+        let session = create_session(&conn, "/p", "claude", "native", &["Ana"]).unwrap();
+        assert!(host_id(&conn).is_err());
+        assert_eq!(get_setting(&conn, "runtime.host-id").unwrap().as_deref(), Some("corrupt"));
+        assert_eq!(super::session(&conn, session.id).unwrap().unwrap().provider_session, "native");
+        let non_rfc = "00000000-0000-4000-c000-000000000000";
+        set_setting(&conn, "runtime.host-id", non_rfc).unwrap();
+        assert!(host_id(&conn).is_err());
+        assert_eq!(get_setting(&conn, "runtime.host-id").unwrap().as_deref(), Some(non_rfc));
+        assert_eq!(super::session(&conn, session.id).unwrap().unwrap().provider_session, "native");
     }
 }

@@ -8,6 +8,30 @@ export type Project = { name: string; path: string; folder?: string | null; grou
 export type Workspace = { root: string | null; groups: Group[]; projects: Project[] };
 export type Entry = { name: string; path: string; dir: boolean };
 
+export type QaSession = {
+  id: number;
+  project: string;
+  workspaceId: string;
+  pageKey: string;
+  leaseHolder: 'none' | 'agent' | 'user';
+  status: 'idle' | 'running' | 'paused' | 'user_control' | 'stopped';
+  allowlist: string[];
+  updatedAt: number;
+};
+export const qaPolicy = {
+  openSession: (project: string, workspaceId: string, pageKey: string, allowlist: string[]) =>
+    invoke<QaSession>('qa_session_open', { project, workspaceId, pageKey, allowlist }),
+  control: (id: number, action: 'take_control' | 'pause' | 'resume' | 'stop') =>
+    invoke<QaSession>('qa_session_control', { id, action }),
+  authorizeAction: (check: {
+    sessionId: number;
+    url: string;
+    mutating: boolean;
+    mutatingAuthorized: boolean;
+    touchesAuthOrCaptcha: boolean;
+  }) => invoke<string>('qa_authorize_action', { check }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

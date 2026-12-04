@@ -257,6 +257,10 @@ mockIPC(
       }
       case 'get_workspace':
         return workspace();
+      case 'qa_session_open':
+      case 'qa_session_control':
+      case 'qa_authorize_action':
+        throw new Error('qa_policy_not_persisted_in_simulation');
       case 'system_metrics':
         return { cpuPercent: 18.4, ramUsedBytes: 11.4 * 1024 ** 3, ramTotalBytes: 16 * 1024 ** 3, ramPercent: 71.2 };
       case 'home_summary':

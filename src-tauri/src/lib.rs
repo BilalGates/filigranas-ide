@@ -41,6 +41,7 @@ mod paths;
 mod post_merge;
 mod pr;
 mod pty;
+mod qa_policy;
 mod rpc;
 mod runs;
 mod services;
@@ -316,6 +317,9 @@ pub fn run() {
             browser::browser_bookmark,
             browser::browser_bookmark_remove,
             browser::browser_history_clear,
+            qa_policy::qa_session_open,
+            qa_policy::qa_session_control,
+            qa_policy::qa_authorize_action,
             files::list_dir,
             files::read_text,
             files::write_text,

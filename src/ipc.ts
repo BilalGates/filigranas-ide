@@ -263,15 +263,19 @@ export type Opened = {
 export type CoordinatorEvent = { method: string; params: any; requestId: unknown | null };
 export type Decision = 'accept' | 'acceptForSession' | 'decline' | 'cancel';
 
+export type SteerReceipt = { turnId: string; status: 'delivered_to_provider' };
+export type PinModelResult = { model: string | null; applied: 'immediate' | 'pending_next_turn' };
+
 export const coordinator = {
   open: (project: string, session: number | null = null) => invoke<Opened>('coordinator_open', { project, session }),
   send: (project: string, text: string, effort: string | null, session: number | null, task: number | null, attachments: ChatAttachment[]) => invoke<void>('coordinator_send', { project, text, effort, session, task, attachments }),
+  steer: (project: string, session: number | null, text: string) => invoke<SteerReceipt>('coordinator_steer', { project, session, text }),
   interrupt: (project: string, session: number | null) => invoke<void>('coordinator_interrupt', { project, session }),
   respond: (requestId: unknown, decision: Decision) => invoke<void>('coordinator_respond', { requestId, decision }),
   /** Aprobaciones del PM de Codex sin contestar en un hilo (fuente autoritativa del núcleo). */
   pendingApprovals: (thread: string) => invoke<{ requestId: unknown; method: string; params: any }[]>('coordinator_pending_approvals', { thread }),
   rateLimits: () => invoke<RateLimits>('codex_rate_limits'),
-  pinModel: (project: string, session: number | null, model: string | null) => invoke<void>('codex_pin_model', { project, session, model }),
+  pinModel: (project: string, session: number | null, model: string | null) => invoke<PinModelResult>('codex_pin_model', { project, session, model }),
 };
 
 // Sesiones de agentes ejecutores (Claude Code en este tramo). Los mensajes

@@ -338,6 +338,7 @@ pub fn run() {
             pty::pty_busy,
             codex::coordinator_open,
             codex::coordinator_send,
+            codex::coordinator_steer,
             codex::coordinator_interrupt,
             codex::coordinator_respond,
             codex::coordinator_pending_approvals,

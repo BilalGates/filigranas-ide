@@ -218,6 +218,142 @@ pub async fn sandbox_diagnostics() -> CmdResult<SandboxDiagnostics> {
         .map_err(err)
 }
 
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxExecOutput {
+    pub runtime_id: String,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+fn run_sbx(sbx_bin: &str, args: &[String]) -> CmdResult<(i32, String, String)> {
+    let out = crate::cli::command(sbx_bin)
+        .args(args)
+        .output()
+        .map_err(|e| format!("sbx_spawn_failed: {e}"))?;
+    let code = out.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    Ok((code, stdout, stderr))
+}
+
+/// Crea y arranca una microVM real vía CLI `sbx` (sin fallback a Docker Engine).
+/// Solo marca `status = 'running'` si el proceso `sbx` confirma éxito (`exit 0`).
+pub fn create_live_sandbox(
+    conn: &Connection,
+    sbx_bin: &str,
+    diag: &SandboxDiagnostics,
+    host_id: &str,
+    project: &str,
+    workspace_id: &str,
+    mounts: &[String],
+) -> CmdResult<SandboxEnvironment> {
+    let env = register_sandbox(conn, diag, host_id, project, workspace_id, mounts)?;
+    let mut args = vec![
+        "create".to_string(),
+        "--name".to_string(),
+        env.runtime_id.clone(),
+        "--workdir".to_string(),
+        project.to_string(),
+    ];
+    for m in mounts {
+        args.push("--mount".to_string());
+        args.push(m.clone());
+    }
+    match run_sbx(sbx_bin, &args) {
+        Ok((0, _, _)) => {
+            conn.execute(
+                "UPDATE sandbox_environments SET status = 'running', updated_at = unixepoch() WHERE runtime_id = ?1",
+                [&env.runtime_id],
+            )
+            .map_err(err)?;
+            Ok(SandboxEnvironment {
+                status: "running".into(),
+                ..env
+            })
+        }
+        Ok((code, _, stderr)) => {
+            let _ = conn.execute(
+                "UPDATE sandbox_environments SET status = 'failed', updated_at = unixepoch() WHERE runtime_id = ?1",
+                [&env.runtime_id],
+            );
+            Err(format!("sbx_create_failed (exit {code}): {}", stderr.trim()))
+        }
+        Err(e) => {
+            let _ = conn.execute(
+                "UPDATE sandbox_environments SET status = 'failed', updated_at = unixepoch() WHERE runtime_id = ?1",
+                [&env.runtime_id],
+            );
+            Err(e)
+        }
+    }
+}
+
+/// Ejecuta un comando dentro de un sandbox `running` vía `sbx exec`.
+#[allow(dead_code)]
+pub fn exec_in_sandbox(
+    conn: &Connection,
+    sbx_bin: &str,
+    runtime_id: &str,
+    command: &[String],
+) -> CmdResult<SandboxExecOutput> {
+    if command.is_empty() {
+        return Err("comando vacío para sbx exec".into());
+    }
+    let status: String = conn
+        .query_row(
+            "SELECT status FROM sandbox_environments WHERE runtime_id = ?1",
+            [runtime_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "sandbox no encontrado".to_string())?;
+    if status != "running" {
+        return Err(format!("sandbox_not_running: estado actual '{status}'"));
+    }
+    let mut args = vec!["exec".to_string(), runtime_id.to_string(), "--".to_string()];
+    args.extend(command.iter().cloned());
+    let (exit_code, stdout, stderr) = run_sbx(sbx_bin, &args)?;
+    Ok(SandboxExecOutput {
+        runtime_id: runtime_id.to_string(),
+        exit_code,
+        stdout,
+        stderr,
+    })
+}
+
+/// Detiene un sandbox real vía `sbx stop` y persiste `stopped`.
+#[allow(dead_code)]
+pub fn stop_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdResult<()> {
+    let args = vec!["stop".to_string(), runtime_id.to_string()];
+    let (code, _, stderr) = run_sbx(sbx_bin, &args)?;
+    if code != 0 {
+        return Err(format!("sbx_stop_failed (exit {code}): {}", stderr.trim()));
+    }
+    conn.execute(
+        "UPDATE sandbox_environments SET status = 'stopped', updated_at = unixepoch() WHERE runtime_id = ?1",
+        [runtime_id],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+/// Elimina un sandbox real vía `sbx rm` y persiste `removed`.
+#[allow(dead_code)]
+pub fn remove_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdResult<()> {
+    let args = vec!["rm".to_string(), runtime_id.to_string()];
+    let (code, _, stderr) = run_sbx(sbx_bin, &args)?;
+    if code != 0 {
+        return Err(format!("sbx_rm_failed (exit {code}): {}", stderr.trim()));
+    }
+    conn.execute(
+        "UPDATE sandbox_environments SET status = 'removed', updated_at = unixepoch() WHERE runtime_id = ?1",
+        [runtime_id],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdResult<SandboxEnvironment> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -229,7 +365,7 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
             .map_err(err)?
             .unwrap_or_else(|| "local-uninitialized".into());
         let mounts = input.mounts.unwrap_or_default();
-        register_sandbox(&conn, &diag, &host_id, &project, &input.workspace_id, &mounts)
+        create_live_sandbox(&conn, "sbx", &diag, &host_id, &project, &input.workspace_id, &mounts)
     })
     .await
     .map_err(err)?
@@ -298,5 +434,54 @@ mod tests {
         assert_eq!(env.backend, "sbx");
         assert_eq!(env.status, "created");
         assert_eq!(list_sandboxes(&conn, Some("/repo/a")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn live_sbx_lifecycle_executes_real_subprocess_and_transitions_state() {
+        let dir = std::env::temp_dir().join(format!("filigranas-sbx-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        let fake_sbx = {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.join("fake-sbx");
+            std::fs::write(&p, "#!/bin/sh\necho \"sbx:$*\"\nexit 0\n").unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        #[cfg(windows)]
+        let fake_sbx = {
+            let p = dir.join("fake-sbx.cmd");
+            std::fs::write(&p, "@echo off\r\necho sbx:%*\r\nexit /b 0\r\n").unwrap();
+            p
+        };
+        let bin = fake_sbx.to_string_lossy().into_owned();
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        let diag = evaluate_diagnostics(Some("sbx 0.9.1".into()), true);
+
+        let env = create_live_sandbox(
+            &conn,
+            &bin,
+            &diag,
+            "host-1",
+            "/repo/a",
+            "ws-1",
+            &["/repo/a/src".into()],
+        )
+        .unwrap();
+        assert_eq!(env.status, "running");
+
+        let out = exec_in_sandbox(&conn, &bin, &env.runtime_id, &["echo".into(), "ok".into()]).unwrap();
+        assert_eq!(out.exit_code, 0);
+        assert!(out.stdout.contains("exec"), "stdout={}", out.stdout);
+
+        stop_sandbox(&conn, &bin, &env.runtime_id).unwrap();
+        assert!(exec_in_sandbox(&conn, &bin, &env.runtime_id, &["echo".into()]).is_err());
+
+        remove_sandbox(&conn, &bin, &env.runtime_id).unwrap();
+        let listed = list_sandboxes(&conn, Some("/repo/a")).unwrap();
+        assert_eq!(listed[0].status, "removed");
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

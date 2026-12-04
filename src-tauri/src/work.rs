@@ -242,15 +242,20 @@ fn resolve_git_common_dir(dir: &Path) -> CmdResult<String> {
     Ok(crate::paths::to_string(&canon))
 }
 
-/// Registra un workspace/objetivo adicional aislado en su propio `checkout` (WS-01).
-/// Valida pertenencia real del worktree al repositorio `project`, rama activa y revisión HEAD.
-pub fn create_isolated(
-    conn: &Connection,
+struct ValidatedIsolatedCheckout {
+    objective: String,
+    branch: String,
+    canonical: String,
+    base_commit: String,
+}
+
+/// Valida pertenencia real del worktree Git, rama activa y revisión HEAD sin retener bloqueos SQLite.
+fn validate_isolated_checkout(
     project: &str,
     objective: &str,
     branch: &str,
     checkout: &str,
-) -> CmdResult<Work> {
+) -> CmdResult<ValidatedIsolatedCheckout> {
     let objective = objective.trim();
     let branch = branch.trim();
     if objective.is_empty() {
@@ -282,11 +287,20 @@ pub fn create_isolated(
     }
     let base_commit = pr::value(checkout_path, &["rev-parse", "--verify", "HEAD"])
         .map_err(|_| "work_checkout_head_unavailable: el worktree no tiene un commit HEAD válido".to_string())?;
+    Ok(ValidatedIsolatedCheckout {
+        objective: objective.to_string(),
+        branch: branch.to_string(),
+        canonical,
+        base_commit,
+    })
+}
+
+fn insert_isolated_work(conn: &Connection, project: &str, v: &ValidatedIsolatedCheckout) -> CmdResult<Work> {
     let project_id = crate::project_identity::authorized_id_for_path(conn, project)?;
     let inserted = conn.execute(
         "INSERT INTO work_sessions(project, objective, branch, base_commit, state, project_id, checkout)
          VALUES(?1, ?2, ?3, ?4, 'active', ?5, ?6)",
-        params![project, objective, branch, base_commit, project_id, canonical],
+        params![project, v.objective, v.branch, v.base_commit, project_id, v.canonical],
     );
     match inserted {
         Ok(1) => {}
@@ -312,9 +326,43 @@ pub fn create_isolated(
     Ok(work)
 }
 
+/// Registra un workspace/objetivo adicional aislado en su propio `checkout` (WS-01).
+/// Valida pertenencia real del worktree al repositorio `project`, rama activa y revisión HEAD.
+#[cfg(test)]
+pub fn create_isolated(
+    conn: &Connection,
+    project: &str,
+    objective: &str,
+    branch: &str,
+    checkout: &str,
+) -> CmdResult<Work> {
+    let validated = validate_isolated_checkout(project, objective, branch, checkout)?;
+    insert_isolated_work(conn, project, &validated)
+}
+
+/// Comprueba que no existan ejecuciones activas sobre el checkout principal del proyecto,
+/// permitiendo que worktrees aislados con su propia `work_session` sigan ejecutándose en paralelo.
 pub fn idle(conn: &Connection, project: &str) -> CmdResult<()> {
-    let busy: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE project=?1 AND ended_ms IS NULL)",
-        [project], |r| r.get(0)).map_err(err)?;
+    let busy: bool = conn
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM task_runs r
+                LEFT JOIN sessions s ON s.id = r.session_id
+                WHERE r.project = ?1
+                  AND r.ended_ms IS NULL
+                  AND NOT (
+                      s.worktree IS NOT NULL
+                      AND s.worktree != ?1
+                      AND EXISTS (
+                          SELECT 1 FROM work_sessions w
+                          WHERE w.project = ?1 AND w.state != 'finished' AND w.checkout = s.worktree
+                      )
+                  )
+            )",
+            [project],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
     if busy { return Err("espera a que terminen los agentes y el coordinador".into()); }
     Ok(())
 }
@@ -657,20 +705,31 @@ pub fn work_list_active(state: State<AppState>, project: String) -> CmdResult<Ve
 }
 
 #[tauri::command]
-pub fn work_create_isolated(
+pub async fn work_create_isolated(
     app: AppHandle,
-    state: State<AppState>,
     project: String,
     objective: String,
     branch: String,
     checkout: String,
 ) -> CmdResult<Work> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = crate::workspace::project_path(&conn, &project)?;
-    let work = create_isolated(&conn, &project, &objective, &branch, &checkout)?;
-    drop(conn);
-    changed(&app, &project);
-    Ok(work)
+    tauri::async_runtime::spawn_blocking(move || {
+        let project = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            crate::workspace::project_path(&conn, &project)?
+        };
+        // Validar Git (common-dir, rama, HEAD) fuera del lock de SQLite.
+        let validated = validate_isolated_checkout(&project, &objective, &branch, &checkout)?;
+        let work = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            insert_isolated_work(&conn, &project, &validated)?
+        };
+        changed(&app, &project);
+        Ok(work)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

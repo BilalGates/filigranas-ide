@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 /**
  * Impide que una ejecución antigua sobrescriba `channel-<canal>/latest.json`
@@ -44,7 +45,7 @@ export function compareSemver(aRaw, bRaw) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , nextVersion, currentManifestPath] = process.argv;
   if (!nextVersion || !currentManifestPath) {
     console.error('Uso: node scripts/release/check-monotonic.mjs <next-version> <current-latest.json>');

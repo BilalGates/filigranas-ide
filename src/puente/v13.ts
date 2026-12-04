@@ -5,17 +5,26 @@
 import {
   adapterCapabilities,
   automation,
+  cloudflare,
+  contextEconomy,
   coordinator,
+  crossReview,
+  dokploy,
   flowQueue,
   flowRuntime,
+  handoffTx,
   inbox,
   quotaPolicy,
+  remotePairing,
   sandboxes,
+  type ContextCompaction,
+  type CrossReview,
   type GlobalAutomationStatus,
   type InboxItem,
   type MessageBlock,
   type QueuedItem,
   type QuotaPolicy,
+  type RemoteDevice,
   type SandboxDiagnostics,
 } from '../ipc';
 import { groupChatByTurns, type RawChatEntry } from '../chatTurnCards';
@@ -423,6 +432,283 @@ function abrirResumenTurnos() {
   openModal('Tarjetas de turno (UI-01)', body);
 }
 
+async function abrirRevisionCruzada() {
+  const ruta = rutaDe(S.project);
+  if (!ruta) {
+    toast('Abre un proyecto para gestionar revisiones cruzadas.');
+    return;
+  }
+  let reviews: CrossReview[] = [];
+  try {
+    reviews = await crossReview.list(ruta, null);
+  } catch (err) {
+    toast(`No se pudo cargar la revisión cruzada: ${String(err)}`);
+  }
+
+  const renderReviews = (list: CrossReview[]) =>
+    list.length
+      ? list
+          .map(
+            (r) => `
+        <div data-review-item="${r.id}" style="border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;padding:10px 12px;display:grid;gap:4px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <strong style="font-size:12.5px;">#${r.id} · ${esc(r.reviewerEngine)} · <span class="mono">${esc(r.headSha.slice(0, 12))}</span></strong>
+            <span data-review-status="${r.id}" style="font-size:11px;color:var(--t2);">${esc(r.status)}</span>
+          </div>
+          <div style="font-size:12px;color:var(--t2);">${esc(r.summary)}</div>
+        </div>`,
+          )
+          .join('')
+      : '<p style="margin:0;color:var(--t2);font-size:12.5px;">Sin revisiones cruzadas registradas en este proyecto.</p>';
+
+  openModal(
+    'Revisión cruzada sobre SHA fijo (OR-02 / GH-01)',
+    `<form data-v13-review-form style="display:grid;gap:8px;">
+       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+         <input name="headSha" type="text" placeholder="HEAD SHA (ej. abc1234)" required style="padding:7px 9px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
+         <select name="engine" aria-label="Motor revisor" style="padding:7px 9px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
+           <option value="claude">claude</option>
+           <option value="codex">codex</option>
+           <option value="agy">agy</option>
+         </select>
+       </div>
+       <input name="summary" type="text" placeholder="Resumen del hallazgo o veredicto…" required style="padding:7px 9px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
+       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+         <button type="submit" class="btn sm primary">Registrar revisión en SHA</button>
+         <button type="button" class="btn sm ghost" data-v13-invalidate-head>Invalidar revisiones obsoletas</button>
+       </div>
+     </form>
+     <div data-v13-review-list style="display:grid;gap:8px;">${renderReviews(reviews)}</div>`,
+    (root) => {
+      const form = root.querySelector<HTMLFormElement>('[data-v13-review-form]');
+      const listEl = root.querySelector<HTMLElement>('[data-v13-review-list]');
+      const reload = async () => {
+        reviews = await crossReview.list(ruta, null);
+        if (listEl) listEl.innerHTML = renderReviews(reviews);
+      };
+      form?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(form);
+        const headSha = String(fd.get('headSha') ?? '').trim();
+        const reviewerEngine = String(fd.get('engine') ?? 'claude');
+        const summary = String(fd.get('summary') ?? '').trim();
+        if (!headSha || !summary) return;
+        try {
+          await crossReview.create({ project: ruta, headSha, reviewerEngine, status: 'open', summary });
+          form.reset();
+          await reload();
+          toast('Revisión cruzada registrada');
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      root.querySelector('[data-v13-invalidate-head]')?.addEventListener('click', async () => {
+        const input = form?.querySelector<HTMLInputElement>('input[name="headSha"]');
+        const sha = input?.value.trim() || 'new-head-sha';
+        try {
+          const count = await crossReview.invalidateHead(ruta, sha);
+          await reload();
+          toast(`Revisiones marcadas como stale: ${count}`);
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+    },
+  );
+}
+
+async function abrirEconomiaContexto() {
+  const ruta = rutaDe(S.project);
+  if (!ruta) {
+    toast('Abre un proyecto para inspeccionar economía de contexto y relevos.');
+    return;
+  }
+  let compactions: ContextCompaction[] = [];
+  try {
+    compactions = await contextEconomy.list(ruta, null);
+  } catch (err) {
+    toast(String(err));
+  }
+
+  const renderCompactions = (list: ContextCompaction[]) =>
+    list.length
+      ? list
+          .map(
+            (c) => `
+        <div data-compaction-item="${c.id}" style="border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;padding:8px 10px;font-size:12px;">
+          <strong>v${c.version} · ${esc(c.scope)}</strong> · reducción <b>${c.reductionPercent.toFixed(1)}%</b> (${c.originalChars} → ${c.compactedChars} chars)
+          <div style="color:var(--t2);margin-top:4px;">${esc(c.criteriaPreserved)}</div>
+        </div>`,
+          )
+          .join('')
+      : '<p style="margin:0;color:var(--t2);font-size:12px;">Aún no hay compactaciones versionadas en este proyecto.</p>';
+
+  openModal(
+    'Economía de contexto y relevo transaccional (TK-01..02, AU-02)',
+    `<div style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
+       <strong style="font-size:13px;">Compactación versionada (TK-01..02)</strong>
+       <button type="button" class="btn sm primary" data-v13-run-compact>Compactar historial del proyecto</button>
+       <div data-v13-compactions style="display:grid;gap:6px;">${renderCompactions(compactions)}</div>
+     </div>
+     <form data-v13-handoff-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
+       <strong style="font-size:13px;">Solicitar relevo transaccional (AU-02 / MD-02)</strong>
+       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+         <select name="from" aria-label="Origen" style="padding:6px 8px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
+           <option value="codex">codex</option>
+           <option value="claude">claude</option>
+         </select>
+         <select name="to" aria-label="Destino" style="padding:6px 8px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
+           <option value="claude">claude</option>
+           <option value="codex">codex</option>
+         </select>
+       </div>
+       <button type="submit" class="btn sm ghost">Crear transacción de relevo</button>
+       <div data-v13-handoff-out style="font-size:12px;color:var(--t2);"></div>
+     </form>`,
+    (root) => {
+      const listEl = root.querySelector<HTMLElement>('[data-v13-compactions]');
+      root.querySelector('[data-v13-run-compact]')?.addEventListener('click', async () => {
+        try {
+          await contextEconomy.compact(
+            ruta,
+            S.session || 'general',
+            [
+              { role: 'user', text: 'Analiza el historial largo de compilación y conserva criterios de aceptación.', isToolLog: false },
+              { role: 'tool', text: 'LOG '.repeat(120), isToolLog: true },
+              { role: 'assistant', text: 'Resumen verificado listo para el siguiente turno.', isToolLog: false },
+            ],
+            'Preservar criterios de aceptación y no omitir errores',
+            1,
+          );
+          compactions = await contextEconomy.list(ruta, null);
+          if (listEl) listEl.innerHTML = renderCompactions(compactions);
+          toast('Compactación versionada guardada');
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      const hf = root.querySelector<HTMLFormElement>('[data-v13-handoff-form]');
+      const out = root.querySelector<HTMLElement>('[data-v13-handoff-out]');
+      hf?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const fd = new FormData(hf);
+        try {
+          const tx = await handoffTx.request({
+            project: ruta,
+            logicalThread: S.session || 'main',
+            fromProvider: String(fd.get('from') ?? 'codex'),
+            toProvider: String(fd.get('to') ?? 'claude'),
+            checkout: ruta,
+            ceilings: ['ask', 'auto'],
+          });
+          if (out) out.textContent = `Relevo #${tx.id} · estado: ${tx.state} · techo efectivo: ${tx.permissionCeiling}`;
+          toast(`Relevo #${tx.id} creado (${tx.permissionCeiling})`);
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+    },
+  );
+}
+
+async function abrirPanelIntegraciones() {
+  const ruta = rutaDe(S.project) ?? '';
+  let devices: RemoteDevice[] = [];
+  try {
+    devices = await remotePairing.listDevices();
+  } catch (err) {
+    toast(String(err));
+  }
+
+  openModal(
+    'Integraciones v1.3: Remote, Dokploy y Cloudflare (RM-02, DP-01, CF-01)',
+    `<div style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
+       <strong style="font-size:13px;">Emparejamiento remoto (RM-02..03)</strong>
+       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+         <button type="button" class="btn sm primary" data-v13-remote-invite>Generar invitación de un uso (5 min)</button>
+         <span style="font-size:12px;color:var(--t2);">Dispositivos emparejados: <b>${devices.length}</b></span>
+       </div>
+       <div data-v13-remote-out style="font-size:12px;color:var(--t2);"></div>
+     </div>
+     <form data-v13-dokploy-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
+       <strong style="font-size:13px;">Vínculo Dokploy (DP-01..04 · gate explícito en producción)</strong>
+       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+         <input name="appId" type="text" placeholder="App ID Dokploy" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
+         <select name="env" aria-label="Entorno" style="padding:6px 8px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
+           <option value="staging">staging</option>
+           <option value="production">production</option>
+         </select>
+       </div>
+       <input name="url" type="url" placeholder="https://dokploy.ejemplo.internal" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
+       <button type="submit" class="btn sm ghost" ${ruta ? '' : 'disabled'}>Guardar vínculo Dokploy</button>
+       <div data-v13-dokploy-out style="font-size:12px;color:var(--t2);"></div>
+     </form>
+     <form data-v13-cf-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
+       <strong style="font-size:13px;">Cloudflare DNS (CF-01..04 · solo A/AAAA/CNAME, escritor único)</strong>
+       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+         <input name="zoneName" type="text" placeholder="ejemplo.com" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
+         <select name="writer" aria-label="Escritor DNS" style="padding:6px 8px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
+           <option value="cloudflare_direct">cloudflare_direct</option>
+           <option value="dokploy_delegated">dokploy_delegated</option>
+         </select>
+       </div>
+       <button type="submit" class="btn sm ghost" ${ruta ? '' : 'disabled'}>Guardar zona Cloudflare</button>
+       <div data-v13-cf-out style="font-size:12px;color:var(--t2);"></div>
+     </form>`,
+    (root) => {
+      const remOut = root.querySelector<HTMLElement>('[data-v13-remote-out]');
+      root.querySelector('[data-v13-remote-invite]')?.addEventListener('click', async () => {
+        try {
+          const inv = await remotePairing.createInvite();
+          if (remOut) remOut.textContent = `Código: ${inv.code} · Fingerprint: ${inv.hostFingerprint.slice(0, 16)}`;
+          toast('Invitación remota generada');
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      const dk = root.querySelector<HTMLFormElement>('[data-v13-dokploy-form]');
+      const dkOut = root.querySelector<HTMLElement>('[data-v13-dokploy-out]');
+      dk?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        if (!ruta) return;
+        const fd = new FormData(dk);
+        try {
+          const link = await dokploy.saveLink({
+            project: ruta,
+            environment: String(fd.get('env') ?? 'staging') as 'staging' | 'production',
+            appId: String(fd.get('appId') ?? '').trim(),
+            endpointUrl: String(fd.get('url') ?? '').trim(),
+          });
+          if (dkOut) dkOut.textContent = `Vínculo #${link.id} guardado (${link.environment} · ${link.appId})`;
+          toast('Vínculo Dokploy guardado');
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      const cf = root.querySelector<HTMLFormElement>('[data-v13-cf-form]');
+      const cfOut = root.querySelector<HTMLElement>('[data-v13-cf-out]');
+      cf?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        if (!ruta) return;
+        const fd = new FormData(cf);
+        const zoneName = String(fd.get('zoneName') ?? '').trim();
+        try {
+          const z = await cloudflare.saveZone({
+            zoneId: `zone-${zoneName}`,
+            project: ruta,
+            zoneName,
+            dnsWriter: String(fd.get('writer') ?? 'cloudflare_direct') as 'cloudflare_direct' | 'dokploy_delegated',
+          });
+          if (cfOut) cfOut.textContent = `Zona ${z.zoneName} guardada (escritor: ${z.dnsWriter} · TLS: ${z.tlsMode})`;
+          toast('Zona Cloudflare guardada');
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+    },
+  );
+}
+
 export function montarV13() {
   ACT.abrirBandejaIdeas = () => {
     void abrirBandejaIdeas();
@@ -432,6 +718,15 @@ export function montarV13() {
   };
   ACT.abrirColaTurnos = () => {
     void abrirColaTurnos();
+  };
+  ACT.abrirRevisionCruzada = () => {
+    void abrirRevisionCruzada();
+  };
+  ACT.abrirEconomiaContexto = () => {
+    void abrirEconomiaContexto();
+  };
+  ACT.abrirPanelIntegraciones = () => {
+    void abrirPanelIntegraciones();
   };
   ACT.resumenTurnos = () => {
     abrirResumenTurnos();

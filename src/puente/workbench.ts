@@ -405,25 +405,36 @@ export function montarWorkbench() {
     const chips = [...(S.chipsBy[sid] ?? [])];
     const { text: texto, attachments: adjuntos } = conReferencias(escrito, chips);
     if (!texto && !adjuntos.length) return;
-    if (typeof window !== 'undefined' && typeof (window as any).__v13CheckVision === 'function' && adjuntos.length > 0) {
-      const engine = String(s.engine ?? s.provider ?? 'codex');
-      const check = await (window as any).__v13CheckVision(engine, texto, adjuntos).catch(() => ({ ok: true }));
-      if (check && !check.ok) {
-        S.sendErr[sid] = true;
-        toast(check.message || 'El adaptador actual no admite imágenes.');
-        render();
-        return;
-      }
-    }
+    // Reserva antes del primer await: Intro/clic no pueden validar y enviar
+    // dos veces el mismo borrador mientras se consultan las capacidades.
     enviando.add(sid);
-    S.drafts[sid] = ''; S.chipsBy[sid] = []; S.sugg[sid] = null; S.improve[sid] = null; S.sendErr[sid] = false;
-    S.scroll['thread-' + sid] = 1e9; (S.tail = S.tail || {})[sid] = true;
-    EGG.sends[sid] = (EGG.sends[sid] || 0) + 1;
-    if (EGG.sends[sid] === 10) setTimeout(() => toast('Décima pasada en esta sesión · el tejido ya se sostiene solo'), 700);
-    // El compositor se vacía ya: el texto enviado no puede volver a enviarse.
-    render();
     const original = sid;
+    let retirado = false;
     try {
+      if (typeof window !== 'undefined' && typeof (window as any).__v13CheckVision === 'function' && adjuntos.length > 0) {
+        const engine = String(s.engine ?? s.provider ?? 'codex');
+        const model = s.model;
+        const check = await (window as any).__v13CheckVision(engine, texto, adjuntos);
+        // Durante la consulta se puede editar el borrador o cambiar de modelo.
+        // Ese contenido nuevo requiere su propia validación y no debe borrarse.
+        const actuales = S.chipsBy[sid] ?? [];
+        if (S.sessions[sid] !== s || String(S.drafts[sid] ?? '').trim() !== escrito
+          || actuales.length !== chips.length || actuales.some((c: any, i: number) => c !== chips[i])
+          || String(s.engine ?? s.provider ?? 'codex') !== engine || s.model !== model) return;
+        if (check && !check.ok) {
+          S.sendErr[sid] = true;
+          toast(check.message || 'El adaptador actual no admite imágenes.');
+          render();
+          return;
+        }
+      }
+      S.drafts[sid] = ''; S.chipsBy[sid] = []; S.sugg[sid] = null; S.improve[sid] = null; S.sendErr[sid] = false;
+      retirado = true;
+      S.scroll['thread-' + sid] = 1e9; (S.tail = S.tail || {})[sid] = true;
+      EGG.sends[sid] = (EGG.sends[sid] || 0) + 1;
+      if (EGG.sends[sid] === 10) setTimeout(() => toast('Décima pasada en esta sesión · el tejido ya se sostiene solo'), 700);
+      // El compositor se vacía ya: el texto enviado no puede volver a enviarse.
+      render();
       if (sid.startsWith('n')) {
         const borrador = sid;
         const nueva = await crearReal(borrador);
@@ -438,8 +449,10 @@ export function montarWorkbench() {
       await envio;
       if (c.e.error) throw new Error(c.e.error);
     } catch (err) {
-      S.drafts[sid] = [escrito, S.drafts[sid]].filter(Boolean).join('\n\n');
-      S.chipsBy[sid] = [...chips, ...(S.chipsBy[sid] ?? [])];
+      if (retirado) {
+        S.drafts[sid] = [escrito, S.drafts[sid]].filter(Boolean).join('\n\n');
+        S.chipsBy[sid] = [...chips, ...(S.chipsBy[sid] ?? [])];
+      }
       S.sendErr[sid] = true; toast(`No se pudo enviar: ${err}`); render();
     } finally {
       enviando.delete(original);

@@ -327,6 +327,33 @@ pub fn evaluate_attempt(
     Ok(AttemptDecision::Allowed { next_attempt: count + 1 })
 }
 
+/// Reserva atómica en el ledger global de automatizaciones (`AU-04..05`, `CI-02`).
+/// Aplica kill-switch global, revocaciones y tope duro de 3 reparaciones por PR sin rearmar por `headSha`.
+pub fn reserve_pr_autofix(
+    conn: &mut Connection,
+    dir: &str,
+    pr_number: u64,
+    head_sha: &str,
+    sig: &str,
+    mode: &str,
+) -> CmdResult<crate::automation::AutomationAction> {
+    crate::automation::reserve_action(
+        conn,
+        crate::automation::ReserveRequest {
+            project: dir.to_string(),
+            incident_key: format!("pr-{pr_number}"),
+            objective: Some(format!("PR #{pr_number} CI")),
+            policy: Some(mode.to_string()),
+            kind: "repair".into(),
+            provider: "github".into(),
+            target_key: format!("pr-{pr_number}:{dir}"),
+            head_sha: Some(head_sha.to_string()),
+            intent_json: serde_json::json!({ "pr": pr_number, "signature": sig }).to_string(),
+        },
+        dir,
+    )
+}
+
 #[tauri::command]
 pub async fn delivery_auto_status(app: AppHandle, project: String) -> CmdResult<AutomationStatus> {
     crate::background_read(app, move |state| {
@@ -423,8 +450,8 @@ pub async fn delivery_request_autofix(
             return Err(PM_BLOCKED_REASON.into());
         }
         let state = app.state::<AppState>();
-        let (dir, policy, next_attempt, sig, pm_claude_id) = {
-            let conn = state.db.lock().map_err(err)?;
+        let (dir, policy, next_attempt, sig, pm_claude_id, auto_action_id) = {
+            let mut conn = state.db.lock().map_err(err)?;
             let dir = project_path(&conn, &project)?;
             let policy = load_policy(&conn, &dir)?;
             if policy.mode == "manual" {
@@ -441,8 +468,9 @@ pub async fn delivery_request_autofix(
                 }
                 AttemptDecision::Allowed { next_attempt } => next_attempt,
             };
+            let reserved = reserve_pr_autofix(&mut conn, &dir, pr_number, &head_sha, &sig, &policy.mode)?;
             let pm_claude_id = crate::chat::pm_id(&conn, &dir).map_err(err)?;
-            (dir, policy, next_attempt, sig, pm_claude_id)
+            (dir, policy, next_attempt, sig, pm_claude_id, reserved.id)
         };
 
         // Recoge información real de la PR para validar SHA fresco y sanitizar evidencias.
@@ -459,6 +487,9 @@ pub async fn delivery_request_autofix(
                         let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
                         let live_head = v["headRefOid"].as_str().unwrap_or(&head_sha).to_string();
                         if !head_sha.is_empty() && !live_head.is_empty() && live_head != head_sha {
+                            if let Ok(conn) = state.db.lock() {
+                                let _ = crate::automation::reconcile_action(&conn, auto_action_id, "cancelled", Some("head_sha_changed"));
+                            }
                             return Err(format!(
                                 "el SHA de la PR #{pr_number} cambió ({} → {}): recarga antes de delegar para evitar corregir sobre un estado obsoleto",
                                 &head_sha[..head_sha.len().min(7)],
@@ -529,6 +560,7 @@ pub async fn delivery_request_autofix(
 
         if let Err(e) = dispatch {
             if let Ok(conn) = state.db.lock() {
+                let _ = crate::automation::reconcile_action(&conn, auto_action_id, "failed", Some(&e));
                 let _ = conn.execute(
                     "UPDATE pr_autofix_attempts SET status = 'failed', summary = ?2, updated_at = unixepoch() WHERE id = ?1",
                     params![attempt_id, format!("No se pudo enviar al PM: {e}")],
@@ -536,6 +568,9 @@ pub async fn delivery_request_autofix(
             }
             let _ = app.emit("project-changed", ());
             return Err(format!("no se pudo iniciar el turno del Project Manager: {e}"));
+        }
+        if let Ok(conn) = state.db.lock() {
+            let _ = crate::automation::reconcile_action(&conn, auto_action_id, "running", Some("dispatched_to_pm"));
         }
 
         let _ = app.emit("project-changed", ());
@@ -646,5 +681,22 @@ mod tests {
         assert!(brief.contains("NO edites archivos ni ejecutes comandos directamente"));
         assert!(brief.contains("MISMA rama y PR #42"));
         assert!(brief.contains("UNTRUSTED_GITHUB_DATA"));
+    }
+
+    #[test]
+    fn ci_autofix_respects_global_kill_switch_and_hard_3_repair_cap_across_shas() {
+        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        crate::automation::set_global_paused(&conn, true).unwrap();
+        let paused = reserve_pr_autofix(&mut conn, "/p", 88, "sha1111", "sig1", "auto").unwrap_err();
+        assert!(paused.starts_with("automation_global_paused:"), "{paused}");
+
+        crate::automation::set_global_paused(&conn, false).unwrap();
+        for sha in ["sha1111", "sha2222", "sha3333"] {
+            let act = reserve_pr_autofix(&mut conn, "/p", 88, sha, "sig", "auto").unwrap();
+            crate::automation::reconcile_action(&conn, act.id, "failed", Some("ci red")).unwrap();
+        }
+        // El 4º intento con nuevo SHA queda bloqueado por presupuesto del incidente PR #88.
+        let capped = reserve_pr_autofix(&mut conn, "/p", 88, "sha4444", "sig", "auto").unwrap_err();
+        assert!(capped.starts_with("automation_budget_exhausted:"), "{capped}");
     }
 }

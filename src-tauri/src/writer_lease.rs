@@ -64,21 +64,16 @@ fn canonical_checkout(path: &Path) -> CmdResult<String> {
     Ok(crate::paths::to_string(&canonical))
 }
 
-/// Adquiere de forma atómica (`IMMEDIATE`) el lease de escritor único para
-/// `(host_id, checkout)`. Distingue conflicto de PK/UNIQUE (`checkout_writer_busy`)
-/// de violación de clave foránea (`checkout_writer_invalid_run`).
-#[allow(dead_code)]
-pub fn acquire(
-    conn: &mut Connection,
+/// Versión transaccional de `acquire`: permite adquirir el lease dentro de la
+/// misma transacción que crea el `task_run` (`runs::begin_prepared`).
+pub(crate) fn acquire_in_tx(
+    tx: &rusqlite::Transaction<'_>,
     checkout_path: &Path,
     run_id: i64,
     session_id: Option<i64>,
 ) -> CmdResult<WriterLease> {
     let checkout = canonical_checkout(checkout_path)?;
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(crate::err)?;
-    let host_id = db::host_id(&tx).map_err(crate::err)?;
+    let host_id = db::host_id(tx).map_err(crate::err)?;
     let inserted = tx.execute(
         "INSERT INTO checkout_writer_leases(host_id, checkout, run_id, session_id, generation, uncertain)
          VALUES(?1, ?2, ?3, ?4, 1, 0)",
@@ -99,16 +94,54 @@ pub fn acquire(
         Err(err) => return Err(crate::err(err)),
         other => return Err(format!("unexpected_writer_lease_insert: {other:?}")),
     }
-    let lease = tx
-        .query_row(
-            "SELECT host_id, checkout, run_id, session_id, generation, uncertain, acquired_at, updated_at
-             FROM checkout_writer_leases WHERE host_id = ?1 AND checkout = ?2",
-            params![host_id, checkout],
-            read_lease,
-        )
+    tx.query_row(
+        "SELECT host_id, checkout, run_id, session_id, generation, uncertain, acquired_at, updated_at
+         FROM checkout_writer_leases WHERE host_id = ?1 AND checkout = ?2",
+        params![host_id, checkout],
+        read_lease,
+    )
+    .map_err(crate::err)
+}
+
+/// Adquiere de forma atómica (`IMMEDIATE`) el lease de escritor único para
+/// `(host_id, checkout)`. Distingue conflicto de PK/UNIQUE (`checkout_writer_busy`)
+/// de violación de clave foránea (`checkout_writer_invalid_run`).
+#[allow(dead_code)]
+pub fn acquire(
+    conn: &mut Connection,
+    checkout_path: &Path,
+    run_id: i64,
+    session_id: Option<i64>,
+) -> CmdResult<WriterLease> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(crate::err)?;
+    let lease = acquire_in_tx(&tx, checkout_path, run_id, session_id)?;
     tx.commit().map_err(crate::err)?;
     Ok(lease)
+}
+
+/// Libera un lease normal (`uncertain = 0`) cuando el `task_run` asociado
+/// ya registró fin en `runs::finish`. Los leases `uncertain = 1` se retienen
+/// de forma conservadora hasta reconciliación explícita.
+pub(crate) fn release_for_run(conn: &Connection, run_id: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "DELETE FROM checkout_writer_leases
+         WHERE run_id = ?1 AND uncertain = 0
+           AND EXISTS(SELECT 1 FROM task_runs WHERE id = ?1 AND ended_ms IS NOT NULL)",
+        [run_id],
+    )
+}
+
+/// En arranque tras cierre abrupto (`runs::recovery`), marca cualquier lease
+/// superviviente como `uncertain = 1` e incrementa su `generation` (fencing)
+/// sin liberar el checkout silenciosamente.
+pub(crate) fn mark_all_uncertain_on_recovery(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<usize> {
+    tx.execute(
+        "UPDATE checkout_writer_leases
+         SET uncertain = 1, generation = generation + 1, updated_at = unixepoch()",
+        [],
+    )
 }
 
 /// Marca el lease como `uncertain` y, opcionalmente, incrementa `generation`
@@ -438,6 +471,27 @@ mod tests {
         )
         .unwrap());
         assert!(acquire(&mut conn, &f.checkout_a, r2, None).is_ok());
+        drop(conn);
+    }
+
+    #[test]
+    fn runs_finish_releases_normal_lease_and_recovery_marks_uncertain() {
+        let f = Fixture::new();
+        let mut conn = f.conn();
+        let proj = crate::paths::to_string(&f.checkout_a);
+        let r1 = f.new_run(&mut conn, &proj, "s1");
+        let r2 = f.new_run(&mut conn, &proj, "s2");
+
+        acquire(&mut conn, &f.checkout_a, r1, None).unwrap();
+        runs::finish(&conn, r1, "completed").unwrap();
+        assert!(list(&conn, None).unwrap().is_empty());
+
+        let l2 = acquire(&mut conn, &f.checkout_a, r2, None).unwrap();
+        runs::recovery(&conn).unwrap();
+        let after = list(&conn, Some(&l2.host_id)).unwrap();
+        assert_eq!(after.len(), 1);
+        assert!(after[0].uncertain);
+        assert_eq!(after[0].generation, l2.generation + 1);
         drop(conn);
     }
 }

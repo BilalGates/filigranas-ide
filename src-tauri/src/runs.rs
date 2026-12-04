@@ -232,7 +232,10 @@ pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()
     tx.commit()?;
     // La evidencia de las capacidades se fija al terminar, con lo que dejó esta
     // ejecución, y no cuando alguien abra el panel (F08, D03).
-    if ended { let _ = crate::capabilities::usage_for_runs(conn, &[run]); }
+    if ended {
+        let _ = crate::capabilities::usage_for_runs(conn, &[run]);
+        let _ = crate::writer_lease::release_for_run(conn, run);
+    }
     Ok(())
 }
 
@@ -240,6 +243,7 @@ pub fn recovery(conn: &Connection) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
     tx.execute("UPDATE task_runs SET ended_ms=?1,outcome='interrupted',waiting_permissions=0 WHERE ended_ms IS NULL AND outcome!='queued'", [now()])?;
     tx.execute("UPDATE tasks SET status='ready',updated_at=unixepoch() WHERE status IN ('running','waiting_approval')", [])?;
+    crate::writer_lease::mark_all_uncertain_on_recovery(&tx)?;
     tx.commit()
 }
 

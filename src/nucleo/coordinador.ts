@@ -4,7 +4,7 @@ import { attachmentEcho } from '../chatAttachments';
 // Workbench pinte las dos igual; los datos llegan por `coordinator_*` y el
 // evento `coordinator` (protocolo de Codex app-server).
 import { listen } from '@tauri-apps/api/event';
-import { chats, coordinator, type ChatAttachment, type CItem, type CoordinatorEvent, type Decision, type Opened } from '../ipc';
+import { chats, coordinator, type ChatAttachment, type MessageBlock, type CItem, type CoordinatorEvent, type Decision, type Opened } from '../ipc';
 import { coordinatorJournal } from '../permissionJournal';
 import { isTerminalResponseError } from '../permissionResponse';
 import { localMessageId, withoutMessage } from '../localMessages';
@@ -138,18 +138,14 @@ export class Coordinador {
 
   desmontar() { this.vivo = false; this.apagar.forEach((f) => f()); }
 
-  async enviarConBloques(texto: string, esfuerzo: string | null, tarea: number | null, adjuntos: ChatAttachment[] = [], blocks: import('../ipc').MessageBlock[] | null = null) {
-    return this.enviar(texto, esfuerzo, tarea, adjuntos, blocks);
-  }
-
-  async enviar(texto: string, esfuerzo: string | null, tarea: number | null, adjuntos: ChatAttachment[] = [], blocks?: import('../ipc').MessageBlock[] | null) {
+  async enviar(texto: string, esfuerzo: string | null, tarea: number | null, adjuntos: ChatAttachment[] = [], blocks?: MessageBlock[]) {
     const id = localMessageId();
     this.hora(id);
     this.e.envios[id] = 'sending';
     this.e.items = [...this.e.items, { id, type: 'userMessage', content: [{ type: 'text', text: attachmentEcho(texto, adjuntos) }] }];
     this.e.error = null; this.cambio();
     try {
-      await coordinator.send(this.proyecto, texto, esfuerzo === 'max' ? 'high' : esfuerzo, this.sesion, tarea, adjuntos, blocks ?? null);
+      await coordinator.send(this.proyecto, texto, esfuerzo === 'max' ? 'high' : esfuerzo, this.sesion, tarea, adjuntos, blocks);
       delete this.e.envios[id];
     } catch (err) {
       this.e.envios[id] = 'failed'; this.e.error = String(err);

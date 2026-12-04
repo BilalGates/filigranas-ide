@@ -1,0 +1,88 @@
+{
+  "date": "2026-12-04",
+  "base": "4b68535c7f468516bfe07af2380ff292356d2a54",
+  "branch": "sesion/ci-publicacion",
+  "delivery": "pre-publication validation; workflow activation requires PR integration",
+  "checks": {
+    "frozen_install": true,
+    "build": true,
+    "typescript": {
+      "passed": 135,
+      "failed": 0
+    },
+    "rust": {
+      "passed": 384,
+      "failed": 0,
+      "ignored": 21
+    },
+    "clippy_all_targets_deny_warnings": true,
+    "python_probe": {
+      "passed": 14,
+      "failed": 0
+    },
+    "actionlint": "1.7.12 passed",
+    "pnpm_audit": "No known vulnerabilities found",
+    "rustsec_audit": {
+      "version": "0.23.0",
+      "exit": 0,
+      "informational_warnings": [
+        "RUSTSEC-2026-0543 chrono unmaintained",
+        "RUSTSEC-2024-0370 proc-macro-error unmaintained",
+        "RUSTSEC-2024-0429 glib unsound",
+        "pin-project-lite 0.2.17 yanked"
+      ]
+    },
+    "live_channel_guard": [
+      "current HEAD with higher version allowed (read-only)",
+      "lower version blocked",
+      "older source blocked even with higher version"
+    ]
+  },
+  "browser": {
+    "backend": "simulated; real bridge; ordered-message IPC intercepted",
+    "passed": [
+      "v13_ui_browser.py",
+      "v13_chat_queue_browser.py",
+      "v13_e2_e4_panels_browser.py",
+      "workspace_selection_browser.py",
+      "ordered_message_transport_browser.py"
+    ]
+  },
+  "remote_operations": {
+    "cancelled_runs": [
+      47419927188,
+      47419063307,
+      47419021570,
+      47418983546,
+      47418892355,
+      47418859112,
+      47418827233,
+      47410706867,
+      47410665002,
+      47423377634,
+      47423333369,
+      47423292646,
+      47423256455
+    ],
+    "publication_started": false,
+    "drafts_before_cancellation": 0,
+    "credentials_changed": false,
+    "releases_published": false
+  },
+  "release_audit": {
+    "tag": "v0.2.34-dev.0",
+    "asset_hashes_verified": 10,
+    "updater_signatures_verified": 3,
+    "macos_plist_versions_verified": 2,
+    "channel_matches": true,
+    "empty_latest_release": "Filigranas_0.2.35-dev.0",
+    "windows_pe_version_verified": "0.2.34-dev.0"
+  },
+  "limitations": [
+    "Remote workflows not yet deployed",
+    "No new release or installation",
+    "No native multimodal provider turn",
+    "No global V1.3 acceptance gate certified"
+  ],
+  "initial_base": "490700db923b1bb91750bdac87617a562a5fea00"
+}

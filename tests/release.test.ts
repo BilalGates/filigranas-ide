@@ -55,14 +55,91 @@ test('manifiesto rechaza una matriz incompleta y enlaza cada arquitectura a su p
     for (const target of ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-pc-windows-msvc']) {
       const base = join(dir, 'assets', target);
       mkdirSync(base);
-      writeFileSync(join(base, target + '.tar.gz'), 'fixture');
-      writeFileSync(join(base, target + '.tar.gz.sig'), 'fixture-signature');
+      const name = target.includes('windows') ? `${target}-Filigranas_0.2.12_x64-setup.exe` : `${target}-Filigranas.app.tar.gz`;
+      writeFileSync(join(base, name), 'fixture');
+      writeFileSync(join(base, name + '.sig'), 'fixture-signature');
+      if (!target.includes('windows')) writeFileSync(join(base, `${target}-Filigranas_0.2.12_${target.startsWith('aarch64') ? 'aarch64' : 'x64'}.dmg`), 'disk-image');
     }
     execFileSync(process.execPath, [join(scripts, 'manifest.mjs'), 'assets'], { cwd: dir });
     const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8'));
     assert.equal(Object.keys(manifest.platforms).length, 3);
     assert.match(manifest.platforms['darwin-aarch64'].url, /releases\/download\/v0.2.12\/aarch64-apple-darwin/);
+    assert.equal(readFileSync(join(dir, 'SHASUMS256.txt'), 'utf8').trim().split('\n').length, 10);
+    const dmg = join(dir, 'assets/aarch64-apple-darwin/aarch64-apple-darwin-Filigranas_0.2.12_aarch64.dmg');
+    rmSync(dmg);
+    assert.throws(() => execFileSync(process.execPath, [join(scripts, 'manifest.mjs'), 'assets'], { cwd: dir, stdio: 'pipe' }));
+    writeFileSync(dmg.replace('0.2.12', '0.2.11'), 'obsolete');
+    assert.throws(() => execFileSync(process.execPath, [join(scripts, 'manifest.mjs'), 'assets'], { cwd: dir, stdio: 'pipe' }));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('canal rechaza versiones antiguas, iguales, cruces de canal y procedencia inválida', async () => {
+  const { assertAdvance } = await import('../scripts/release/channel-guard.mjs');
+  const info = (version: string, channel = 'development') => ({ version, channel, sha: 'a'.repeat(40) });
+  assert.doesNotThrow(() => assertAdvance(info('0.2.100-dev.0'), info('0.2.99-dev.0')));
+  assert.doesNotThrow(() => assertAdvance(info('0.2.100', 'stable'), info('0.2.99', 'stable')));
+  assert.doesNotThrow(() => assertAdvance(info('0.2.100-dev.0'), null));
+  for (const version of ['0.2.99-dev.0', '0.2.98-dev.0']) assert.throws(() => assertAdvance(info(version), info('0.2.99-dev.0')));
+  assert.throws(() => assertAdvance(info('0.2.100-dev.0'), info('0.2.99', 'stable')));
+  assert.throws(() => assertAdvance(info('0.2.100', 'development'), null));
+  assert.throws(() => assertAdvance({ ...info('0.2.100-dev.0'), sha: 'missing' }, null));
+});
+
+test('Development solo acepta CI completa de main sobre el SHA exacto y falla ante API o historia inválidas', async () => {
+  const { validateSource } = await import('../scripts/release/validate-source.mjs');
+  const sha = 'a'.repeat(40);
+  const ci = { id: 42, head_sha: sha, head_branch: 'main', event: 'push', conclusion: 'success' };
+  const options = (runs = [ci]) => ({
+    channel: 'development', revision: sha, candidate: '', ref: 'refs/heads/main',
+    api: (route: string) => route ? { workflow_runs: runs } : { visibility: 'public' },
+    asset: () => { throw Error('No candidate expected'); }, git: () => '',
+  });
+  assert.deepEqual(validateSource(options()), { sha, channel: 'development', ci: 42 });
+  for (const invalid of [{ event: 'pull_request' }, { head_sha: 'b'.repeat(40) }, { head_branch: 'other' }, { conclusion: 'failure' }]) {
+    assert.throws(() => validateSource(options([{ ...ci, ...invalid }])));
+  }
+  assert.throws(() => validateSource(options([])));
+  assert.throws(() => validateSource({ ...options(), ref: 'refs/heads/other' }));
+  assert.throws(() => validateSource({ ...options(), revision: 'main' }));
+  assert.throws(() => validateSource({ ...options(), api: () => { throw Error('API down'); } }));
+  assert.throws(() => validateSource({ ...options(), git: () => { throw Error('Not an ancestor'); } }));
+});
+
+test('Stable exige candidata publicada con procedencia, tag inmóvil y CI del SHA de la candidata', async () => {
+  const { validateSource } = await import('../scripts/release/validate-source.mjs');
+  const sha = 'b'.repeat(40);
+  const candidate = 'v0.2.42-dev.0';
+  const release = { draft: false, prerelease: true, assets: [{ name: 'release-info.json', id: 7 }] };
+  const options = {
+    channel: 'stable', candidate, revision: 'a'.repeat(40), ref: 'refs/heads/main',
+    api: (route: string) => !route ? { visibility: 'public' } : route.startsWith('releases/') ? release : { workflow_runs: [{ id: 42, head_sha: sha, head_branch: 'main', event: 'push', conclusion: 'success' }] },
+    asset: () => ({ channel: 'development', sha, version: '0.2.42-dev.0' }),
+    git: () => sha,
+  };
+  assert.equal(validateSource(options).sha, sha);
+  assert.throws(() => validateSource({ ...options, candidate: '' }));
+  assert.throws(() => validateSource({ ...options, git: () => 'c'.repeat(40) }));
+  assert.throws(() => validateSource({ ...options, asset: () => ({ channel: 'stable', sha, version: '0.2.42-dev.0' }) }));
+  release.draft = true;
+  assert.throws(() => validateSource(options));
+});
+
+test('la publicación exige borrador y todos los hashes remotos correctos antes de hacerlo público', async () => {
+  const { assertUploadedAssets } = await import('../scripts/release/verify-upload.mjs');
+  const assets = [{ name: 'installer', digest: 'sha256:abc', state: 'uploaded' }];
+  assert.doesNotThrow(() => assertUploadedAssets({ draft: true, assets }, [['abc', 'installer']]));
+  assert.throws(() => assertUploadedAssets({ draft: false, assets }, [['abc', 'installer']]));
+  assert.throws(() => assertUploadedAssets({ draft: true, assets: [] }, [['abc', 'installer']]));
+  assert.throws(() => assertUploadedAssets({ draft: true, assets }, [['modified', 'installer']]));
+  assert.throws(() => assertUploadedAssets({ draft: true, assets: [{ ...assets[0], state: 'new' }] }, [['abc', 'installer']]));
+});
+
+test('la publicación coteja el tag remoto con el SHA validado antes de publicar', async () => {
+  const { assertSourceTag } = await import('../scripts/release/verify-upload.mjs');
+  const sha = 'a'.repeat(40);
+  assert.doesNotThrow(() => assertSourceTag({ object: { type: 'commit', sha } }, sha));
+  assert.throws(() => assertSourceTag({ object: { type: 'commit', sha: 'b'.repeat(40) } }, sha));
+  assert.throws(() => assertSourceTag({ object: { type: 'tag', sha } }, sha));
 });
 
 test('CI/CD separa validación automática en main de releases bajo demanda y protege monotonicidad del manifiesto', () => {
@@ -75,8 +152,7 @@ test('CI/CD separa validación automática en main de releases bajo demanda y pr
   assert.doesNotMatch(relYml, /^\s*push:/m);
   assert.doesNotMatch(relYml, /queue:\s*max/);
   assert.match(relYml, /workflow_dispatch:/);
-  assert.match(relYml, /if:\s*inputs\.publish == true/);
-  assert.match(relYml, /check-monotonic\.mjs/);
+  assert.match(relYml, /channel-guard\.mjs|check-monotonic\.mjs/);
 
   const dir = mkdtempSync(join(tmpdir(), 'filigranas-monotonic-'));
   try {

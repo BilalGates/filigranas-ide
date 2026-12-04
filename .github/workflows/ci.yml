@@ -5,12 +5,13 @@ name: CI
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -45,7 +46,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: ci-${{ matrix.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          key: ci-v2-${{ matrix.os }}-rust-1.100.0-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: ci-v2-${{ matrix.os }}-rust-1.100.0-${{ hashFiles('src-tauri/Cargo.lock') }}-
       - name: Rust and Tauri tests
         run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml
       - name: Clippy
@@ -63,11 +65,19 @@ jobs:
         with:
           node-version: '26.0.0'
       - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+      - name: Validate GitHub Actions workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
       - name: pnpm audit
         run: pnpm audit --audit-level=high
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: audit-ubuntu-24.04-rust-1.100.0-cargo-audit-0.23.0
       - name: RustSec audit
         if: ${{ !cancelled() }}
         run: |
-          rustup toolchain install 1.100.0 --profile minimal
-          cargo +1.100.0 install cargo-audit --version 0.23.0 --locked
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            rustup toolchain install 1.100.0 --profile minimal
+            cargo +1.100.0 install cargo-audit --version 0.23.0 --locked
+          fi
           cargo audit --file src-tauri/Cargo.lock

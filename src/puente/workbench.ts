@@ -17,7 +17,7 @@ import { M, esPm, hhmm, idSesion, numSesion, pmDe, recargarCatalogo, rutaDe, ses
 import { montarAdjuntos } from './adjuntos';
 import { agruparPintado } from '../streamPaint';
 import { montarCompositor } from './compositor';
-import { composeOrderedBlocks, composeOutgoing } from '../composerRefs';
+import { composeOrderedOutgoing } from '../composerRefs';
 
 type Charla = Conversacion | Coordinador;
 const convs = new Map<string, Charla>();
@@ -244,8 +244,8 @@ async function crearReal(sid: string): Promise<string | null> {
 const ESFUERZO: Record<string, string> = { Bajo: 'low', Medio: 'medium', Alto: 'high', Máximo: 'max' };
 
 /** Las referencias del compositor (adjuntos, archivos, selecciones, citas) viajan en el mensaje, cada una en su sitio. */
-function conReferencias(escrito: string, chips: any[]): { text: string; attachments: ChatAttachment[] } {
-  return composeOutgoing(escrito, chips);
+function conReferencias(escrito: string, chips: any[]) {
+  return composeOrderedOutgoing(escrito, chips);
 }
 
 /** Sesiones con un envío en curso hasta entregarlo a la conversación: Intro repetido no duplica. */
@@ -374,7 +374,6 @@ export function montarWorkbench() {
   trasPintar(() => { document.querySelectorAll('.eff-c').forEach((b) => b.setAttribute('aria-haspopup', 'menu')); });
 
   if (typeof window !== 'undefined') {
-    (window as any).__v13ComposeBlocks = (draft: string, chips: any[]) => composeOrderedBlocks(draft, chips);
     (window as any).__v13CheckVision = async (engine: string, texto: string, adjuntos: ChatAttachment[]) => {
       const blocks: MessageBlock[] = [];
       if (texto.length > 0) blocks.push({ kind: 'text', text: texto });
@@ -404,7 +403,7 @@ export function montarWorkbench() {
     }
     if (enviando.has(sid)) return;
     const chips = [...(S.chipsBy[sid] ?? [])];
-    const { text: texto, attachments: adjuntos } = conReferencias(escrito, chips);
+    const { text: texto, attachments: adjuntos, blocks } = conReferencias(escrito, chips);
     if (!texto && !adjuntos.length) return;
     // Reserva antes del primer await: Intro/clic no pueden validar y enviar
     // dos veces el mismo borrador mientras se consultan las capacidades.
@@ -445,12 +444,8 @@ export function montarWorkbench() {
       let c = conv(sid);
       if (!c) { await asegurar(sid); c = conv(sid); }
       if (!c) throw new Error('No se pudo abrir la conversación.');
-      const orderedBlocks = adjuntos.length > 0 && typeof window !== 'undefined' && typeof (window as any).__v13ComposeBlocks === 'function'
-        ? (window as any).__v13ComposeBlocks(escrito, chips)
-        : null;
-      const envio = orderedBlocks && typeof (c as any).enviarConBloques === 'function'
-        ? (c as any).enviarConBloques(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos, orderedBlocks)
-        : c.enviar(texto, ESFUERZO[S.sessions[sid].effort] ?? null, null, adjuntos);
+      const esfuerzo = ESFUERZO[S.sessions[sid].effort] ?? null;
+      const envio = blocks ? c.enviar(texto, esfuerzo, null, adjuntos, blocks) : c.enviar(texto, esfuerzo, null, adjuntos);
       enviando.delete(original);
       await envio;
       if (c.e.error) throw new Error(c.e.error);

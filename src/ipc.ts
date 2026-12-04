@@ -742,8 +742,8 @@ export const adapterCapabilities = (engine: string) =>
 export const flowQueue = {
   list: (project: string, session: number | null = null) =>
     invoke<QueuedItem[]>('flow_queue_list', { project, session }),
-  edit: (project: string, run: number, prompt: string, effort: string | null = null) =>
-    invoke<void>('flow_queue_edit', { project, run, prompt, effort }),
+  edit: (project: string, run: number, prompt: string, effort: string | null = null, blocks: MessageBlock[] | null = null) =>
+    invoke<void>('flow_queue_edit', { project, run, prompt, effort, blocks }),
   pause: (project: string, run: number, paused: boolean) =>
     invoke<void>('flow_queue_pause', { project, run, paused }),
 };
@@ -803,7 +803,7 @@ export type PinModelResult = { model: string | null; applied: 'immediate' | 'pen
 
 export const coordinator = {
   open: (project: string, session: number | null = null) => invoke<Opened>('coordinator_open', { project, session }),
-  send: (project: string, text: string, effort: string | null, session: number | null, task: number | null, attachments: ChatAttachment[], blocks?: MessageBlock[]) => invoke<void>('coordinator_send', { project, text, effort, session, task, attachments: blocks?.length ? [] : attachments, blocks }),
+  send: (project: string, text: string, effort: string | null, session: number | null, task: number | null, attachments: ChatAttachment[], blocks?: MessageBlock[] | null) => invoke<void>('coordinator_send', { project, text, effort, session, task, attachments: blocks?.length ? [] : attachments, blocks: blocks ?? null }),
   steer: (project: string, session: number | null, text: string) => invoke<SteerReceipt>('coordinator_steer', { project, session, text }),
   interrupt: (project: string, session: number | null) => invoke<void>('coordinator_interrupt', { project, session }),
   respond: (requestId: unknown, decision: Decision) => invoke<void>('coordinator_respond', { requestId, decision }),
@@ -887,7 +887,7 @@ export const sessions = {
     invoke<AcpPartialProjection>('session_acp_partial_projection', { id, expectedHost, expectedProject, after }),
   deleteHistory: (id: number) => invoke<void>('session_history_delete', { id }),
   result: (id: number) => invoke<string>('session_result', { id }),
-  send: (id: number, text: string, effort: string | null, task: number | null, attachments: ChatAttachment[], expectedEngine: string, blocks?: MessageBlock[]) => invoke<void>('session_send', { id, text, effort, task, attachments: blocks?.length ? [] : attachments, expectedEngine, blocks }).then(() => { window.dispatchEvent(new CustomEvent('filigranas:session-sent', { detail: { id } })); }),
+  send: (id: number, text: string, effort: string | null, task: number | null, attachments: ChatAttachment[], expectedEngine: string, blocks?: MessageBlock[] | null) => invoke<void>('session_send', { id, text, effort, task, attachments: blocks?.length ? [] : attachments, expectedEngine, blocks: blocks ?? null }).then(() => { window.dispatchEvent(new CustomEvent('filigranas:session-sent', { detail: { id } })); }),
   interrupt: (id: number) => invoke<void>('session_interrupt', { id }),
   respond: (requestId: string, decision: Decision) => invoke<void>('session_respond', { requestId, decision }),
   /** Permisos de Claude sin contestar (fuente autoritativa del núcleo), con el formato del evento `control_request`. */
@@ -1008,7 +1008,7 @@ export const taskPlans = {
   detail: (project: string, plan: number) => invoke<TaskPlan>('task_plan_detail', { project, plan }),
 };
 export const flowRuntime = {
-  enqueue: (project: string, session: number, prompt: string, effort: string | null = null, blocks?: MessageBlock[]) => invoke<number>('flow_enqueue', { project, session, prompt, effort, blocks }),
+  enqueue: (project: string, session: number, prompt: string, effort: string | null = null, blocks?: MessageBlock[] | null) => invoke<number>('flow_enqueue', { project, session, prompt, effort, blocks: blocks ?? null }),
   cancelRun: (project: string, run: number) => invoke<void>('flow_cancel_run', { project, run }),
 };
 // Compositor inteligente: sugerencias y mejora de prompts (nunca envía nada).

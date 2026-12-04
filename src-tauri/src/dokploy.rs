@@ -365,6 +365,7 @@ fn curl_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), Strin
 /// Una respuesta HTTP 2xx solo confirma aceptación (`running`); NUNCA marca `verified`
 /// hasta comprobar la finalización efectiva, el estado del servicio y la correspondencia
 /// exacta con el SHA/digest autorizado vía `verify_deployment_via_api`.
+#[cfg(test)]
 pub fn execute_deployment_via_api(
     conn: &Connection,
     deployment_id: i64,
@@ -445,6 +446,7 @@ pub fn execute_deployment_via_api(
 /// Verifica de forma efectiva un despliegue en curso (`running` o `uncertain`):
 /// comprueba finalización del despliegue, estado sano del servicio, correspondencia
 /// exacta con `revision_sha` (y `image_digest` si fue autorizado) y health check HTTP opcional.
+#[cfg(test)]
 pub fn verify_deployment_via_api(
     conn: &Connection,
     deployment_id: i64,
@@ -616,9 +618,83 @@ pub async fn dokploy_deploy_execute(
     api_token: String,
 ) -> CmdResult<DokployDeployment> {
     tauri::async_runtime::spawn_blocking(move || {
+        let token = api_token.trim().to_string();
+        if token.is_empty() {
+            return Err("dokploy_api_token_required".into());
+        }
+        // 1. Transición atómica CAS planned -> running y lectura de datos; liberar lock SQLite ANTES del HTTP.
+        let (endpoint, payload) = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            let dep = read_deployment(&conn, deployment_id)?;
+            if dep.status != "planned" {
+                return Err(format!("dokploy_invalid_state: esperado planned, actual {}", dep.status));
+            }
+            let link = read_link(&conn, dep.link_id)?;
+            if link.environment == "production" && !dep.production_gate_approved {
+                return Err("dokploy_production_gate_required: producción exige aprobación explícita separada".into());
+            }
+            let claimed = conn
+                .execute(
+                    "UPDATE dokploy_deployments SET status = 'running' WHERE id = ?1 AND status = 'planned'",
+                    [deployment_id],
+                )
+                .map_err(err)?;
+            if claimed != 1 {
+                return Err("dokploy_concurrent_transition: el despliegue ya fue reclamado por otra operación".into());
+            }
+            let endpoint = format!(
+                "{}/api/{}",
+                link.endpoint_url.trim_end_matches('/'),
+                if dep.action == "rollback" { "application.rollback" } else { "application.deploy" }
+            );
+            let payload = serde_json::json!({
+                "applicationId": link.app_id,
+                "revisionSha": dep.revision_sha,
+                "imageDigest": dep.image_digest,
+            })
+            .to_string();
+            (endpoint, payload)
+        };
+        // 2. Petición HTTP real SIN retener el lock SQLite.
+        let http_res = curl_post_json(&endpoint, &token, &payload);
+        // 3. Re-adquirir lock SQLite, revalidar estado y persistir resultado.
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        execute_deployment_via_api(&conn, deployment_id, &api_token)
+        match http_res {
+            Ok((code, body)) if (200..300).contains(&code) => {
+                let provider_dep_id = serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("deploymentId")
+                            .or_else(|| v.get("id"))
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                    });
+                if let Some(pid) = provider_dep_id {
+                    let _ = conn.execute(
+                        "UPDATE dokploy_deployments SET provider_deployment_id = ?2 WHERE id = ?1 AND status = 'running'",
+                        params![deployment_id, pid],
+                    );
+                }
+                read_deployment(&conn, deployment_id)
+            }
+            Ok((code, body)) => {
+                let _ = conn.execute(
+                    "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1 AND status = 'running'",
+                    [deployment_id],
+                );
+                Err(format!("dokploy_api_error (HTTP {code}): {}", body.trim()))
+            }
+            Err(e) => {
+                let _ = conn.execute(
+                    "UPDATE dokploy_deployments SET status = 'uncertain' WHERE id = ?1 AND status = 'running'",
+                    [deployment_id],
+                );
+                Err(e)
+            }
+        }
     })
     .await
     .map_err(err)?
@@ -632,9 +708,144 @@ pub async fn dokploy_deploy_verify(
     health_url: Option<String>,
 ) -> CmdResult<DokployDeployment> {
     tauri::async_runtime::spawn_blocking(move || {
+        let token = api_token.trim().to_string();
+        if token.is_empty() {
+            return Err("dokploy_api_token_required".into());
+        }
+        // 1. Lectura breve en SQLite y liberación del lock ANTES de las peticiones HTTP.
+        let (dep, status_url) = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            let dep = read_deployment(&conn, deployment_id)?;
+            if !matches!(dep.status.as_str(), "running" | "uncertain") {
+                return Err(format!(
+                    "dokploy_verify_invalid_state: esperado running/uncertain, actual {}",
+                    dep.status
+                ));
+            }
+            let link = read_link(&conn, dep.link_id)?;
+            let status_url = format!(
+                "{}/api/application.one?applicationId={}",
+                link.endpoint_url.trim_end_matches('/'),
+                link.app_id
+            );
+            (dep, status_url)
+        };
+        // 2. Consultas HTTP reales SIN retener el lock SQLite.
+        let status_res = curl_get_json_authed(&status_url, &token);
+        let health_res = match (&status_res, health_url.as_deref()) {
+            (Ok((c, _)), Some(hurl)) if (200..300).contains(c) => Some(curl_get_health(hurl)),
+            _ => None,
+        };
+        // 3. Re-adquirir lock SQLite, revalidar estado y persistir resultado.
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        verify_deployment_via_api(&conn, deployment_id, &api_token, health_url.as_deref())
+        let (code, body) = match status_res {
+            Ok(res) => res,
+            Err(e) => {
+                let _ = conn.execute(
+                    "UPDATE dokploy_deployments SET status = 'uncertain' WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                    [deployment_id],
+                );
+                return Err(e);
+            }
+        };
+        if !(200..300).contains(&code) {
+            let _ = conn.execute(
+                "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                [deployment_id],
+            );
+            return Err(format!("dokploy_verify_http_error (HTTP {code}): {}", body.trim()));
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|_| "dokploy_verify_invalid_json".to_string())?;
+        if let Some(expected_dep_id) = dep.provider_deployment_id.as_deref() {
+            let observed_dep_id = parsed
+                .get("deploymentId")
+                .or_else(|| parsed.get("latestDeploymentId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if observed_dep_id != expected_dep_id {
+                let _ = conn.execute(
+                    "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                    [deployment_id],
+                );
+                return Err(format!(
+                    "dokploy_deployment_id_mismatch: esperado {expected_dep_id}, observado '{observed_dep_id}'"
+                ));
+            }
+        }
+        let app_status = parsed
+            .get("applicationStatus")
+            .or_else(|| parsed.get("status"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(app_status.as_str(), "done" | "healthy") {
+            return Err(format!("dokploy_verify_not_ready: estado actual '{app_status}'"));
+        }
+        let observed_sha = parsed
+            .get("revisionSha")
+            .or_else(|| parsed.get("commitSha"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if observed_sha != dep.revision_sha {
+            let _ = conn.execute(
+                "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                [deployment_id],
+            );
+            return Err(format!(
+                "dokploy_revision_mismatch: esperado {}, observado '{}'",
+                dep.revision_sha, observed_sha
+            ));
+        }
+        if let Some(expected_digest) = dep.image_digest.as_deref() {
+            let observed_digest = parsed
+                .get("imageDigest")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if observed_digest != expected_digest {
+                let _ = conn.execute(
+                    "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                    [deployment_id],
+                );
+                return Err(format!(
+                    "dokploy_digest_mismatch: esperado {expected_digest}, observado '{observed_digest}'"
+                ));
+            }
+        }
+        if let Some(hres) = health_res {
+            match hres {
+                Ok(hcode) if (200..300).contains(&hcode) => {}
+                Ok(hcode) => {
+                    let _ = conn.execute(
+                        "UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                        [deployment_id],
+                    );
+                    return Err(format!("dokploy_health_failed: HTTP {hcode}"));
+                }
+                Err(e) => {
+                    let _ = conn.execute(
+                        "UPDATE dokploy_deployments SET status = 'uncertain' WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                        [deployment_id],
+                    );
+                    return Err(e);
+                }
+            }
+        }
+        let updated = conn
+            .execute(
+                "UPDATE dokploy_deployments SET status = 'verified' WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                [deployment_id],
+            )
+            .map_err(err)?;
+        if updated != 1 {
+            return Err("dokploy_concurrent_transition: el estado del despliegue cambió durante la verificación".into());
+        }
+        read_deployment(&conn, deployment_id)
     })
     .await
     .map_err(err)?

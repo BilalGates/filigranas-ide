@@ -141,3 +141,32 @@ test('la publicación coteja el tag remoto con el SHA validado antes de publicar
   assert.throws(() => assertSourceTag({ object: { type: 'commit', sha: 'b'.repeat(40) } }, sha));
   assert.throws(() => assertSourceTag({ object: { type: 'tag', sha } }, sha));
 });
+
+test('CI/CD separa validación automática en main de releases bajo demanda y protege monotonicidad del manifiesto', () => {
+  const ciYml = readFileSync(resolve('.github/workflows/ci.yml'), 'utf8');
+  const relYml = readFileSync(resolve('.github/workflows/release.yml'), 'utf8');
+  // CI valida tanto PRs como push a main, sin depender del workflow de Release.
+  assert.match(ciYml, /pull_request:/);
+  assert.match(ciYml, /push:\s*\n\s*branches:\s*\[main\]/);
+  // Release NO se dispara en push a main ni usa queue: max; publicación es explícita.
+  assert.doesNotMatch(relYml, /^\s*push:/m);
+  assert.doesNotMatch(relYml, /queue:\s*max/);
+  assert.match(relYml, /workflow_dispatch:/);
+  assert.match(relYml, /channel-guard\.mjs|check-monotonic\.mjs/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'filigranas-monotonic-'));
+  try {
+    const currentPath = join(dir, 'current-latest.json');
+    writeFileSync(currentPath, JSON.stringify({ version: '0.2.50-dev.0' }));
+    // Versión estrictamente superior pasa.
+    execFileSync(process.execPath, [join(scripts, 'check-monotonic.mjs'), '0.2.51-dev.0', currentPath]);
+    execFileSync(process.execPath, [join(scripts, 'check-monotonic.mjs'), '0.2.50', currentPath]);
+    // Versión igual o inferior (downgrade por ejecución atrasada) debe fallar.
+    assert.throws(() =>
+      execFileSync(process.execPath, [join(scripts, 'check-monotonic.mjs'), '0.2.50-dev.0', currentPath], { stdio: 'pipe' }),
+    );
+    assert.throws(() =>
+      execFileSync(process.execPath, [join(scripts, 'check-monotonic.mjs'), '0.2.49-dev.0', currentPath], { stdio: 'pipe' }),
+    );
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

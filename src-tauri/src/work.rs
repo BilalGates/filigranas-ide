@@ -278,6 +278,25 @@ fn validate_isolated_checkout(
     if project_common != checkout_common {
         return Err("work_checkout_foreign_repo: el worktree no pertenece al mismo repositorio Git".into());
     }
+    // Verificar que `checkout` es exactamente la raíz del worktree Git (rechaza subdirectorios del principal o de otro worktree).
+    let toplevel_raw = pr::value(checkout_path, &["rev-parse", "--show-toplevel"])
+        .map_err(|_| "work_checkout_not_repo_worktree: la ruta no pertenece a un worktree Git válido".to_string())?;
+    let toplevel_canon = canonical_or_raw(&toplevel_raw);
+    if toplevel_canon != canonical {
+        return Err("work_checkout_not_worktree_root: debes indicar la raíz del worktree aislado, no un subdirectorio".into());
+    }
+    // Verificar que la ruta figura en el registro real de `git worktree list --porcelain`.
+    let worktree_bytes = crate::git::git(Path::new(project), &["worktree", "list", "--porcelain"])
+        .map_err(|_| "work_checkout_worktree_list_unavailable: no se pudo leer el registro de worktrees Git".to_string())?;
+    let worktree_list = String::from_utf8_lossy(&worktree_bytes);
+    let registered = worktree_list.lines().any(|line| {
+        line.strip_prefix("worktree ")
+            .map(|p| canonical_or_raw(p.trim()) == canonical)
+            .unwrap_or(false)
+    });
+    if !registered {
+        return Err("work_checkout_not_registered_worktree: la ruta no figura como worktree registrado del repositorio".into());
+    }
     let actual_branch = pr::value(checkout_path, &["branch", "--show-current"])
         .map_err(|_| "work_checkout_branch_unavailable: no se pudo leer la rama del worktree".to_string())?;
     if actual_branch != branch {
@@ -1081,6 +1100,13 @@ mod tests {
         assert!(create_isolated(&conn, &project, "Main", "main", &project)
             .unwrap_err()
             .starts_with("work_checkout_must_be_isolated:"));
+        // Un subdirectorio del checkout principal NUNCA puede registrarse como worktree aislado.
+        let sub_in_main = Path::new(&project).join("subdir_inside_main");
+        std::fs::create_dir_all(&sub_in_main).unwrap();
+        let main_branch = pr::value(Path::new(&project), &["branch", "--show-current"]).unwrap();
+        assert!(create_isolated(&conn, &project, "Subdir", &main_branch, &sub_in_main.to_string_lossy())
+            .unwrap_err()
+            .starts_with("work_checkout_not_worktree_root:"));
         assert!(create_isolated(&conn, &project, "BadBranch", "feat/otra", &wt_a.to_string_lossy())
             .unwrap_err()
             .starts_with("work_checkout_branch_mismatch:"));

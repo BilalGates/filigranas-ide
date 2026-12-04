@@ -434,6 +434,9 @@ pub struct BrowserQaActionEvent {
     pub x: f64,
     pub y: f64,
     pub url: String,
+    /// `false` cuando el motor WebView despacha `eval()` sin confirmación síncrona del DOM.
+    pub confirmed: bool,
+    pub status: String,
 }
 
 fn validate_css_selector(selector: &str) -> CmdResult<&str> {
@@ -534,6 +537,15 @@ pub async fn browser_qa_execute(
     {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
+        // Vincular explícitamente sesión QA con el proyecto/WebView objetivo (evita cruce entre proyectos).
+        let session_project: String = conn
+            .query_row("SELECT project FROM qa_sessions WHERE id = ?1", [session_id], |r| r.get(0))
+            .map_err(|_| "qa_session_not_found: sesión QA inexistente".to_string())?;
+        if let Some(proj) = project.as_deref() {
+            if session_project != proj {
+                return Err("qa_project_mismatch: la sesión QA pertenece a otro proyecto".into());
+            }
+        }
         crate::qa_policy::authorize_agent_action(
             &conn,
             &crate::qa_policy::QaActionCheck {
@@ -585,6 +597,8 @@ pub async fn browser_qa_execute(
         x: target_x,
         y: target_y,
         url: current_url,
+        confirmed: false,
+        status: "dispatched".into(),
     };
     let _ = app.emit("browser:qa_action", &ev);
     Ok(ev)

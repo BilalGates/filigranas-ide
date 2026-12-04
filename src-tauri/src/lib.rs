@@ -41,6 +41,7 @@ mod paths;
 mod post_merge;
 mod pr;
 mod pty;
+mod quota_policy;
 mod rpc;
 mod runs;
 mod services;
@@ -343,6 +344,13 @@ pub fn run() {
             codex::coordinator_pending_approvals,
             codex::codex_rate_limits,
             codex::codex_pin_model,
+            quota_policy::quota_classify_error,
+            quota_policy::quota_policy_get,
+            quota_policy::quota_policy_set,
+            quota_policy::quota_wait_schedule,
+            quota_policy::quota_waits_due,
+            quota_policy::quota_waits_list,
+            quota_policy::quota_wait_pause,
             work::work_current,
             work::work_start,
             work::work_assign,

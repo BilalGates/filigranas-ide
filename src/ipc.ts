@@ -8,6 +8,45 @@ export type Project = { name: string; path: string; folder?: string | null; grou
 export type Workspace = { root: string | null; groups: Group[]; projects: Project[] };
 export type Entry = { name: string; path: string; dir: boolean };
 
+export type QuotaReason =
+  | 'rate_limit_temp'
+  | 'quota_exhausted'
+  | 'context_limit'
+  | 'local_budget'
+  | 'credential_revoked'
+  | 'provider_down'
+  | 'network_error'
+  | 'protocol_error';
+export type QuotaPolicy = 'manual' | 'wait_resume' | 'auto_handoff' | 'handoff_or_wait';
+export type QuotaWait = {
+  id: number;
+  project: string;
+  scope: string;
+  provider: string;
+  reason: QuotaReason | string;
+  policy: QuotaPolicy | string;
+  attempt: number;
+  maxAttempts: number;
+  nextRetryMs: number;
+  paused: boolean;
+  status: 'waiting' | 'paused' | 'resumed' | 'exhausted' | 'cancelled';
+  createdMs: number;
+  updatedMs: number;
+};
+export const quotaPolicy = {
+  classify: (httpStatus: number | null, message: string) =>
+    invoke<QuotaReason>('quota_classify_error', { httpStatus, message }),
+  get: (project: string, scope: string | null = null) =>
+    invoke<QuotaPolicy>('quota_policy_get', { project, scope }),
+  set: (project: string, policy: QuotaPolicy, scope: string | null = null) =>
+    invoke<QuotaPolicy>('quota_policy_set', { project, scope, policy }),
+  listWaits: (project: string | null = null) =>
+    invoke<QuotaWait[]>('quota_waits_list', { project }),
+  dueWaits: () => invoke<QuotaWait[]>('quota_waits_due'),
+  pauseWait: (id: number, paused: boolean) =>
+    invoke<QuotaWait>('quota_wait_pause', { id, paused }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

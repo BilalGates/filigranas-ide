@@ -16,23 +16,24 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     // única sin proyecto se reconstruye conservando todas sus filas.
     let old: Option<String> = conn.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='brain_links'", [], |r| r.get(0)).optional()?;
     if old.is_some_and(|sql| sql.contains("UNIQUE(from_entry, to_entry, kind)")) {
-        // Todo o nada: si algo falla, la transacción se revierte al soltarla.
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(
-            "ALTER TABLE brain_links RENAME TO brain_links_old;
-             DROP INDEX IF EXISTS brain_links_scope;
-             DROP INDEX IF EXISTS brain_links_target_kind;",
-        )?;
-        create(&tx)?;
-        // Relaciones huérfanas (posibles en bases creadas sin claves foráneas activas):
-        // no se pueden copiar a la tabla nueva y no deben impedir el arranque.
-        tx.execute_batch(
-            "INSERT INTO brain_links(id,project,from_entry,to_entry,kind,note,created)
-               SELECT id,project,from_entry,to_entry,kind,note,created FROM brain_links_old
-               WHERE from_entry IN (SELECT id FROM brain_entries) AND to_entry IN (SELECT id FROM brain_entries);
-             DROP TABLE brain_links_old;",
-        )?;
-        return tx.commit();
+        // Todo o nada, también dentro de la migración global del perfil.
+        return crate::db::schema_step(conn, || {
+            conn.execute_batch(
+                "ALTER TABLE brain_links RENAME TO brain_links_old;
+                 DROP INDEX IF EXISTS brain_links_scope;
+                 DROP INDEX IF EXISTS brain_links_target_kind;",
+            )?;
+            create(conn)?;
+            // Relaciones huérfanas (posibles en bases creadas sin claves foráneas activas):
+            // no se pueden copiar a la tabla nueva y no deben impedir el arranque.
+            conn.execute_batch(
+                "INSERT INTO brain_links(id,project,from_entry,to_entry,kind,note,created)
+                   SELECT id,project,from_entry,to_entry,kind,note,created FROM brain_links_old
+                   WHERE from_entry IN (SELECT id FROM brain_entries) AND to_entry IN (SELECT id FROM brain_entries);
+                 DROP TABLE brain_links_old;",
+            )?;
+            Ok(())
+        });
     }
     create(conn)
 }

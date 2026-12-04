@@ -959,18 +959,25 @@ pub async fn session_history_delete(app: AppHandle, id: i64) -> CmdResult<()> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn session_send(app: AppHandle, id: i64, text: String, effort: Option<String>, task: Option<i64>,
     attachments: Option<Vec<crate::attachments::Attachment>>, expected_engine: Option<String>,
+    blocks: Option<Vec<crate::attachments::MessageBlock>>,
 ) -> CmdResult<()> {
     let attachments = attachments.unwrap_or_default();
-    if text.trim().is_empty() && attachments.is_empty() {
+    let has_blocks = blocks.as_ref().is_some_and(|b| !b.is_empty());
+    if !has_blocks && text.trim().is_empty() && attachments.is_empty() {
         return Err("mensaje vacío".into());
     }
     if effort.as_deref().is_some_and(|e| !EFFORTS.contains(&e) && e != "auto") {
         return Err("nivel de esfuerzo no válido".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let message = crate::attachments::Message::prepare(&app.path().app_data_dir().map_err(err)?, text, attachments)?;
+        let root = app.path().app_data_dir().map_err(err)?;
+        let message = match blocks.filter(|b| !b.is_empty()) {
+            Some(blocks) => crate::attachments::Message::prepare_blocks(&root, blocks)?,
+            None => crate::attachments::Message::prepare(&root, text, attachments)?,
+        };
         send_content(&app, id, message, effort, Vec::new(), task, expected_engine.as_deref())
     }).await.map_err(err)?
 }
@@ -1025,6 +1032,9 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
     if !images.is_empty() && session.engine != "claude" {
         return Err("la sesión no admite capturas de diseño".into());
     }
+    if message.has_images() && !crate::attachments::AdapterCapabilities::for_engine(&session.engine).vision {
+        return Err("adapter_no_vision: el adaptador actual no admite imágenes; elige un modelo compatible o retira la imagen sin perder tu borrador".into());
+    }
     if session.engine == "codex" {
         drop(git_gate);
         drop(gate);
@@ -1032,7 +1042,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
         let effort = effort.filter(|e| e != "auto");
         return crate::codex::send_turn(app, &session.project, Some(&session), None, message, effort);
     }
-    if session.engine == "claude" {
+    if session.engine == "claude" && !message.is_ordered() {
         images.extend(message.take_claude_images());
     }
     let text = &message.text;
@@ -1081,7 +1091,12 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
         if session.parent_session.is_some() {
             notify_subsession(app, id);
         }
-        let content = if images.is_empty() { json!(input_text) } else {
+        let content = if message.is_ordered() {
+            let prefix = message.context_prefix(&input_text);
+            message.claude_ordered_payload(prefix, images)?
+        } else if images.is_empty() {
+            json!(input_text)
+        } else {
             images.insert(0, json!({ "type": "text", "text": input_text }));
             json!(images)
         };

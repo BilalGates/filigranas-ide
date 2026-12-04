@@ -1,0 +1,20 @@
+{
+  "selector": {
+    "ok": true,
+    "checks": 21,
+    "project": "p1"
+  },
+  "conversacion": {
+    "navigation": true,
+    "streaming": true,
+    "inertHtml": true,
+    "selection": true,
+    "copy": true,
+    "overflow": false
+  },
+  "overlays": true,
+  "marksNotDuplicated": true,
+  "nativeScrollbar": false,
+  "decorativeBorder": false,
+  "page_errors": []
+}

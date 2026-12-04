@@ -1,0 +1,26 @@
+{
+  "patchSha256": "43531892d5c9d7cdbca8df178fa4307608bfe577e06d250aebd8a6e01e77ae82",
+  "files": [
+    {
+      "path": "src/main.ts",
+      "sha256": "107ed7170c041b62a7ddc6d3abe5d20f339d033b696c1cb455e4ce2131a003f5"
+    },
+    {
+      "path": "src/workspaceSelection.ts",
+      "sha256": "ec4d95f391429fe0d50907d972fefa8d76ac0fc144f1e7a63e87fdc3f1126c14"
+    },
+    {
+      "path": "src/puente/seleccion.ts",
+      "sha256": "39ad67b23426fcb76b569fe6fdf0bceb358ba5edcdac3a6a43b5b04bf885f0d4"
+    },
+    {
+      "path": "tests/workspaceSelection.test.ts",
+      "sha256": "b8622a3cc521696791165a0a1a62c4ce2c02b1ff9acae76a4a22388122d7fde6"
+    },
+    {
+      "path": "tests/browser/workspace_selection_browser.py",
+      "sha256": "70263e58e2783aef7cc47e8c69db7cee8ded1b47a03a7dc132a88302088105bb"
+    }
+  ],
+  "review": "coordinador y Carbon; P1/P2 devueltos al autor, corregidos con fallos antes y Browser después; sin durabilidad drafts ni multiworkspace"
+}

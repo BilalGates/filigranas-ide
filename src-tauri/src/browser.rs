@@ -4,7 +4,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{
     webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
-    AppHandle, LogicalPosition, LogicalSize, Manager, Rect, State, Url, Webview, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State, Url, Webview, WebviewUrl,
 };
 
 use crate::{err, AppState, CmdResult};
@@ -413,6 +413,131 @@ pub fn browser_history_clear(state: State<'_, AppState>) -> CmdResult<()> {
     Ok(())
 }
 
+/// Acción QA ejecutable sobre la vista WebView real embebida (QA-01..03).
+#[derive(Deserialize, Debug, Clone)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[allow(dead_code)]
+pub enum BrowserQaAction {
+    Click { selector: String },
+    Fill { selector: String, value: String },
+    Scroll { x: f64, y: f64 },
+    Navigate { url: String },
+}
+
+/// Evento emitido a la interfaz únicamente tras ejecutar una acción efectiva en Browser.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct BrowserQaActionEvent {
+    pub project: Option<String>,
+    pub state: String,
+    pub action: String,
+    pub selector: Option<String>,
+    pub x: f64,
+    pub y: f64,
+    pub url: String,
+}
+
+#[allow(dead_code)]
+fn validate_css_selector(selector: &str) -> CmdResult<&str> {
+    let trimmed = selector.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.contains('\0') {
+        return Err("browser_invalid_selector: selector CSS vacío o no permitido".into());
+    }
+    Ok(trimmed)
+}
+
+/// Genera un script DOM seguro (escapado con JSON) para ejecutar la acción en el WebView real.
+#[allow(dead_code)]
+pub fn build_qa_action_script(action: &BrowserQaAction) -> CmdResult<String> {
+    match action {
+        BrowserQaAction::Click { selector } => {
+            let sel = serde_json::to_string(validate_css_selector(selector)?).map_err(err)?;
+            Ok(format!(
+                "(() => {{ const el = document.querySelector({sel}); if (!el) throw new Error('qa_selector_not_found'); el.scrollIntoView({{ block: 'center', inline: 'center' }}); el.click(); }})()"
+            ))
+        }
+        BrowserQaAction::Fill { selector, value } => {
+            let sel = serde_json::to_string(validate_css_selector(selector)?).map_err(err)?;
+            let val = serde_json::to_string(value).map_err(err)?;
+            Ok(format!(
+                "(() => {{ const el = document.querySelector({sel}); if (!el) throw new Error('qa_selector_not_found'); el.focus(); el.value = {val}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()"
+            ))
+        }
+        BrowserQaAction::Scroll { x, y } => {
+            if !x.is_finite() || !y.is_finite() {
+                return Err("browser_invalid_coords: coordenadas de scroll inválidas".into());
+            }
+            Ok(format!("window.scrollTo({x}, {y});"))
+        }
+        BrowserQaAction::Navigate { url } => {
+            let parsed = Url::parse(url).map_err(err)?;
+            if !permitted(&parsed) {
+                return Err("browser_url_forbidden: solo se permiten URLs HTTP/HTTPS válidas".into());
+            }
+            Ok(String::new())
+        }
+    }
+}
+
+/// Ejecuta una acción real de Browser QA sobre el WebView embebido y emite el evento de cursor con
+/// coordenadas reales (nunca simuladas ni por defecto). Pendiente de registro en `lib.rs` tras fusionar #107.
+#[tauri::command]
+#[allow(dead_code)]
+pub async fn browser_qa_execute(
+    app: AppHandle,
+    project: Option<String>,
+    action: BrowserQaAction,
+    target_x: f64,
+    target_y: f64,
+) -> CmdResult<BrowserQaActionEvent> {
+    if !target_x.is_finite() || !target_y.is_finite() || target_x < 0.0 || target_y < 0.0 {
+        return Err("browser_invalid_coords: se requieren coordenadas reales finitas".into());
+    }
+    let key = label(project.as_deref());
+    let webview = app
+        .get_webview(&key)
+        .ok_or("browser_not_open: abre una página real en Browser antes de ejecutar QA")?;
+    let current_url = webview.url().map(|u| u.to_string()).unwrap_or_default();
+    let (state_name, action_name, selector) = match &action {
+        BrowserQaAction::Click { selector } => {
+            let script = build_qa_action_script(&action)?;
+            webview.eval(&script).map_err(err)?;
+            ("clicking", "click", Some(selector.clone()))
+        }
+        BrowserQaAction::Fill { selector, .. } => {
+            let script = build_qa_action_script(&action)?;
+            webview.eval(&script).map_err(err)?;
+            ("clicking", "fill", Some(selector.clone()))
+        }
+        BrowserQaAction::Scroll { .. } => {
+            let script = build_qa_action_script(&action)?;
+            webview.eval(&script).map_err(err)?;
+            ("moving", "scroll", None)
+        }
+        BrowserQaAction::Navigate { url } => {
+            let parsed = Url::parse(url).map_err(err)?;
+            if !permitted(&parsed) {
+                return Err("browser_url_forbidden: solo se permiten URLs HTTP/HTTPS válidas".into());
+            }
+            begin(&app, &key, &parsed);
+            webview.navigate(parsed).map_err(err)?;
+            ("moving", "navigate", None)
+        }
+    };
+    let ev = BrowserQaActionEvent {
+        project,
+        state: state_name.into(),
+        action: action_name.into(),
+        selector,
+        x: target_x,
+        y: target_y,
+        url: current_url,
+    };
+    let _ = app.emit("browser:qa_action", &ev);
+    Ok(ev)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,5 +597,20 @@ mod tests {
     #[test]
     fn bookmarks_reject_non_web_urls() {
         assert!(validate_bookmark("file:///private/secret", "private").is_err());
+    }
+
+    #[test]
+    fn qa_script_escapes_selector_and_validates_action() {
+        let click = build_qa_action_script(&BrowserQaAction::Click {
+            selector: r#"button[data-id="save"]"#.into(),
+        })
+        .unwrap();
+        assert!(click.contains(r#"document.querySelector("button[data-id=\"save\"]")"#));
+        assert!(click.contains("el.click()"));
+
+        assert!(build_qa_action_script(&BrowserQaAction::Click { selector: "   ".into() }).is_err());
+        assert!(build_qa_action_script(&BrowserQaAction::Scroll { x: f64::NAN, y: 10.0 }).is_err());
+        assert!(build_qa_action_script(&BrowserQaAction::Navigate { url: "file:///etc/passwd".into() }).is_err());
+        assert!(build_qa_action_script(&BrowserQaAction::Navigate { url: "http://127.0.0.1:3000".into() }).is_ok());
     }
 }

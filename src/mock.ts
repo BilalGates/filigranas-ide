@@ -273,17 +273,78 @@ mockIPC(
         return null;
       case 'get_workspace':
         return workspace();
-      case 'inbox_list':
-        return [];
-      case 'inbox_save':
-      case 'inbox_promote_to_task':
-        throw new Error('inbox_not_persisted_in_simulation');
-      case 'inbox_delete':
+      case 'inbox_list': {
+        const project = (args as Record<string, unknown> | undefined)?.project as string | null | undefined;
+        const includeTransversal = Boolean((args as Record<string, unknown> | undefined)?.includeTransversal ?? true);
+        return mockInbox.filter((it) => {
+          if (project == null) return true;
+          if (it.project === project) return true;
+          return includeTransversal && it.project == null;
+        });
+      }
+      case 'inbox_save': {
+        const input = ((args as Record<string, unknown> | undefined)?.input ?? {}) as Record<string, unknown>;
+        const now = Math.floor(Date.now() / 1000);
+        const title = String(input.title ?? '').trim();
+        if (!title) throw new Error('inbox_title_empty');
+        const id = typeof input.id === 'number' ? input.id : null;
+        if (id != null) {
+          const idx = mockInbox.findIndex((x) => x.id === id);
+          if (idx >= 0) {
+            mockInbox[idx] = {
+              ...mockInbox[idx],
+              title,
+              body: typeof input.body === 'string' ? input.body : mockInbox[idx].body,
+              kind: (input.kind as 'idea' | 'todo' | 'note' | undefined) ?? mockInbox[idx].kind,
+              status: (input.status as 'open' | 'done' | 'archived' | undefined) ?? mockInbox[idx].status,
+              project: input.project === undefined ? mockInbox[idx].project : (input.project as string | null),
+              updatedAt: now,
+            };
+            return mockInbox[idx];
+          }
+        }
+        const created = {
+          id: mockInboxNextId++,
+          project: (input.project as string | null | undefined) ?? null,
+          title,
+          body: typeof input.body === 'string' ? input.body : '',
+          kind: (input.kind as 'idea' | 'todo' | 'note' | undefined) ?? 'idea',
+          status: (input.status as 'open' | 'done' | 'archived' | undefined) ?? 'open',
+          taskId: null as number | null,
+          taskStatus: null as string | null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        mockInbox.unshift(created);
+        return created;
+      }
+      case 'inbox_promote_to_task': {
+        const id = Number((args as Record<string, unknown> | undefined)?.id);
+        const target = mockInbox.find((x) => x.id === id);
+        if (!target) throw new Error('inbox_item_not_found');
+        if (target.taskId != null) {
+          return { item: target, taskId: target.taskId, created: false };
+        }
+        const project = (args as Record<string, unknown> | undefined)?.project as string | null | undefined;
+        if (!target.project && !project) throw new Error('inbox_promote_requires_project');
+        if (!target.project && project) target.project = project;
+        target.taskId = mockInboxTaskId++;
+        target.taskStatus = 'backlog';
+        target.updatedAt = Math.floor(Date.now() / 1000);
+        return { item: target, taskId: target.taskId, created: true };
+      }
+      case 'inbox_delete': {
+        const id = Number((args as Record<string, unknown> | undefined)?.id);
+        const idx = mockInbox.findIndex((x) => x.id === id);
+        if (idx >= 0) mockInbox.splice(idx, 1);
         return null;
+      }
       case 'automation_status':
-        return { globalPaused: false, revocations: [], roots: [] };
-      case 'automation_set_global_paused':
-        return Boolean((args as Record<string, unknown> | undefined)?.paused);
+        return { globalPaused: mockGlobalPaused, revocations: [], roots: [] };
+      case 'automation_set_global_paused': {
+        mockGlobalPaused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        return mockGlobalPaused;
+      }
       case 'automation_revoke':
         return null;
       case 'automation_cancel_incident':
@@ -299,10 +360,16 @@ mockIPC(
         throw new Error('studio_artifacts_not_persisted_in_simulation');
       case 'quota_classify_error':
         return 'protocol_error';
-      case 'quota_policy_get':
-        return 'manual';
-      case 'quota_policy_set':
-        return String((args as Record<string, unknown> | undefined)?.policy ?? 'manual');
+      case 'quota_policy_get': {
+        const project = String((args as Record<string, unknown> | undefined)?.project ?? '');
+        return mockQuotaPolicies.get(project) ?? 'manual';
+      }
+      case 'quota_policy_set': {
+        const project = String((args as Record<string, unknown> | undefined)?.project ?? '');
+        const policy = String((args as Record<string, unknown> | undefined)?.policy ?? 'manual');
+        mockQuotaPolicies.set(project, policy);
+        return policy;
+      }
       case 'quota_waits_list':
       case 'quota_waits_due':
         return [];
@@ -1175,6 +1242,22 @@ async function demoTurn(text: string, session: number | null) {
 }
 
 let mockComposer = { enabled: true, suggestions: true, ai: true, jev: false, resume: true, provider: 'auto', model: null, dailyLimit: 30 };
+let mockGlobalPaused = false;
+const mockQuotaPolicies = new Map<string, string>();
+let mockInboxNextId = 1;
+let mockInboxTaskId = 500;
+const mockInbox: {
+  id: number;
+  project: string | null;
+  title: string;
+  body: string;
+  kind: 'idea' | 'todo' | 'note';
+  status: 'open' | 'done' | 'archived';
+  taskId: number | null;
+  taskStatus: string | null;
+  createdAt: number;
+  updatedAt: number;
+}[] = [];
 
 const mockStashes: { name: string; subject: string }[] = [{ name: 'stash@{0}', subject: 'On main: prueba de la cola' }];
 

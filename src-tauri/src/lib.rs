@@ -35,6 +35,7 @@ mod github_pr;
 mod handoff;
 mod health;
 mod home;
+mod inbox;
 mod isolate;
 mod jev;
 mod larry;
@@ -376,6 +377,10 @@ pub fn run() {
             tasks::task_link,
             tasks::task_runs,
             tasks::task_parallel_limit,
+            inbox::inbox_list,
+            inbox::inbox_save,
+            inbox::inbox_delete,
+            inbox::inbox_promote_to_task,
             automation::automation_status,
             automation::automation_set_global_paused,
             automation::automation_revoke,

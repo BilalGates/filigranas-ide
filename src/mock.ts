@@ -273,6 +273,13 @@ mockIPC(
         return null;
       case 'get_workspace':
         return workspace();
+      case 'inbox_list':
+        return [];
+      case 'inbox_save':
+      case 'inbox_promote_to_task':
+        throw new Error('inbox_not_persisted_in_simulation');
+      case 'inbox_delete':
+        return null;
       case 'automation_status':
         return { globalPaused: false, revocations: [], roots: [] };
       case 'automation_set_global_paused':

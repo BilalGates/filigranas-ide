@@ -1,0 +1,18 @@
+{
+  "author": "Antigravity Carbon Low",
+  "files": [
+    {
+      "path": "tests/test_workspace_v13_probe_process.py",
+      "sha256": "9122d95298e8c4df2377f33a4a2d828514c4e65a7d16c15d5993a8f689c25f18"
+    },
+    {
+      "path": "docs/consolidacion/sesiones/N2_PROCESS_TESTS.md",
+      "sha256": "126a0aa333f3a13fb0366fdafec8cb9d83ca1691ec0fc1a3eccee2c1c2dc194f"
+    }
+  ],
+  "unitAndProcessTests": {
+    "passed": 14,
+    "failed": 0
+  },
+  "limits": "POSIX; hijos Python propios y temporales; sin proveedores/red/daemon; no prueba sandbox real Docker"
+}

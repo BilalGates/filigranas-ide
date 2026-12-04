@@ -4,9 +4,32 @@ import { invoke, type Channel } from '@tauri-apps/api/core';
 // accede al sistema de archivos ni ejecuta comandos por su cuenta.
 
 export type Group = { id: number; name: string };
-export type Project = { name: string; path: string; folder?: string | null; groupId: number | null; archived: boolean };
-export type Workspace = { root: string | null; groups: Group[]; projects: Project[] };
+export type Project = { projectId: string; name: string; path: string; folder?: string | null; groupId: number | null; archived: boolean };
+export type Workspace = { hostId: string; root: string | null; groups: Group[]; projects: Project[] };
+export type WorkspaceContext = { kind: 'general' } | { kind: 'work'; workId: string };
+export type WorkspaceContextIdentity = { status: 'available'; hostId: string; projectId: string; context: WorkspaceContext; projectPath: string } | { status: 'unavailable'; reason: string };
+export const workspaceContextIdentity = (expectedHostId: string, projectId: string, context: WorkspaceContext) =>
+  invoke<WorkspaceContextIdentity>('workspace_context_identity', { expectedHostId, projectId, context });
+/** Experimental observations of direct ACP text, always partial; no permissions or execution state. */
+export type AcpPartialScope = { hostId: string; project: string; sessionId: string };
+export type AcpPartialCursor = { scope: AcpPartialScope; epoch: string; generation: string; sequence: string };
+export type AcpPartialDelta = { cursor: AcpPartialCursor; kind: string; text: string | null };
+export type AcpPartialProjection =
+  | { status: 'unavailable'; scope: AcpPartialScope; reason: string }
+  | { status: 'partial'; through: AcpPartialCursor; text: string | null; gap: boolean;
+      sourceClosedObserved: boolean; basis: 'observed_since_prompt_request' | 'unreconciled_provider_load_observations'; oversizedChunks: string }
+  | { status: 'deltas'; through: AcpPartialCursor; deltas: AcpPartialDelta[] }
+  | { status: 'resyncRequired'; scope: AcpPartialScope };
 export type Entry = { name: string; path: string; dir: boolean };
+export type FileSnapshot = { content: string; sha256: string; bytes: number };
+export type PtyScope = {
+  id: number;
+  hostId: string | null;
+  projectId: string | null;
+  cwd: string;
+  sessionId: number | null;
+  runtime: string;
+};
 
 export type SystemMetrics = {
   cpuPercent: number;
@@ -63,6 +86,24 @@ export const api = {
   readText: (path: string, session: number | null = null) => invoke<string>('read_text', { path, session }),
   writeText: (path: string, content: string, session: number | null = null, previous: string | null = null) =>
     invoke<void>('write_text', { path, content, session, previous }),
+  scopedReadText: (expectedHostId: string, projectId: string, context: WorkspaceContext, relativePath: string) =>
+    invoke<FileSnapshot>('scoped_read_text', { expectedHostId, projectId, context, relativePath }),
+  scopedWriteText: (
+    expectedHostId: string,
+    projectId: string,
+    context: WorkspaceContext,
+    relativePath: string,
+    content: string,
+    expectedSha256: string,
+  ) =>
+    invoke<string>('scoped_write_text', {
+      expectedHostId,
+      projectId,
+      context,
+      relativePath,
+      content,
+      expectedSha256,
+    }),
 };
 
 export type BrowserBounds = { x: number; y: number; width: number; height: number };
@@ -208,10 +249,38 @@ export const pty = {
   close: (id: number) => invoke<void>('pty_close', { id }),
   pid: (id: number) => invoke<number | null>('pty_pid', { id }),
   busy: (id: number) => invoke<boolean | null>('pty_busy', { id }),
+  scopes: () => invoke<PtyScope[]>('pty_scopes'),
 };
 
 // Coordinador (Codex app-server). Tipos reducidos a lo que se pinta.
 export type ChatAttachment = { kind: 'file'; name: string; data: string } | { kind: 'link'; url: string };
+export type MessageBlock =
+  | { kind: 'text'; text: string }
+  | { kind: 'file'; name: string; data: string }
+  | { kind: 'link'; url: string }
+  | { kind: 'ref'; ref_kind: string; target: string; label?: string | null };
+export type AdapterMultimodalCapabilities = { vision: boolean; interleavedImages: boolean; steer: boolean };
+export type QueuedItem = {
+  id: number;
+  sessionId: number | null;
+  taskId: number | null;
+  project: string;
+  provider: string;
+  prompt: string;
+  effort: string | null;
+  outcome: 'queued' | 'paused' | string;
+  startedMs: number;
+};
+export const adapterCapabilities = (engine: string) =>
+  invoke<AdapterMultimodalCapabilities>('adapter_capabilities', { engine });
+export const flowQueue = {
+  list: (project: string, session: number | null = null) =>
+    invoke<QueuedItem[]>('flow_queue_list', { project, session }),
+  edit: (project: string, run: number, prompt: string, effort: string | null = null) =>
+    invoke<void>('flow_queue_edit', { project, run, prompt, effort }),
+  pause: (project: string, run: number, paused: boolean) =>
+    invoke<void>('flow_queue_pause', { project, run, paused }),
+};
 
 export type CItem = {
   id: string;
@@ -344,6 +413,8 @@ export const sessions = {
   createSubsession: (parentId: number, engine: string, title: string | null = null, skillRole: SkillRole | null = null) =>
     invoke<Session>('session_create_subsession', { parentId, engine, title, skillRole }),
   history: (id: number) => invoke<any[]>('session_history', { id }),
+  acpPartialProjection: (id: number, expectedHost: string, expectedProject: string, after: AcpPartialCursor | null = null) =>
+    invoke<AcpPartialProjection>('session_acp_partial_projection', { id, expectedHost, expectedProject, after }),
   deleteHistory: (id: number) => invoke<void>('session_history_delete', { id }),
   result: (id: number) => invoke<string>('session_result', { id }),
   send: (id: number, text: string, effort: string | null, task: number | null, attachments: ChatAttachment[], expectedEngine: string) => invoke<void>('session_send', { id, text, effort, task, attachments, expectedEngine }).then(() => { window.dispatchEvent(new CustomEvent('filigranas:session-sent', { detail: { id } })); }),

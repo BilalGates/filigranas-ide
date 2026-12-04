@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-03T17:48:56.512196+00:00",
+  "author": "Antigravity Carbon Low",
+  "files": [
+    {
+      "path": "scripts/workspace_v13_probe.py",
+      "sha256": "70323e1143123e9249531b0d7cb31ce932dc4b2cdf546d8c19f43037d304d99e"
+    },
+    {
+      "path": "tests/test_workspace_v13_probe.py",
+      "sha256": "ecdb613e67580c707ce6355daa7227504d646303c98d00e0a5ddaad3077cf6c1"
+    },
+    {
+      "path": "docs/consolidacion/sesiones/NEON_PROBE.md",
+      "sha256": "564df263e44f62d1d264a31ad666a99bf2b72a13e95d7fc33146b37016bc6187"
+    }
+  ],
+  "unitTests": {
+    "passed": 12,
+    "failed": 0
+  },
+  "realContinuousOutputSmoke": {
+    "timeoutSeconds": 0.15,
+    "durationMs": 151,
+    "retainedStdoutBytes": 16384,
+    "timedOut": true,
+    "outputTruncated": true
+  },
+  "hostProbe": "host-probe.json",
+  "scope": "CLI detection, no real integration certified",
+  "windowsCapture": "unavailable; no process or file creation"
+}

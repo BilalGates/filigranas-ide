@@ -1,0 +1,36 @@
+[
+  {
+    "model": "gemini-4-carbon-medium",
+    "status": "responded",
+    "effectiveConfig": [
+      {
+        "id": "model",
+        "value": "gemini-4-carbon"
+      },
+      {
+        "id": "thought_level",
+        "value": "medium"
+      }
+    ],
+    "stopReason": "end_turn",
+    "markerReceived": true,
+    "capacity503Observed": false
+  },
+  {
+    "model": "gemini-4-hydrogen-medium",
+    "status": "responded",
+    "effectiveConfig": [
+      {
+        "id": "model",
+        "value": "gemini-4-hydrogen"
+      },
+      {
+        "id": "thought_level",
+        "value": "medium"
+      }
+    ],
+    "stopReason": "end_turn",
+    "markerReceived": true,
+    "capacity503Observed": false
+  }
+]

@@ -386,8 +386,12 @@ export class Conversacion {
     this.apagar.forEach((f) => f());
   }
 
+  async enviarConBloques(texto: string, esfuerzo: string | null, tarea: number | null, adjuntos: ChatAttachment[] = [], blocks: import('../ipc').MessageBlock[] | null = null) {
+    return this.enviar(texto, esfuerzo, tarea, adjuntos, blocks);
+  }
+
   /** Envía un mensaje propio; se pinta al momento y se retira si falla (F12). */
-  async enviar(texto: string, esfuerzo: string | null, tarea: number | null, adjuntos: ChatAttachment[] = []) {
+  async enviar(texto: string, esfuerzo: string | null, tarea: number | null, adjuntos: ChatAttachment[] = [], blocks?: import('../ipc').MessageBlock[] | null) {
     const id = localMessageId();
     this.hora(id);
     this.e.envios[id] = 'sending';
@@ -395,7 +399,7 @@ export class Conversacion {
     this.e.error = null; this.e.enMarcha = true;
     this.cambio();
     try {
-      await sessions.send(this.id, texto, this.claude ? esfuerzo : null, tarea, adjuntos, this.sesion.engine);
+      await sessions.send(this.id, texto, this.claude ? esfuerzo : null, tarea, adjuntos, this.sesion.engine, blocks ?? null);
       delete this.e.envios[id];
     } catch (err) {
       this.e.envios[id] = 'failed';

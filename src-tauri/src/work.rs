@@ -16,12 +16,24 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            tests TEXT, evidence TEXT, reviewed_head TEXT, pr_url TEXT,
            created_at INTEGER NOT NULL DEFAULT (unixepoch())
          );
-         CREATE UNIQUE INDEX IF NOT EXISTS work_project_active ON work_sessions(project) WHERE state!='finished';
          CREATE TABLE IF NOT EXISTS work_agents (
            session_id INTEGER PRIMARY KEY REFERENCES sessions(id),
            work_id INTEGER NOT NULL REFERENCES work_sessions(id),
            paths TEXT NOT NULL DEFAULT '[\".\"]'
          );",
+    )?;
+    migrate_multi_workspace(conn)
+}
+
+/// Evolución aditiva WS-01: permite múltiples `work_sessions` activas por proyecto
+/// cuando cada una opera en su propio `checkout` aislado, manteniendo exclusión
+/// estricta por `(project, COALESCE(checkout, project))`.
+pub(crate) fn migrate_multi_workspace(conn: &Connection) -> rusqlite::Result<()> {
+    crate::db::add_columns(conn, "work_sessions", &[("checkout", "TEXT")])?;
+    conn.execute_batch(
+        "DROP INDEX IF EXISTS work_project_active;
+         CREATE UNIQUE INDEX IF NOT EXISTS work_checkout_active
+             ON work_sessions(project, COALESCE(checkout, project)) WHERE state != 'finished';",
     )
 }
 
@@ -37,6 +49,8 @@ pub struct Work {
     pub evidence: Option<String>,
     pub reviewed_head: Option<String>,
     pub pr_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
     pub agents: Vec<Agent>,
 }
 
@@ -51,26 +65,132 @@ pub struct Agent {
     pub isolated: bool,
 }
 
-pub fn current(conn: &Connection, project: &str) -> CmdResult<Option<Work>> {
-    let work = conn.query_row(
-        "SELECT id,objective,branch,base_commit,state,tests,evidence,reviewed_head,pr_url
-         FROM work_sessions WHERE project=?1 ORDER BY (state!='finished') DESC,id DESC LIMIT 1",
-        [project], |r| Ok(Work { id: r.get(0)?, objective: r.get(1)?, branch: r.get(2)?,
-            base_commit: r.get(3)?, state: r.get(4)?, tests: r.get(5)?, evidence: r.get(6)?,
-            reviewed_head: r.get(7)?, pr_url: r.get(8)?, agents: Vec::new() }),
-    ).optional().map_err(err)?;
-    work.map(|mut work| {
-        let mut stmt = conn.prepare(
+fn load_agents(conn: &Connection, work_id: i64) -> CmdResult<Vec<Agent>> {
+    let mut stmt = conn
+        .prepare(
             "SELECT a.session_id,s.name,a.paths,s.closed,EXISTS(SELECT 1 FROM task_runs r WHERE r.session_id=s.id AND r.ended_ms IS NULL),s.worktree IS NOT NULL
              FROM work_agents a JOIN sessions s ON s.id=a.session_id WHERE a.work_id=?1 ORDER BY s.id",
-        ).map_err(err)?;
-        work.agents = stmt.query_map([work.id], |r| {
+        )
+        .map_err(err)?;
+    let agents = stmt
+        .query_map([work_id], |r| {
             let paths: String = r.get(2)?;
-            Ok(Agent { session_id: r.get(0)?, name: r.get(1)?, paths: serde_json::from_str(&paths).unwrap_or_else(|_| vec![".".into()]),
-                closed: r.get(3)?, running: r.get(4)?, isolated: r.get(5)? })
-        }).map_err(err)?.collect::<rusqlite::Result<_>>().map_err(err)?;
-        Ok(work)
-    }).transpose()
+            Ok(Agent {
+                session_id: r.get(0)?,
+                name: r.get(1)?,
+                paths: serde_json::from_str(&paths).unwrap_or_else(|_| vec![".".into()]),
+                closed: r.get(3)?,
+                running: r.get(4)?,
+                isolated: r.get(5)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    Ok(agents)
+}
+
+fn read_work_row(r: &rusqlite::Row) -> rusqlite::Result<Work> {
+    Ok(Work {
+        id: r.get(0)?,
+        objective: r.get(1)?,
+        branch: r.get(2)?,
+        base_commit: r.get(3)?,
+        state: r.get(4)?,
+        tests: r.get(5)?,
+        evidence: r.get(6)?,
+        reviewed_head: r.get(7)?,
+        pr_url: r.get(8)?,
+        checkout: r.get(9)?,
+        agents: Vec::new(),
+    })
+}
+
+pub fn current(conn: &Connection, project: &str) -> CmdResult<Option<Work>> {
+    let work = conn
+        .query_row(
+            "SELECT id,objective,branch,base_commit,state,tests,evidence,reviewed_head,pr_url,checkout
+             FROM work_sessions WHERE project=?1 ORDER BY (state!='finished') DESC,id DESC LIMIT 1",
+            [project],
+            read_work_row,
+        )
+        .optional()
+        .map_err(err)?;
+    work.map(|mut w| {
+        w.agents = load_agents(conn, w.id)?;
+        Ok(w)
+    })
+    .transpose()
+}
+
+/// Lista todos los workspaces/sesiones de trabajo activos en paralelo de un proyecto (WS-01).
+pub fn list_active(conn: &Connection, project: &str) -> CmdResult<Vec<Work>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id,objective,branch,base_commit,state,tests,evidence,reviewed_head,pr_url,checkout
+             FROM work_sessions WHERE project=?1 AND state!='finished' ORDER BY id ASC",
+        )
+        .map_err(err)?;
+    let mut works = stmt
+        .query_map([project], read_work_row)
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    for w in &mut works {
+        w.agents = load_agents(conn, w.id)?;
+    }
+    Ok(works)
+}
+
+/// Registra un workspace/objetivo adicional aislado en su propio `checkout` (WS-01).
+pub fn create_isolated(
+    conn: &Connection,
+    project: &str,
+    objective: &str,
+    branch: &str,
+    checkout: &str,
+) -> CmdResult<Work> {
+    let objective = objective.trim();
+    let branch = branch.trim();
+    if objective.is_empty() {
+        return Err("falta el objetivo del workspace".into());
+    }
+    if branch.is_empty() {
+        return Err("falta la rama del workspace".into());
+    }
+    let checkout_path = Path::new(checkout);
+    if !checkout_path.is_dir() {
+        return Err("el checkout del workspace no existe".into());
+    }
+    let canonical = crate::paths::to_string(&crate::paths::canonical(checkout_path).map_err(err)?);
+    let project_id = crate::project_identity::authorized_id_for_path(conn, project)?;
+    let inserted = conn.execute(
+        "INSERT INTO work_sessions(project, objective, branch, state, project_id, checkout)
+         VALUES(?1, ?2, ?3, 'active', ?4, ?5)",
+        params![project, objective, branch, project_id, canonical],
+    );
+    match inserted {
+        Ok(1) => {}
+        Err(rusqlite::Error::SqliteFailure(code, _))
+            if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                || code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
+        {
+            return Err("ya existe un workspace activo en ese checkout".into());
+        }
+        Err(e) => return Err(err(e)),
+        other => return Err(format!("inserción inesperada de workspace: {other:?}")),
+    }
+    let id = conn.last_insert_rowid();
+    let mut work = conn
+        .query_row(
+            "SELECT id,objective,branch,base_commit,state,tests,evidence,reviewed_head,pr_url,checkout
+             FROM work_sessions WHERE id=?1",
+            [id],
+            read_work_row,
+        )
+        .map_err(err)?;
+    work.agents = load_agents(conn, work.id)?;
+    Ok(work)
 }
 
 pub fn idle(conn: &Connection, project: &str) -> CmdResult<()> {
@@ -389,6 +509,30 @@ pub fn work_current(state: State<AppState>, project: String) -> CmdResult<Option
     let conn = state.db.lock().map_err(err)?;
     let project = crate::workspace::project_path(&conn, &project)?;
     current(&conn, &project)
+}
+
+#[tauri::command]
+pub fn work_list_active(state: State<AppState>, project: String) -> CmdResult<Vec<Work>> {
+    let conn = state.db.lock().map_err(err)?;
+    let project = crate::workspace::project_path(&conn, &project)?;
+    list_active(&conn, &project)
+}
+
+#[tauri::command]
+pub fn work_create_isolated(
+    app: AppHandle,
+    state: State<AppState>,
+    project: String,
+    objective: String,
+    branch: String,
+    checkout: String,
+) -> CmdResult<Work> {
+    let conn = state.db.lock().map_err(err)?;
+    let project = crate::workspace::project_path(&conn, &project)?;
+    let work = create_isolated(&conn, &project, &objective, &branch, &checkout)?;
+    drop(conn);
+    changed(&app, &project);
+    Ok(work)
 }
 
 #[tauri::command]
@@ -716,5 +860,52 @@ mod tests {
         assert!(overlap("src", "src/api.rs"));
         assert!(!overlap("src/ui", "src/ui2"));
         assert!(overlap(".", "docs"));
+    }
+
+    #[test]
+    fn multi_workspace_allows_distinct_checkouts_and_blocks_duplicate_checkout() {
+        let (dir, project, mut conn) = fixture();
+        let wt_a = dir.join("wt-a");
+        let wt_b = dir.join("wt-b");
+        std::fs::create_dir_all(&wt_a).unwrap();
+        std::fs::create_dir_all(&wt_b).unwrap();
+
+        let main_w = start(&mut conn, &project, "Principal", "feat", "principal", false).unwrap();
+        let iso_a = create_isolated(
+            &conn,
+            &project,
+            "Objetivo aislado A",
+            "feat/aislado-a",
+            &wt_a.to_string_lossy(),
+        )
+        .unwrap();
+        let iso_b = create_isolated(
+            &conn,
+            &project,
+            "Objetivo aislado B",
+            "feat/aislado-b",
+            &wt_b.to_string_lossy(),
+        )
+        .unwrap();
+        assert_ne!(iso_a.id, iso_b.id);
+        assert_ne!(iso_a.checkout, iso_b.checkout);
+
+        let active = list_active(&conn, &project).unwrap();
+        let ids: Vec<i64> = active.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![main_w.id, iso_a.id, iso_b.id]);
+
+        // Duplicate active workspace on the same checkout must be rejected.
+        let dup = create_isolated(
+            &conn,
+            &project,
+            "Duplicado en A",
+            "feat/dup-a",
+            &wt_a.to_string_lossy(),
+        )
+        .unwrap_err();
+        assert!(dup.contains("ya existe un workspace activo"), "{dup}");
+
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

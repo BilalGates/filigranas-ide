@@ -67,7 +67,10 @@ export function montarAdjuntos() {
       { sep: true },
       { l: 'Bandeja rápida de ideas', fn: () => ACT.abrirBandejaIdeas?.(el) },
       { l: 'Cola de turnos', fn: () => ACT.abrirColaTurnos?.(el) },
+      { l: 'Revisión cruzada (SHA)', fn: () => ACT.abrirRevisionCruzada?.(el) },
+      { l: 'Economía de contexto y relevo', fn: () => ACT.abrirEconomiaContexto?.(el) },
       { l: 'Control global y cuotas', fn: () => ACT.abrirControlGlobal?.(el) },
+      { l: 'Integraciones (Remote/Dokploy/CF)', fn: () => ACT.abrirPanelIntegraciones?.(el) },
     ], { label: 'Añadir' });
   };
   document.addEventListener('paste', (ev) => {

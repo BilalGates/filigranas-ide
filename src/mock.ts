@@ -412,27 +412,125 @@ mockIPC(
       case 'qa_session_control':
       case 'qa_authorize_action':
         throw new Error('qa_policy_not_persisted_in_simulation');
-      case 'context_compactions_list':
-      case 'cross_review_list':
-        return [];
-      case 'cross_review_invalidate_head':
-        return 0;
-      case 'context_compact':
-      case 'handoff_tx_request':
+      case 'context_compactions_list': {
+        const project = String((args as Record<string, unknown> | undefined)?.project ?? '');
+        return mockCompactions.filter((c) => !project || c.project === project);
+      }
+      case 'context_compact': {
+        const a0 = (args as Record<string, unknown> | undefined) ?? {};
+        const project = String(a0.project ?? '');
+        const scope = String(a0.scope ?? 'general');
+        const criteria = String(a0.criteria ?? '');
+        const turns = Array.isArray(a0.turns) ? a0.turns : [];
+        const orig = turns.reduce((n: number, t: any) => n + String(t?.text ?? '').length, 0);
+        const comp = Math.max(40, Math.floor(orig * 0.45));
+        const item = {
+          id: mockCompactions.length + 1,
+          project,
+          scope,
+          version: mockCompactions.filter((c) => c.project === project && c.scope === scope).length + 1,
+          sourceSha256: 'sim-sha256-0001',
+          originalChars: orig,
+          compactedChars: comp,
+          reductionPercent: orig > 0 ? ((orig - comp) / orig) * 100 : 0,
+          criteriaPreserved: criteria,
+          summaryText: `Compactado (${turns.length} turnos)`,
+          createdAt: Math.floor(Date.now() / 1000),
+        };
+        mockCompactions.unshift(item);
+        return item;
+      }
+      case 'handoff_tx_request': {
+        const input = ((args as Record<string, unknown> | undefined)?.input ?? {}) as Record<string, unknown>;
+        const now = Math.floor(Date.now() / 1000);
+        return {
+          id: ++mockHandoffNextId,
+          project: String(input.project ?? ''),
+          logicalThread: String(input.logicalThread ?? 'main'),
+          fromProvider: String(input.fromProvider ?? 'codex'),
+          toProvider: String(input.toProvider ?? 'claude'),
+          checkout: String(input.checkout ?? ''),
+          permissionCeiling: 'ask',
+          checkpointJson: null,
+          originStopped: false,
+          state: 'requested',
+          createdAt: now,
+          updatedAt: now,
+        };
+      }
       case 'handoff_tx_advance':
-      case 'cross_review_create':
+        throw new Error('e2_state_not_persisted_in_simulation');
+      case 'cross_review_list': {
+        const project = String((args as Record<string, unknown> | undefined)?.project ?? '');
+        return mockCrossReviews.filter((r) => !project || r.project === project);
+      }
+      case 'cross_review_create': {
+        const input = ((args as Record<string, unknown> | undefined)?.input ?? {}) as Record<string, unknown>;
+        const created = {
+          id: mockCrossReviews.length + 1,
+          project: String(input.project ?? ''),
+          headSha: String(input.headSha ?? ''),
+          reviewerEngine: String(input.reviewerEngine ?? 'claude'),
+          reviewerModel: (input.reviewerModel as string | null | undefined) ?? null,
+          status: (input.status as 'open' | 'approved' | 'changes_requested' | undefined) ?? 'open',
+          summary: String(input.summary ?? ''),
+          createdAt: Math.floor(Date.now() / 1000),
+        };
+        mockCrossReviews.unshift(created);
+        return created;
+      }
+      case 'cross_review_invalidate_head': {
+        const project = String((args as Record<string, unknown> | undefined)?.project ?? '');
+        const sha = String((args as Record<string, unknown> | undefined)?.currentHeadSha ?? '');
+        let count = 0;
+        for (const r of mockCrossReviews) {
+          if (r.project === project && r.headSha !== sha && r.status !== 'stale') {
+            r.status = 'stale';
+            count++;
+          }
+        }
+        return count;
+      }
       case 'cross_review_comment_add':
         throw new Error('e2_state_not_persisted_in_simulation');
       case 'remote_devices_list':
         return [];
       case 'remote_invite_create':
+        return {
+          id: 1,
+          code: 'PAIR-DEMO-1234',
+          hostId: 'sim-host',
+          hostFingerprint: 'fp-sim-abcdef0123456789',
+          expiresAt: Math.floor(Date.now() / 1000) + 300,
+        };
+      case 'dokploy_link_save': {
+        const input = ((args as Record<string, unknown> | undefined)?.input ?? {}) as Record<string, unknown>;
+        return {
+          id: 1,
+          project: String(input.project ?? ''),
+          environment: String(input.environment ?? 'staging'),
+          appId: String(input.appId ?? ''),
+          endpointUrl: String(input.endpointUrl ?? ''),
+          autoDeployDetected: false,
+          createdAt: Math.floor(Date.now() / 1000),
+        };
+      }
+      case 'cloudflare_zone_save': {
+        const input = ((args as Record<string, unknown> | undefined)?.input ?? {}) as Record<string, unknown>;
+        return {
+          zoneId: String(input.zoneId ?? 'zone-demo'),
+          project: String(input.project ?? ''),
+          zoneName: String(input.zoneName ?? ''),
+          dnsWriter: String(input.dnsWriter ?? 'cloudflare_direct'),
+          tlsMode: 'full_strict',
+          createdAt: Math.floor(Date.now() / 1000),
+        };
+      }
       case 'remote_invite_accept':
       case 'remote_device_revoke':
       case 'remote_lease_acquire':
-      case 'dokploy_link_save':
       case 'dokploy_deploy_plan':
       case 'dokploy_rollback_plan':
-      case 'cloudflare_zone_save':
       case 'cloudflare_dns_plan_create':
       case 'cloudflare_dns_plan_transition':
         throw new Error('e3_e4_state_not_persisted_in_simulation');
@@ -1265,6 +1363,30 @@ let mockGlobalPaused = false;
 const mockQuotaPolicies = new Map<string, string>();
 let mockInboxNextId = 1;
 let mockInboxTaskId = 500;
+let mockHandoffNextId = 10;
+const mockCompactions: {
+  id: number;
+  project: string;
+  scope: string;
+  version: number;
+  sourceSha256: string;
+  originalChars: number;
+  compactedChars: number;
+  reductionPercent: number;
+  criteriaPreserved: string;
+  summaryText: string;
+  createdAt: number;
+}[] = [];
+const mockCrossReviews: {
+  id: number;
+  project: string;
+  headSha: string;
+  reviewerEngine: string;
+  reviewerModel: string | null;
+  status: 'open' | 'approved' | 'changes_requested' | 'stale';
+  summary: string;
+  createdAt: number;
+}[] = [];
 const mockFlowQueue: {
   id: number;
   sessionId: number | null;

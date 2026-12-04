@@ -1473,3 +1473,20 @@ export const workSessions = {
   prepare: (project: string, tests: string, evidence: string) => invoke<void>('work_prepare', { project, tests, evidence }),
   resume: (project: string) => invoke<void>('work_resume', { project }),
 };
+
+// Lease atómico de escritor único por (host_id, checkout) (WS-02 P0).
+export type WriterLease = {
+  hostId: string;
+  checkout: string;
+  runId: number;
+  sessionId: number | null;
+  generation: number;
+  uncertain: boolean;
+  acquiredAt: number;
+  updatedAt: number;
+};
+export const writerLeases = {
+  list: (hostId: string | null = null) => invoke<WriterLease[]>('writer_lease_list', { hostId }),
+  reconcile: (hostId: string, checkout: string, runId: number, generation: number, confirmedExited: boolean) =>
+    invoke<boolean>('writer_lease_reconcile', { hostId, checkout, runId, generation, confirmedExited }),
+};

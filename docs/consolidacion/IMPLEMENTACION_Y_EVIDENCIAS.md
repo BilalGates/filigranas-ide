@@ -1,7 +1,7 @@
 # Registro Maestro de Implementación y Evidencias — Filigranas IDE v1.3
 
 **Última actualización:** 2026-12-04
-**SHA base activo:** `f6abf6d` (`origin/main`); diagnóstico histórico Windows: `e369a3e`
+**SHA base activo:** `0f6a81a` (`origin/main`); diagnóstico histórico Windows: `e369a3e`
 **Rama de trabajo:** `sesion/workspace-v13` (sesión única desde 2026-12-04; esquema histórico de coordinación en §5)
 **Worktree activo:** `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/workspace-v13`
 **Entorno activo:** macOS arm64, Node 26.13.1, pnpm 11.13.1, Cargo 1.100.0. Se conservan abajo los antecedentes Windows.
@@ -240,19 +240,32 @@ Resumen estructurado: [verificacion-integrada.json](evidencias/2026-12-04-macos/
 | **#90** | **MERGED** | Actualización intermedia de este registro de evidencias. |
 | **#91** | **MERGED** | Cola persistente (`Q-02`), tarjetas de turno (`UI-01`), validación de bloques (`CH-01..02`), cursor guante SVG QA (`QA-03`) y E2E Playwright `v13_chat_queue_browser.py`. |
 | **#92** | **MERGED (`e9684c7`)** | `writer_lease` (`WS-02` P0) conectado al despacho real de turnos (`claude.rs`, `codex.rs`), liberación en `runs::finish` y retención conservadora `uncertain = 1` en `runs::recovery` (371 Rust tests OK). |
-| **#93** | **OPEN (CI en curso)** | Multi-workspace por proyecto (`WS-01`): columna `checkout` en `work_sessions`, índice `work_checkout_active`, `work_list_active` y `work_create_isolated` (11/11 `work::`, 12/12 `db::`). |
-| **#94** | **OPEN (CI 3/3 verde)** | Guardia de visión inline en `window.send` (`src/puente/workbench.ts`) + prueba `tests/v13VisionGuard.test.ts` (125/125 TS). |
-| **#95** | **OPEN (CI en curso)** | Paneles UI E2/E3/E4 (`crossReview`, `contextEconomy`, `handoffTx`, `remotePairing`, `dokploy`, `cloudflare`) + Playwright `v13_e2_e4_panels_browser.py`. |
-| **#96** | **OPEN (CI en curso)** | **Auditoría P0**: elimina confianza en `mutating_authorized` en `qa_policy.rs` sustituyéndolo por tokens de un solo uso SHA-256 (`qa_mutation_approvals`, `grant_mutation_approval`) y añade ciclo real de subprocesos `sbx` en `sandbox.rs` (sin fallback a Docker Engine). |
-| **#97** | **OPEN (CI en curso)** | Transporte HTTP/TCP real en `dokploy.rs` (`execute_deployment_via_api`), `cloudflare.rs` (`apply_dns_plan_via_api`, `reconcile_dns_plan_via_api`: nunca `applied` sin `success:true` del proveedor) y `remote_pairing.rs` (`handle_authenticated_http_request`, `serve_single_http_connection`), verificados contra `std::net::TcpListener`. |
+| **#93** | **MERGED** | Multi-workspace por proyecto (`WS-01`): columna `checkout` en `work_sessions`, índice `work_checkout_active`, `work_list_active` y `work_create_isolated` (11/11 `work::`, 12/12 `db::`). |
+| **#94** | **MERGED** | Guardia de visión inline en `window.send` (`src/puente/workbench.ts`) + prueba `tests/v13VisionGuard.test.ts` (125/125 TS). |
+| **#95** | **MERGED** | Paneles UI E2/E3/E4 (`crossReview`, `contextEconomy`, `handoffTx`, `remotePairing`, `dokploy`, `cloudflare`) + Playwright `v13_e2_e4_panels_browser.py`. |
+| **#96** | **MERGED** | **Auditoría P0**: elimina confianza en `mutating_authorized` en `qa_policy.rs` sustituyéndolo por tokens de un solo uso SHA-256 (`qa_mutation_approvals`, `grant_mutation_approval`) y añade ciclo real de subprocesos `sbx` en `sandbox.rs` (sin fallback a Docker Engine). |
+| **#97** | **MERGED** | Transporte HTTP/TCP real en `dokploy.rs`, `cloudflare.rs` y `remote_pairing.rs` verificados contra `std::net::TcpListener`. |
+| **#98** | **MERGED** | Actualización intermedia de este registro de evidencias. |
+| **#99** | **MERGED** | Correcciones P0/P1 de auditoría independiente en `automation.rs`, `delivery_auto.rs`, `handoff_tx.rs` y `quota_policy.rs`. |
+| **#100** | **MERGED** | Separación de workspace principal frente a workspaces aislados en `work.rs`. |
+| **#101** | **MERGED** | P0 seguridad: bloquea transición manual a `applied`/`reconciled`/`uncertain` en `cloudflare.rs`; `dokploy.rs` exige verificación real de estado + SHA/digest; `qa_policy.rs` vincula token a `(session_id, origin, actor_id, action_kind, target_selector)`. |
+| **#102** | **MERGED (`0f6a81a`)** | P0 aislamiento multi-workspace en `work.rs` (`by_id`, `active_for_checkout`, `for_session` en `join`, `assign`, `before_turn`, `context`, `start`, `git_idle`). |
+| **#103** | **OPEN (file-disjoint)** | P0 `work.rs`: `create_isolated` valida pertenencia real del worktree al repositorio (`git rev-parse --git-common-dir`), rama actual (`git branch --show-current`) y `HEAD` real. |
+| **#104** | **OPEN (file-disjoint)** | P0 `sandbox.rs`: libera `state.db.lock()` antes de invocar `sbx` externo y añade `run_sbx_with_timeout` (60s con hilos lectores concurrentes y `kill+wait` al expirar). |
+| **#105** | **OPEN (CI 3/3 verde)** | P0 `dokploy.rs`, `cloudflare.rs`, `qa_policy.rs`: tokens backend SHA-256 de un solo uso para producción/rollback en Dokploy + `provider_deployment_id`; `GET` previo para diferenciar `POST` vs `PUT /dns_records/{id}` y detectar conflictos en Cloudflare; `lease_generation` + `params_hash` en QA (`take_control` invalida tokens previos). |
+| **#106** | **OPEN (CI 3/3 verde)** | P0 `runs.rs`: columna aditiva `queue_blocks_json`, `prepare_queued_message`, `flow_enqueue(..., blocks)` y despacho en `wake_queue` preservando bloques multimodales ordenados y bloqueando adaptadores sin visión. |
+| **#107** | **OPEN (file-disjoint)** | P1 `remote_pairing.rs`, `lib.rs`, `src/ipc.ts`, `src/mock.ts`: runtime HTTP persistente independiente de la ventana (`RemoteRuntime`/`start_remote_server`), autorización por proyecto (`remote_device_projects`), firma HMAC-SHA256 anti-replay (±300s), comandos remotos auditados con fencing de lease y streaming SSE con cursor `since_id`/`Last-Event-ID`. Elimina todos los `#[allow(dead_code)]` de `remote_pairing.rs`. |
+| **#108** | **OPEN (file-disjoint)** | P1 `browser.rs`, `src/puente/v13.ts`: acciones reales de Browser QA sobre el WebView embebido (`BrowserQaAction`, `build_qa_action_script`, `browser_qa_execute`) y eliminación del fallback simulado `(120, 120)` en el cursor QA (ahora vinculado a eventos reales `browser:qa_action` / `filigranas:qa-action`). |
 
 ### 8.4 Separación estricta: verificado local/sintético vs bloqueos externos reales
 
+- **Coordinación multiagente:** los proveedores externos solicitados (**Antigravity Neon Medium** y **GPT-6.1 Sol Medium**) no están disponibles en el conjunto de herramientas de esta sesión; se registra explícitamente el bloqueo y se continúa sin simular su participación.
 - **Verificado localmente (sintético / loopback — NO equivale a certificación de infraestructura externa):**
-  - Integración HTTP/TCP real contra `std::net::TcpListener` en `dokploy.rs`, `cloudflare.rs` y `remote_pairing.rs` (cabeceras de autenticación por `stdin`, `200`/`500`/corte de socket → `uncertain`, `401` tras revocación).
-  - Ciclo real de subprocesos `sbx` en `sandbox.rs` verificado con binario `sbx` de prueba en scratch temporal.
+  - Integración HTTP/TCP real contra `std::net::TcpListener` en `dokploy.rs`, `cloudflare.rs` y `remote_pairing.rs` (servidor persistente multi-conexión, cabeceras de autenticación por `stdin`, HMAC-SHA256, autorización por proyecto, SSE con reconexión por cursor, `200`/`401`/`403`/`500`/corte de socket → `uncertain`).
+  - Ciclo real de subprocesos `sbx` con timeout y cancelación en `sandbox.rs` verificado con ejecutable de prueba en scratch temporal.
   - E2E de navegador con Playwright (`v13_ui_browser.py`, `v13_chat_queue_browser.py`, `v13_e2_e4_panels_browser.py`, `workspace_selection_browser.py`) sobre Vite `?nucleo=simulado`.
 - **Bloqueos externos reales (capacidad mantenida deshabilitada / sin simular pase nativo):**
   - **Docker Sandboxes (`sbx`):** binario `sbx` ausente en este Mac (`which sbx` → not found; `Docker 29.9.2` presente, fallback prohibido). Bloquea ensayos nativos `SB-04..06` / `GF Sandboxes`.
   - **Entornos externos reales:** sin ThinkPad remoto emparejado (`RM-06`), sin instancia Dokploy staging (`DP-*`) y sin zona Cloudflare de ensayo (`CF-*`).
   - **Especificación v1.3 truncada en §21 (345 líneas):** siguen faltando los escenarios `T00–T123` y las secciones `§§22–23`; ningún gate (`G0–G11`, `GA`, `GF`, `GE1–GE5`) se declara certificado.
+- **Siguiente paso tras fusionar PRs #103–#108:** registrar en `lib.rs`, `src/ipc.ts` y `src/puente/v13.ts` los comandos restantes (`qa_mutation_grant`, `dokploy_approval_grant`/`execute`/`verify`, `cloudflare_dns_plan_apply`/`reconcile`, `sandbox_exec`/`stop`/`remove`, `browser_qa_execute`) eliminando el resto de `#[allow(dead_code)]`, y cablear el envío de `blocks` ordenados desde `src/puente/workbench.ts`.

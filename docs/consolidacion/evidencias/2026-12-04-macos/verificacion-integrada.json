@@ -1,0 +1,60 @@
+{
+  "date": "2026-12-04",
+  "base": "f6abf6d",
+  "mode": "single-session",
+  "scope": "C0+S1+S2+S3(test-only)+S4(ACP partial)+N1/N2+S5(harness fix)+S6(identity v2)+S7(writer_admission_probe test-only)+S8(Codex command/exec sandbox ignored test)+S9(ED-01 scoped versioned files & PtyScope), candidato local sin commit",
+  "provenance": {
+    "s5HarnessFix": "recovered from historical worktree v13-sol-runtime (tmp patch absent) and refined to select latest resource entry",
+    "s7Probe": "recovered from historical worktree v13-sol-runtime (tmp patch absent), reviewed and verified in-session",
+    "s8CodexSandbox": "implemented and verified in-session against codex-cli 0.173.0 schema",
+    "s9ScopedFilesAndPty": "implemented and verified in-session (paths::inside_strict, scoped_read_text/scoped_write_text SHA-256, PtyScope/pty_scopes)"
+  },
+  "checks": [
+    {
+      "command": "pnpm test",
+      "passed": 121,
+      "failed": 0
+    },
+    {
+      "command": "pnpm build",
+      "exit": 0,
+      "warning": "Tauri event dynamic/static import preexistente"
+    },
+    {
+      "command": "python3 -B -m unittest discover -s tests -p 'test_workspace_v13_probe*.py'",
+      "passed": 14,
+      "failed": 0
+    },
+    {
+      "command": "WORKSPACE_SELECTION_URL='http://127.0.0.1:1473/?nucleo=simulado' uv run --with playwright python3 tests/browser/workspace_selection_browser.py",
+      "exit": 0,
+      "backend": "simulado, puente real"
+    },
+    {
+      "command": "cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --quiet",
+      "passed": 340,
+      "failed": 0,
+      "ignored": 21
+    },
+    {
+      "command": "cargo test --locked --offline --manifest-path src-tauri/Cargo.toml antigravity::tests::macos_policy_is_effective_for_native_operations_and_descendants -- --ignored --exact --nocapture",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "command": "cargo test --locked --offline --manifest-path src-tauri/Cargo.toml codex::tests::real_codex_sandbox_command_exec_enforces_readonly_and_workspace_write -- --ignored --exact --nocapture",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "command": "cargo clippy --locked --offline --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit": 0
+    }
+  ],
+  "limitations": [
+    "Especificación v1.3 sigue incompleta (sin escenarios T00-T123 ni §§22-23); ningún gate certificado",
+    "S7 es solo cfg(test), sin leases productivos ni protección de editor/PTY/servicios/Git",
+    "S8 solo prueba command/exec nativo de codex-cli 0.173.0 en macOS; no certifica PM completo, cambio de roles, quiescencia ni leases",
+    "Sin commits, push, PR ni nueva instalación de aplicación"
+  ]
+}

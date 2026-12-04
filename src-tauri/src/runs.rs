@@ -228,13 +228,14 @@ pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()
              (SELECT 1 FROM task_runs r WHERE r.task_id=tasks.id AND r.ended_ms IS NULL)",
             params![run,next],
         )?;
+        // Liberar el lease de escritor de forma atómica dentro de la misma transacción que cierra el run.
+        crate::writer_lease::release_for_run(&tx, run)?;
     }
     tx.commit()?;
     // La evidencia de las capacidades se fija al terminar, con lo que dejó esta
     // ejecución, y no cuando alguien abra el panel (F08, D03).
     if ended {
         let _ = crate::capabilities::usage_for_runs(conn, &[run]);
-        let _ = crate::writer_lease::release_for_run(conn, run);
     }
     Ok(())
 }
@@ -1045,8 +1046,11 @@ pub fn edit_queued(conn: &Connection, project: &str, run: i64, prompt: &str, eff
     if prompt.trim().is_empty() {
         return Err("el mensaje en cola no puede quedar vacío".into());
     }
+    ensure_queue_blocks_col(conn).map_err(err)?;
+    // Al editar el prompt de un turno en cola se invalida queue_blocks_json para evitar
+    // que wake_queue despache bloques obsoletos ignorando la edición del usuario.
     let updated = conn.execute(
-        "UPDATE task_runs SET prompt = ?3, queue_effort = ?4
+        "UPDATE task_runs SET prompt = ?3, queue_effort = ?4, queue_blocks_json = NULL
          WHERE id = ?1 AND project = ?2 AND ended_ms IS NULL AND outcome IN ('queued', 'paused')",
         params![run, project, prompt, effort],
     ).map_err(err)?;

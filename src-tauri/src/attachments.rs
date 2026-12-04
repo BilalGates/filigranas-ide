@@ -320,9 +320,14 @@ impl Message {
         Ok(SerializedMessage::Mapped { text: parts.join("\n"), images })
     }
 
-    /// Construye el payload ordenado de Claude preservando un prefijo de contexto
-    /// añadido por el backend (task/PM/capabilities) sin reordenar los bloques del usuario.
-    pub fn claude_ordered_payload(&self, context_prefix: Option<&str>, extra_images: Vec<Value>) -> CmdResult<Value> {
+    /// Construye el payload ordenado de Claude preservando tanto el prefijo como el sufijo de contexto
+    /// añadidos por el backend (task/PM/work/handoff) sin reordenar los bloques del usuario.
+    pub fn claude_ordered_payload(
+        &self,
+        context_prefix: Option<&str>,
+        context_suffix: Option<&str>,
+        extra_images: Vec<Value>,
+    ) -> CmdResult<Value> {
         let SerializedMessage::Interleaved { mut claude, .. } =
             self.serialize_for(AdapterCapabilities::for_engine("claude"))?
         else {
@@ -332,11 +337,18 @@ impl Message {
             claude.insert(0, json!({ "type": "text", "text": prefix }));
         }
         claude.extend(extra_images);
+        if let Some(suffix) = context_suffix.map(str::trim).filter(|s| !s.is_empty()) {
+            claude.push(json!({ "type": "text", "text": suffix }));
+        }
         Ok(json!(claude))
     }
 
-    /// Construye el payload ordenado de Codex preservando un prefijo de contexto.
-    pub fn codex_ordered_payload(&self, context_prefix: Option<&str>) -> CmdResult<Vec<Value>> {
+    /// Construye el payload ordenado de Codex preservando prefijo y sufijo de contexto.
+    pub fn codex_ordered_payload(
+        &self,
+        context_prefix: Option<&str>,
+        context_suffix: Option<&str>,
+    ) -> CmdResult<Vec<Value>> {
         let SerializedMessage::Interleaved { mut codex, .. } =
             self.serialize_for(AdapterCapabilities::for_engine("codex"))?
         else {
@@ -345,20 +357,28 @@ impl Message {
         if let Some(prefix) = context_prefix.map(str::trim).filter(|s| !s.is_empty()) {
             codex.insert(0, json!({ "type": "text", "text": prefix, "text_elements": [] }));
         }
+        if let Some(suffix) = context_suffix.map(str::trim).filter(|s| !s.is_empty()) {
+            codex.push(json!({ "type": "text", "text": suffix, "text_elements": [] }));
+        }
         Ok(codex)
     }
 
-    /// Extrae el prefijo añadido por `task_input`/`with_context`/`turn_context`
-    /// respecto al texto plano original del mensaje.
-    pub fn context_prefix<'a>(&self, decorated_input: &'a str) -> Option<&'a str> {
+    /// Extrae tanto el prefijo como el sufijo añadidos por `task_input`/`with_context`/`work::context`
+    /// alrededor del texto plano original del mensaje, evitando perder contexto añadido al final.
+    pub fn context_envelope<'a>(&self, decorated_input: &'a str) -> (Option<&'a str>, Option<&'a str>) {
         if self.text.is_empty() {
             let trimmed = decorated_input.trim();
-            return (!trimmed.is_empty()).then_some(trimmed);
+            return ((!trimmed.is_empty()).then_some(trimmed), None);
         }
-        decorated_input
-            .strip_suffix(&self.text)
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
+        if let Some(idx) = decorated_input.find(&self.text) {
+            let prefix = decorated_input[..idx].trim();
+            let suffix = decorated_input[idx + self.text.len()..].trim();
+            return (
+                (!prefix.is_empty()).then_some(prefix),
+                (!suffix.is_empty()).then_some(suffix),
+            );
+        }
+        (None, None)
     }
 
     pub fn prepare(root: &Path, text: String, attachments: Vec<Attachment>) -> CmdResult<Self> {
@@ -576,6 +596,15 @@ mod tests {
         assert_eq!(codex[2]["text"], "Instrucción entre fotos");
         assert_eq!(codex[3]["type"], "localImage");
         assert_eq!(codex[4]["text"], "Cierre");
+
+        // Verificar que context_envelope preserva tanto prefijo como sufijo añadidos por task/work/handoff.
+        let decorated = format!("[PREFIJO TAREA]\n\n{}\n\n[SUFIJO WORKSPACE]", message.text);
+        let (pref, suff) = message.context_envelope(&decorated);
+        assert_eq!(pref, Some("[PREFIJO TAREA]"));
+        assert_eq!(suff, Some("[SUFIJO WORKSPACE]"));
+        let codex_with_ctx = message.codex_ordered_payload(pref, suff).unwrap();
+        assert_eq!(codex_with_ctx.first().unwrap()["text"], "[PREFIJO TAREA]");
+        assert_eq!(codex_with_ctx.last().unwrap()["text"], "[SUFIJO WORKSPACE]");
     }
 
     #[test]

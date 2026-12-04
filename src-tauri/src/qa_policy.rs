@@ -3,6 +3,7 @@ use std::net::IpAddr;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, Url};
 
 use crate::{err, workspace, AppState, CmdResult};
@@ -20,7 +21,17 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            allowlist     TEXT NOT NULL DEFAULT '[]',
            updated_at    INTEGER NOT NULL DEFAULT (unixepoch()),
            UNIQUE(project, workspace_id, page_key)
-         );",
+         );
+         CREATE TABLE IF NOT EXISTS qa_mutation_approvals (
+           token_hash     TEXT PRIMARY KEY,
+           session_id     INTEGER NOT NULL REFERENCES qa_sessions(id) ON DELETE CASCADE,
+           origin         TEXT NOT NULL,
+           action_summary TEXT NOT NULL,
+           expires_at     INTEGER NOT NULL,
+           consumed_at    INTEGER
+         );
+         CREATE INDEX IF NOT EXISTS qa_mutation_approvals_session
+           ON qa_mutation_approvals(session_id, consumed_at);",
     )
 }
 
@@ -43,8 +54,67 @@ pub struct QaActionCheck {
     pub session_id: i64,
     pub url: String,
     pub mutating: bool,
+    /// Campo heredado: nunca autoriza por sí solo una mutación en el backend.
+    #[allow(dead_code)]
+    #[serde(default)]
     pub mutating_authorized: bool,
+    /// Token de aprobación de un solo uso emitido por `grant_mutation_approval`.
+    #[serde(default)]
+    pub approval_token: Option<String>,
     pub touches_auth_or_captcha: bool,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QaMutationGrant {
+    pub token: String,
+    pub session_id: i64,
+    pub origin: String,
+    pub action_summary: String,
+    pub expires_at: i64,
+}
+
+fn sha256_hex(input: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(input.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// Emite un token de aprobación de un solo uso ligado a `(session_id, origin)` y TTL acotado (10..=300 s).
+#[allow(dead_code)]
+pub fn grant_mutation_approval(
+    conn: &Connection,
+    session_id: i64,
+    target_url: &str,
+    action_summary: &str,
+    ttl_secs: i64,
+) -> CmdResult<QaMutationGrant> {
+    let summary = action_summary.trim();
+    if summary.is_empty() {
+        return Err("qa_mutation_summary_required: describe la acción mutante antes de autorizarla".into());
+    }
+    let session = read_session(conn, session_id)?;
+    let origin = validate_target_url(target_url, &session.allowlist)?;
+    let ttl = ttl_secs.clamp(10, 300);
+    let now: i64 = conn
+        .query_row("SELECT unixepoch()", [], |r| r.get(0))
+        .map_err(err)?;
+    let expires_at = now + ttl;
+    let token = format!("qamut-{}", uuid::Uuid::new_v4());
+    let token_hash = sha256_hex(&token);
+    conn.execute(
+        "INSERT INTO qa_mutation_approvals(token_hash, session_id, origin, action_summary, expires_at)
+         VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![token_hash, session_id, origin, summary, expires_at],
+    )
+    .map_err(err)?;
+    Ok(QaMutationGrant {
+        token,
+        session_id,
+        origin,
+        action_summary: summary.into(),
+        expires_at,
+    })
 }
 
 fn normalize_origin(raw: &str) -> CmdResult<String> {
@@ -194,10 +264,35 @@ pub fn authorize_agent_action(conn: &Connection, check: &QaActionCheck) -> CmdRe
     if check.touches_auth_or_captcha {
         return Err("qa_auth_gate_blocked: prohibido evadir login, MFA o CAPTCHA; cede control al usuario".into());
     }
-    if check.mutating && !check.mutating_authorized {
-        return Err("qa_mutation_denied: acción mutante no autorizada".into());
+    let origin = validate_target_url(&check.url, &session.allowlist)?;
+    if check.mutating {
+        let raw_token = check
+            .approval_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| {
+                "qa_mutation_denied: acción mutante requiere token de aprobación emitido por el backend"
+                    .to_string()
+            })?;
+        let token_hash = sha256_hex(raw_token);
+        let consumed = conn
+            .execute(
+                "UPDATE qa_mutation_approvals
+                 SET consumed_at = unixepoch()
+                 WHERE token_hash = ?1 AND session_id = ?2 AND origin = ?3
+                   AND consumed_at IS NULL AND expires_at >= unixepoch()",
+                params![token_hash, check.session_id, origin],
+            )
+            .map_err(err)?;
+        if consumed != 1 {
+            return Err(
+                "qa_mutation_denied: token de aprobación inválido, caducado, ya consumido o fuera de ámbito"
+                    .into(),
+            );
+        }
     }
-    validate_target_url(&check.url, &session.allowlist)
+    Ok(origin)
 }
 
 #[tauri::command]
@@ -253,6 +348,7 @@ mod tests {
                 url: "http://127.0.0.1:1473/dashboard".into(),
                 mutating: false,
                 mutating_authorized: false,
+                approval_token: None,
                 touches_auth_or_captcha: false,
             },
         )
@@ -270,6 +366,7 @@ mod tests {
                 url: "http://127.0.0.1:1473/dashboard".into(),
                 mutating: false,
                 mutating_authorized: false,
+                approval_token: None,
                 touches_auth_or_captcha: false,
             },
         )
@@ -311,24 +408,66 @@ mod tests {
                     url: bad_url.into(),
                     mutating: false,
                     mutating_authorized: false,
+                    approval_token: None,
                     touches_auth_or_captcha: false,
                 },
             )
             .is_err());
         }
 
+        // Incluso pasando mutating_authorized: true sin token emitido por el backend debe bloquearse.
         let mut_err = authorize_agent_action(
             &conn,
             &QaActionCheck {
                 session_id: s.id,
                 url: "http://127.0.0.1:3000/delete".into(),
                 mutating: true,
-                mutating_authorized: false,
+                mutating_authorized: true,
+                approval_token: None,
                 touches_auth_or_captcha: false,
             },
         )
         .unwrap_err();
         assert!(mut_err.starts_with("qa_mutation_denied:"), "{mut_err}");
+
+        // Con token emitido por el backend: válido una sola vez y solo para ese origen/sesión.
+        let grant = grant_mutation_approval(
+            &conn,
+            s.id,
+            "http://127.0.0.1:3000/delete",
+            "Borrar registro de prueba",
+            60,
+        )
+        .unwrap();
+        assert_eq!(
+            authorize_agent_action(
+                &conn,
+                &QaActionCheck {
+                    session_id: s.id,
+                    url: "http://127.0.0.1:3000/delete".into(),
+                    mutating: true,
+                    mutating_authorized: true,
+                    approval_token: Some(grant.token.clone()),
+                    touches_auth_or_captcha: false,
+                },
+            )
+            .unwrap(),
+            "http://127.0.0.1:3000"
+        );
+        // Reutilización del mismo token debe rechazarse.
+        let replay = authorize_agent_action(
+            &conn,
+            &QaActionCheck {
+                session_id: s.id,
+                url: "http://127.0.0.1:3000/delete".into(),
+                mutating: true,
+                mutating_authorized: true,
+                approval_token: Some(grant.token),
+                touches_auth_or_captcha: false,
+            },
+        )
+        .unwrap_err();
+        assert!(replay.starts_with("qa_mutation_denied:"), "{replay}");
 
         let captcha_err = authorize_agent_action(
             &conn,
@@ -337,6 +476,7 @@ mod tests {
                 url: "http://127.0.0.1:3000/login".into(),
                 mutating: false,
                 mutating_authorized: false,
+                approval_token: None,
                 touches_auth_or_captcha: true,
             },
         )

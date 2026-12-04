@@ -72,6 +72,7 @@ mod git_ops;
 mod window;
 mod workspace;
 mod work;
+mod writer_lease;
 #[cfg(test)]
 mod writer_admission_probe;
 mod updates;
@@ -528,6 +529,8 @@ pub fn run() {
             window::window_backdrop,
             close_guard::editor_unsaved,
             close_guard::close_confirmed,
+            writer_lease::writer_lease_list,
+            writer_lease::writer_lease_reconcile,
         ]))
         .build(tauri::generate_context!())
         .expect("error al iniciar Filigranas")

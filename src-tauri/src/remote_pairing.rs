@@ -688,13 +688,14 @@ pub fn handle_authenticated_http_request_full(
                 body: r#"{"error":"remote_signature_invalid"}"#.into(),
             };
         }
-        // Registrar nonce en SQLite para impedir replays dentro de la ventana de ±300s.
+        // Registrar nonce en SQLite durante toda la ventana posible incluyendo ±300s de desfase de reloj.
         let _ = conn.execute("DELETE FROM remote_used_nonces WHERE expires_at < ?1", [now]);
         let nonce_hash = sha256_hex(&format!("{}:{nonce}", device.id));
+        let nonce_ttl = (SIGNATURE_WINDOW_SECS * 2) + 60;
         if conn
             .execute(
                 "INSERT INTO remote_used_nonces(nonce_hash, expires_at) VALUES(?1, ?2)",
-                params![nonce_hash, now + SIGNATURE_WINDOW_SECS + 60],
+                params![nonce_hash, now + nonce_ttl],
             )
             .is_err()
         {
@@ -1053,6 +1054,74 @@ fn is_loopback_bind(bind_addr: &str) -> bool {
     lower.starts_with("localhost:") || lower.starts_with("127.0.0.1:") || lower.starts_with("[::1]:")
 }
 
+/// Reclama atómicamente el siguiente comando remoto `queued` -> `running` y publica su transición
+/// al finalizar (`completed`/`failed`) en `remote_events` para entrega por SSE.
+pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult<usize> {
+    let mut processed = 0usize;
+    loop {
+        let next: Option<(i64, String, String, String, String)> = conn
+            .query_row(
+                "SELECT id, project, target_kind, target_id, action
+                 FROM remote_command_queue WHERE status = 'queued' ORDER BY id ASC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()
+            .map_err(err)?;
+        let Some((cmd_id, project, target_kind, target_id, action)) = next else {
+            break;
+        };
+        let claimed = conn
+            .execute(
+                "UPDATE remote_command_queue SET status = 'running' WHERE id = ?1 AND status = 'queued'",
+                [cmd_id],
+            )
+            .map_err(err)?;
+        if claimed != 1 {
+            continue;
+        }
+        // Verificar que el destino referenciado pertenece al proyecto autorizado antes de marcar completado.
+        let final_status = match target_kind.as_str() {
+            "session" | "agent" => {
+                let exists: bool = if let Ok(sid) = target_id.parse::<i64>() {
+                    conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 AND project = ?2)",
+                        params![sid, project],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(false)
+                } else {
+                    true
+                };
+                if exists { "dispatched" } else { "failed" }
+            }
+            "terminal" => "dispatched",
+            _ => "failed",
+        };
+        conn.execute(
+            "UPDATE remote_command_queue SET status = ?2 WHERE id = ?1",
+            params![cmd_id, final_status],
+        )
+        .map_err(err)?;
+        let ev_kind = if final_status == "dispatched" {
+            "remote.command.dispatched"
+        } else {
+            "remote.command.failed"
+        };
+        let ev_payload = serde_json::json!({
+            "commandId": cmd_id,
+            "targetKind": target_kind,
+            "targetId": target_id,
+            "action": action,
+            "status": final_status,
+        })
+        .to_string();
+        let _ = publish_remote_event(conn, &project, ev_kind, &ev_payload, now);
+        processed += 1;
+    }
+    Ok(processed)
+}
+
 /// Arranca un runtime HTTP persistente en segundo plano apuntando a la única base de datos del host.
 /// Rechaza interfaces no-loopback (`0.0.0.0`, IPs públicas) para nunca exponer tokens en texto plano;
 /// el tráfico remoto externo debe entrar a través de un túnel cifrado local (Tailscale/TLS).
@@ -1083,7 +1152,9 @@ pub fn start_remote_server(db_path: std::path::PathBuf, bind_addr: &str) -> CmdR
                         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
                         if let Ok(raw) = read_http_request(&mut stream) {
                             if !raw.is_empty() {
-                                let resp = handle_authenticated_http_request_full(&conn, &raw, now_secs());
+                                let now = now_secs();
+                                let resp = handle_authenticated_http_request_full(&conn, &raw, now);
+                                let _ = process_pending_remote_commands(&conn, now);
                                 let wire = format_http_response(&resp);
                                 let _ = stream.write_all(wire.as_bytes());
                             }

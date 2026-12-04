@@ -106,6 +106,90 @@ fn read_work_row(r: &rusqlite::Row) -> rusqlite::Result<Work> {
     })
 }
 
+fn by_id(conn: &Connection, work_id: i64) -> CmdResult<Option<Work>> {
+    let work = conn
+        .query_row(
+            "SELECT id,objective,branch,base_commit,state,tests,evidence,reviewed_head,pr_url,checkout
+             FROM work_sessions WHERE id=?1",
+            [work_id],
+            read_work_row,
+        )
+        .optional()
+        .map_err(err)?;
+    work.map(|mut w| {
+        w.agents = load_agents(conn, w.id)?;
+        Ok(w)
+    })
+    .transpose()
+}
+
+fn canonical_or_raw(path: &str) -> String {
+    let p = Path::new(path);
+    if p.exists() {
+        crate::paths::canonical(p)
+            .map(|c| crate::paths::to_string(&c))
+            .unwrap_or_else(|_| path.to_string())
+    } else {
+        path.to_string()
+    }
+}
+
+/// Resuelve el workspace activo exacto para un `checkout` dentro de `project` (WS-01).
+/// Nunca devuelve un workspace perteneciente a otro checkout del mismo proyecto.
+fn active_for_checkout(conn: &Connection, project: &str, checkout: &str) -> CmdResult<Option<Work>> {
+    let target = canonical_or_raw(checkout);
+    let proj_canon = canonical_or_raw(project);
+    let is_main = target == proj_canon || checkout == project;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id,objective,branch,base_commit,state,tests,evidence,reviewed_head,pr_url,checkout
+             FROM work_sessions WHERE project=?1 AND state!='finished' ORDER BY id ASC",
+        )
+        .map_err(err)?;
+    let rows = stmt
+        .query_map([project], read_work_row)
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    for mut w in rows {
+        let matches = match w.checkout.as_deref() {
+            Some(c) => canonical_or_raw(c) == target || c == checkout,
+            None => is_main,
+        };
+        if matches {
+            w.agents = load_agents(conn, w.id)?;
+            return Ok(Some(w));
+        }
+    }
+    Ok(None)
+}
+
+/// Resuelve el workspace explícito al que pertenece una sesión: primero por vínculo
+/// persistido en `work_agents.work_id`, y si aún no está vinculada, por su `cwd()` exacto.
+fn for_session(conn: &Connection, project: &str, session_id: i64) -> CmdResult<Option<Work>> {
+    let linked: Option<i64> = conn
+        .query_row(
+            "SELECT work_id FROM work_agents WHERE session_id=?1",
+            [session_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    if let Some(work_id) = linked {
+        return by_id(conn, work_id);
+    }
+    let Some(s) = db::session(conn, session_id).map_err(err)? else {
+        return Ok(None);
+    };
+    if let Some(w) = active_for_checkout(conn, project, s.cwd())? {
+        return Ok(Some(w));
+    }
+    if s.worktree.is_some() {
+        return active_for_checkout(conn, project, project);
+    }
+    Ok(None)
+}
+
 pub fn current(conn: &Connection, project: &str) -> CmdResult<Option<Work>> {
     // Los comandos heredados operan sobre la carpeta principal. Los objetivos
     // aislados se consultan con list_active y no deben sustituir su trabajo Git.
@@ -204,7 +288,7 @@ pub fn idle(conn: &Connection, project: &str) -> CmdResult<()> {
 }
 
 fn active(conn: &Connection, project: &str) -> CmdResult<Work> {
-    current(conn, project)?.filter(|w| w.state != "finished")
+    active_for_checkout(conn, project, project)?
         .ok_or_else(|| "no hay una sesión de trabajo Git activa; si quieres coordinar una rama de entrega compartida, iníciala desde Entrega".into())
 }
 
@@ -216,8 +300,15 @@ fn check_branch(project: &str, work: &Work) -> CmdResult<()> {
 }
 
 /// Al abrir un chat no se crea ninguna copia ni se cambia la rama.
+/// Vincula la sesión exclusivamente al workspace correspondiente a su propio checkout.
 pub fn join(conn: &Connection, project: &str, session: i64) -> CmdResult<()> {
-    let Some(work) = current(conn, project)?.filter(|w| w.state != "finished") else { return Ok(()); };
+    let Some(s) = db::session(conn, session).map_err(err)? else { return Ok(()); };
+    let target = match active_for_checkout(conn, project, s.cwd())? {
+        Some(w) => Some(w),
+        None if s.worktree.is_some() => active_for_checkout(conn, project, project)?,
+        None => None,
+    };
+    let Some(work) = target else { return Ok(()); };
     conn.execute("INSERT INTO work_agents(session_id,work_id) VALUES(?1,?2)
                   ON CONFLICT(session_id) DO NOTHING", params![session,work.id]).map_err(err)?;
     let assigned: i64 = conn.query_row("SELECT work_id FROM work_agents WHERE session_id=?1", [session], |r| r.get(0)).map_err(err)?;
@@ -248,7 +339,7 @@ fn start(conn: &mut Connection, project: &str, objective: &str, kind: &str, desc
     if objective.is_empty() { return Err("falta el objetivo de la sesión".into()); }
     let project_id = crate::project_identity::authorized_id_for_path(conn, project)?;
     idle(conn, project)?;
-    if current(conn, project)?.is_some_and(|w| w.state != "finished") {
+    if active_for_checkout(conn, project, project)?.is_some() {
         return Err("ya hay una sesión de trabajo abierta en este proyecto".into());
     }
     let repo = Path::new(project);
@@ -284,7 +375,7 @@ fn start(conn: &mut Connection, project: &str, objective: &str, kind: &str, desc
         let restored = pr::value(repo, &["switch", &previous]);
         return Err(format!("no se pudo guardar la sesión: {error}. Recuperación de rama: {restored:?}. La rama {branch} se conserva"));
     }
-    current(conn, project)?.ok_or_else(|| "no se guardó la sesión".into())
+    by_id(conn, id)?.ok_or_else(|| "no se guardó la sesión".into())
 }
 
 fn normalize_paths(paths: Vec<String>) -> CmdResult<Vec<String>> {
@@ -332,13 +423,15 @@ fn reject_symlinks(base: &Path, paths: &[String]) -> CmdResult<()> {
 }
 
 pub fn assign(conn: &Connection, project: &str, session: i64, paths: Vec<String>) -> CmdResult<()> {
-    let work = active(conn, project)?;
-    if work.state != "active" { return Err("reanuda la sesión antes de cambiar el reparto".into()); }
     if runs::session_active(conn, session).map_err(err)? { return Err("espera a que termine el turno para cambiar su asignación".into()); }
     let s = db::session(conn, session).map_err(err)?.ok_or("sesión cerrada o inexistente")?;
     if s.project != project || crate::chat::is_pm(conn, session).map_err(err)? {
         return Err("el agente no pertenece a este proyecto".into());
     }
+    let work = for_session(conn, project, session)?
+        .filter(|w| w.state != "finished")
+        .ok_or_else(|| "no hay una sesión de trabajo Git activa; si quieres coordinar una rama de entrega compartida, iníciala desde Entrega".to_string())?;
+    if work.state != "active" { return Err("reanuda la sesión antes de cambiar el reparto".into()); }
     let paths = normalize_paths(paths)?;
     reject_symlinks(Path::new(&s.cwd()), &paths)?;
     let tx = conn.unchecked_transaction().map_err(err)?;
@@ -359,39 +452,42 @@ pub fn check_merge(repo: &Path, base: &str, head: &str) -> CmdResult<()> {
 }
 
 /// Se llama dentro de la misma transacción que registra el turno.
+/// Aísla las comprobaciones por identidad explícita del workspace de la sesión/checkout (WS-01).
 pub fn before_turn(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<()> {
-    if current(conn, project)?.is_some_and(|w| w.state == "review") {
-        return Err("El trabajo Git está en revisión. reanuda desde Entrega antes de iniciar otro turno.".into());
-    }
     if let Some(id) = session {
         let s = db::session(conn, id).map_err(err)?.ok_or("sesión inexistente")?;
+        let target_work = for_session(conn, project, id)?.filter(|w| w.state != "finished");
         // Una subsesión (de un PM o de otra sesión) comparte la carpeta y la rama
-        // de su padre: no se une al reparto, pero invalida las pruebas del trabajo abierto.
+        // de su padre: no se une al reparto, pero invalida las pruebas de su propio workspace.
         if s.parent_session.is_some() || s.delegated_by_pm {
-            if let Some(work) = current(conn, project)?.filter(|w| w.state == "active") {
-                conn.execute("UPDATE work_sessions SET tests=NULL,evidence=NULL,reviewed_head=NULL WHERE id=?1", [work.id]).map_err(err)?;
+            if let Some(work) = target_work {
+                if work.state == "review" {
+                    return Err("El trabajo Git está en revisión. reanuda desde Entrega antes de iniciar otro turno.".into());
+                }
+                if work.state == "active" {
+                    conn.execute("UPDATE work_sessions SET tests=NULL,evidence=NULL,reviewed_head=NULL WHERE id=?1", [work.id]).map_err(err)?;
+                }
             }
             return Ok(());
         }
         if s.worktree.is_some() {
-            let work_state: Option<(i64, String)> = conn.query_row(
-                "SELECT w.id,w.state FROM work_agents a JOIN work_sessions w ON w.id=a.work_id WHERE a.session_id=?1",
-                [id], |r| Ok((r.get(0)?, r.get(1)?))
-            ).optional().map_err(err)?;
-            if let Some((work, status)) = work_state {
-                if status != "active" { return Err("reanuda el trabajo antes de ejecutar otro turno en esta sesión aislada".into()); }
-                conn.execute("UPDATE work_sessions SET tests=NULL,evidence=NULL,reviewed_head=NULL WHERE id=?1", [work]).map_err(err)?;
+            if let Some(work) = target_work {
+                if work.state != "active" { return Err("reanuda el trabajo antes de ejecutar otro turno en esta sesión aislada".into()); }
+                conn.execute("UPDATE work_sessions SET tests=NULL,evidence=NULL,reviewed_head=NULL WHERE id=?1", [work.id]).map_err(err)?;
             }
             return Ok(());
         }
         // Una sesión independiente puede conversar y trabajar sobre el checkout actual
-        // sin exigir una sesión de trabajo Git activa. Solo si existe una sesión de
-        // trabajo abierta se aplican sus controles de revisión, rama y reparto de archivos.
-        let Some(work) = current(conn, project)?.filter(|w| w.state != "finished") else {
+        // sin exigir una sesión de trabajo Git activa. Solo si existe un workspace
+        // abierto en ESTE checkout se aplican sus controles de revisión, rama y reparto.
+        let Some(work) = active_for_checkout(conn, project, s.cwd())? else {
             return Ok(());
         };
+        if work.state == "review" {
+            return Err("El trabajo Git está en revisión. reanuda desde Entrega antes de iniciar otro turno.".into());
+        }
         if work.state != "active" { return Err("la sesión de trabajo está en revisión para su PR; reanúdala desde Entrega para seguir trabajando".into()); }
-        check_branch(project, &work)?;
+        check_branch(s.cwd(), &work)?;
         join(conn, project, id)?;
         let paths = work.agents.iter().find(|a| a.session_id == id).map(|a| a.paths.clone()).unwrap_or_else(|| vec![".".into()]);
         for agent in &work.agents {
@@ -400,7 +496,10 @@ pub fn before_turn(conn: &Connection, project: &str, session: Option<i64>) -> Cm
             }
         }
         conn.execute("UPDATE work_sessions SET tests=NULL,evidence=NULL,reviewed_head=NULL WHERE id=?1", [work.id]).map_err(err)?;
-    } else if let Some(work) = current(conn, project)?.filter(|w| w.state != "finished") {
+    } else if let Some(work) = active_for_checkout(conn, project, project)? {
+        if work.state == "review" {
+            return Err("El trabajo Git está en revisión. reanuda desde Entrega antes de iniciar otro turno.".into());
+        }
         if work.state != "active" { return Err("la sesión está en revisión para publicar su PR; reanúdala para abrir otro turno".into()); }
         check_branch(project, &work)?;
     }
@@ -409,11 +508,15 @@ pub fn before_turn(conn: &Connection, project: &str, session: Option<i64>) -> Cm
 
 pub fn context(conn: &Connection, project: &str, session: Option<i64>, input: String) -> CmdResult<String> {
     let isolated = session.map(|id| db::session(conn, id)).transpose().map_err(err)?.flatten().is_some_and(|s| s.worktree.is_some());
-    let Some(work) = current(conn, project)?.filter(|w| w.state != "finished") else { return Ok(input); };
+    let work = match session {
+        Some(id) => for_session(conn, project, id)?,
+        None => active_for_checkout(conn, project, project)?,
+    };
+    let Some(work) = work.filter(|w| w.state != "finished") else { return Ok(input); };
     let scope = session.and_then(|id| work.agents.iter().find(|a| a.session_id == id));
     if isolated {
         return Ok(match scope {
-            Some(agent) => format!("{input}\n\nTrabajas en una copia aislada. Área asignada: {}. Mantén los cambios en esta copia. Deja la integración al usuario.", agent.paths.join(", ")),
+            Some(agent) => format!("{input}\n\nTrabajas en una copia aislada (workspace #{}: {} · {}). Área asignada: {}. Mantén los cambios en esta copia. Deja la integración al usuario.", work.id, work.objective, work.branch, agent.paths.join(", ")),
             None => input,
         });
     }
@@ -427,7 +530,7 @@ pub fn context(conn: &Connection, project: &str, session: Option<i64>, input: St
 /// Protege Git del IDE; las CLI externas no pasan por este bloqueo.
 pub fn git_idle(conn: &Connection, project: &str) -> CmdResult<()> {
     idle(conn, project)?;
-    if let Some(work) = current(conn, project)?.filter(|w| w.state != "finished") {
+    if let Some(work) = active_for_checkout(conn, project, project)? {
         if work.state != "active" { return Err("la sesión está en revisión; reanúdala antes de modificar Git".into()); }
         check_branch(project, &work)?;
     }
@@ -921,6 +1024,44 @@ mod tests {
         )
         .unwrap_err();
         assert!(dup.contains("ya existe un workspace activo"), "{dup}");
+
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn multi_workspace_isolates_join_assign_before_turn_and_context() {
+        let (dir, project, mut conn) = fixture();
+        let wt_a = dir.join("wt-iso-a");
+        std::fs::create_dir_all(&wt_a).unwrap();
+
+        let _main_w = start(&mut conn, &project, "Principal", "feat", "principal", false).unwrap();
+        let iso_a = create_isolated(
+            &conn,
+            &project,
+            "Objetivo aislado A",
+            "feat/aislado-a",
+            &wt_a.to_string_lossy(),
+        )
+        .unwrap();
+
+        let s_main = db::create_session(&conn, &project, "claude", "p-main", &["main-agent"]).unwrap();
+        let s_wt_a = db::create_session(&conn, &project, "claude", "p-wta", &["wta-agent"]).unwrap();
+        db::set_session_worktree(&conn, s_wt_a.id, &wt_a.to_string_lossy(), "feat/aislado-a", "main", "base").unwrap();
+
+        assign(&conn, &project, s_main.id, vec!["src".into()]).unwrap();
+        assign(&conn, &project, s_wt_a.id, vec!["docs".into()]).unwrap();
+
+        let ctx_main = context(&conn, &project, Some(s_main.id), "hola".into()).unwrap();
+        let ctx_wta = context(&conn, &project, Some(s_wt_a.id), "hola".into()).unwrap();
+        assert!(ctx_main.contains("Principal") && !ctx_main.contains("Objetivo aislado A"), "{ctx_main}");
+        assert!(ctx_wta.contains("Objetivo aislado A") && !ctx_wta.contains("Principal"), "{ctx_wta}");
+
+        // Poner iso_a en `review` bloquea a s_wt_a pero NO bloquea a s_main ni al coordinador en main.
+        conn.execute("UPDATE work_sessions SET state='review' WHERE id=?1", [iso_a.id]).unwrap();
+        assert!(before_turn(&conn, &project, Some(s_wt_a.id)).is_err());
+        assert!(before_turn(&conn, &project, Some(s_main.id)).is_ok());
+        assert!(before_turn(&conn, &project, None).is_ok());
 
         drop(conn);
         std::fs::remove_dir_all(dir).unwrap();

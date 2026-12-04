@@ -1019,8 +1019,8 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
         }
     };
     let inputs: Vec<_> = if message.is_ordered() {
-        let prefix = message.context_prefix(&input);
-        message.codex_ordered_payload(prefix)?
+        let (prefix, suffix) = message.context_envelope(&input);
+        message.codex_ordered_payload(prefix, suffix)?
     } else {
         std::iter::once(json!({ "type": "text", "text": input, "text_elements": [] }))
             .chain(message.codex_images())

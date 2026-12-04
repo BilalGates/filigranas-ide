@@ -1093,8 +1093,8 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
             notify_subsession(app, id);
         }
         let content = if message.is_ordered() {
-            let prefix = message.context_prefix(&input_text);
-            message.claude_ordered_payload(prefix, images)?
+            let (prefix, suffix) = message.context_envelope(&input_text);
+            message.claude_ordered_payload(prefix, suffix, images)?
         } else if images.is_empty() {
             json!(input_text)
         } else {

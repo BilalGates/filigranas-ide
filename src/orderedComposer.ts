@@ -12,8 +12,22 @@ export type ComposerValidation =
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
 
+/** Detecta imágenes por cabecera mágica base64 (PNG, JPEG, WebP, GIF) igual que el backend. */
+function hasImageMagicBase64(data: string): boolean {
+  const clean = data.replace(/^data:[^;]+;base64,/i, '').trim();
+  if (!clean) return false;
+  return (
+    clean.startsWith('iVBORw0KGgo') || // PNG
+    clean.startsWith('/9j/') || // JPEG
+    clean.startsWith('UklGR') || // WebP (RIFF)
+    clean.startsWith('R0lGOD') // GIF
+  );
+}
+
 export function isImageBlock(block: MessageBlock): boolean {
-  return block.kind === 'file' && IMAGE_EXT_RE.test(block.name.trim());
+  if (block.kind !== 'file') return false;
+  const data = typeof block.data === 'string' ? block.data.trim() : '';
+  return hasImageMagicBase64(data) || IMAGE_EXT_RE.test(block.name.trim());
 }
 
 export function hasImageBlocks(blocks: readonly MessageBlock[]): boolean {

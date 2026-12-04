@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-03T18:28:11.769756+00:00",
+  "base": "f6abf6d",
+  "scope": "C0+S1+S2+S3test-only+S4ACPpartial+N1/N2diagnóstico+S5selección, candidato local sin commit",
+  "checks": [
+    {
+      "command": "pnpm test",
+      "passed": 121,
+      "failed": 0
+    },
+    {
+      "command": "cargo test --locked --offline --manifest-path src-tauri/Cargo.toml",
+      "passed": 313,
+      "failed": 0,
+      "ignored": 20
+    },
+    {
+      "command": "pnpm build",
+      "exit": 0,
+      "warning": "Tauri event dynamic/static import preexistente"
+    },
+    {
+      "command": "cargo clippy --locked --offline --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+      "exit": 0
+    },
+    {
+      "command": "python3 -B -m unittest discover -s tests -p 'test_workspace_v13_probe*.py'",
+      "passed": 14,
+      "failed": 0
+    },
+    {
+      "command": "Browser selección con page.reload + UI integrada Chrome",
+      "exit": 0,
+      "backend": "simulado, puente real"
+    }
+  ],
+  "limitations": [
+    "Sin gates certificados ni nueva instalación",
+    "20 pruebas externas ignoradas, no ejecutadas",
+    "S4 sin UI ni proveedor real/WebView nativa",
+    "S6/S7 no integrados en este snapshot"
+  ]
+}

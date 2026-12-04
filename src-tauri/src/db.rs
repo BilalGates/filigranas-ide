@@ -75,6 +75,9 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     crate::context_economy::migrate(&conn)?;
     crate::handoff_tx::migrate(&conn)?;
     crate::cross_review::migrate(&conn)?;
+    crate::remote_pairing::migrate(&conn)?;
+    crate::dokploy::migrate(&conn)?;
+    crate::cloudflare::migrate(&conn)?;
     Ok(conn)
 }
 
@@ -141,6 +144,9 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     crate::context_economy::migrate(conn)?;
     crate::handoff_tx::migrate(conn)?;
     crate::cross_review::migrate(conn)?;
+    crate::remote_pairing::migrate(conn)?;
+    crate::dokploy::migrate(conn)?;
+    crate::cloudflare::migrate(conn)?;
     Ok(())
 }
 

@@ -350,6 +350,76 @@ export const crossReview = {
     invoke<CrossReview[]>('cross_review_list', { project, headSha }),
 };
 
+export type RemoteInvite = { id: number; code: string; hostId: string; hostFingerprint: string; expiresAt: number };
+export type RemoteDevice = { id: number; deviceName: string; hostId: string; createdAt: number; lastSeenAt: number; revoked: boolean };
+export type PairedDeviceReceipt = { device: RemoteDevice; deviceToken: string };
+export type RemoteLease = { hostId: string; resourceKey: string; deviceId: number; generation: number };
+export const remotePairing = {
+  createInvite: () => invoke<RemoteInvite>('remote_invite_create'),
+  acceptInvite: (code: string, expectedFingerprint: string, deviceName: string) =>
+    invoke<PairedDeviceReceipt>('remote_invite_accept', { code, expectedFingerprint, deviceName }),
+  listDevices: () => invoke<RemoteDevice[]>('remote_devices_list'),
+  revokeDevice: (deviceId: number) => invoke<void>('remote_device_revoke', { deviceId }),
+  acquireLease: (deviceToken: string, resourceKey: string) =>
+    invoke<RemoteLease>('remote_lease_acquire', { deviceToken, resourceKey }),
+};
+
+export type DokployLink = {
+  id: number;
+  project: string;
+  environment: 'staging' | 'production';
+  appId: string;
+  endpointUrl: string;
+  autoDeployDetected: boolean;
+  createdAt: number;
+};
+export type DokployDeployment = {
+  id: number;
+  linkId: number;
+  revisionSha: string;
+  imageDigest: string | null;
+  action: 'deploy' | 'rollback';
+  status: 'planned' | 'running' | 'verified' | 'failed' | 'uncertain';
+  productionGateApproved: boolean;
+  createdAt: number;
+};
+export const dokploy = {
+  saveLink: (input: { project: string; environment: 'staging' | 'production'; appId: string; endpointUrl: string; autoDeployDetected?: boolean }) =>
+    invoke<DokployLink>('dokploy_link_save', { input }),
+  planDeploy: (linkId: number, revisionSha: string, productionGateApproved: boolean, imageDigest: string | null = null) =>
+    invoke<DokployDeployment>('dokploy_deploy_plan', { linkId, revisionSha, imageDigest, productionGateApproved }),
+  planRollback: (linkId: number, targetRevisionSha: string, rollbackAuthorized: boolean, restoreDbOrVolumes = false) =>
+    invoke<DokployDeployment>('dokploy_rollback_plan', { linkId, targetRevisionSha, rollbackAuthorized, restoreDbOrVolumes }),
+};
+
+export type CloudflareZone = {
+  zoneId: string;
+  project: string;
+  zoneName: string;
+  dnsWriter: 'cloudflare_direct' | 'dokploy_delegated';
+  tlsMode: 'full_strict' | 'full';
+  createdAt: number;
+};
+export type CloudflareDnsPlan = {
+  id: number;
+  zoneId: string;
+  recordType: 'A' | 'AAAA' | 'CNAME';
+  recordName: string;
+  beforeValue: string | null;
+  afterValue: string;
+  status: 'planned' | 'approved' | 'applied' | 'uncertain' | 'reconciled' | 'cancelled';
+  createdAt: number;
+  updatedAt: number;
+};
+export const cloudflare = {
+  saveZone: (input: { zoneId: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
+    invoke<CloudflareZone>('cloudflare_zone_save', { input }),
+  createDnsPlan: (input: { zoneId: string; recordType: 'A' | 'AAAA' | 'CNAME'; recordName: string; beforeValue?: string | null; afterValue: string }) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_create', { input }),
+  transitionDnsPlan: (planId: number, nextStatus: CloudflareDnsPlan['status']) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_transition', { planId, nextStatus }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

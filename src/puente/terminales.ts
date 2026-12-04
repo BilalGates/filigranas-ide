@@ -76,8 +76,21 @@ async function crearXterm(tid: string, sesion: number | null, ruta: string) {
         const st = b ? 'run' : 'idle'; if (T.status !== st) { T.status = st; render(); }
       }, () => {});
     }, 1500);
-    const pid = await pty.pid(id).catch(() => null);
-    const T = S.terms[tid]; if (T) { T.pid = pid ?? '—'; render(); }
+    const [pid, scopes] = await Promise.all([
+      pty.pid(id).catch(() => null),
+      pty.scopes().catch(() => []),
+    ]);
+    const T = S.terms[tid];
+    if (T) {
+      T.pid = pid ?? '—';
+      const sc = scopes.find((s) => s.id === id);
+      if (sc) {
+        T.runtime = sc.runtime;
+        T.hostId = sc.hostId;
+        T.projectId = sc.projectId;
+      }
+      render();
+    }
   } catch (err) {
     term.write(`\x1b[2mNo se pudo abrir el terminal: ${String(err)}\x1b[0m\r\n`);
     const T = S.terms[tid]; if (T) { T.status = 'fail'; T.exit = 1; }

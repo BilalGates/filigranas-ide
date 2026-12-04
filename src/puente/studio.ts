@@ -1,24 +1,56 @@
 // Studio con el núcleo: pantallas de diseño del proyecto, sus capturas y
 // referencias. Se comparan la versión aprobada y la última recibida con la
 // división del Artifact; las anotaciones viajan al compositor como referencia.
-import { design, type DesignReference, type DesignScreen, type DesignShot } from '../ipc';
+import {
+  design,
+  studioArtifacts,
+  type DesignReference,
+  type DesignScreen,
+  type DesignShot,
+  type StudioArtifact,
+  type StudioArtifactComment,
+} from '../ipc';
 import { pintarPronto } from './ciclo';
 import { hhmm, rutaDe } from './modelo';
 
 type Pantalla = { screen: DesignScreen; shots: DesignShot[]; imagenes: Record<number, string>; refs: DesignReference[] | null };
-const datos = new Map<string, { cargando: boolean; pantallas: Pantalla[]; error?: string }>();
+const datos = new Map<
+  string,
+  {
+    cargando: boolean;
+    pantallas: Pantalla[];
+    artefactos: StudioArtifact[];
+    comentarios: Record<number, StudioArtifactComment[]>;
+    error?: string;
+  }
+>();
 
 async function cargar(pid: string) {
   const ruta = rutaDe(pid); if (!ruta) return;
-  datos.set(pid, { cargando: true, pantallas: datos.get(pid)?.pantallas ?? [] });
+  const prev = datos.get(pid);
+  datos.set(pid, {
+    cargando: true,
+    pantallas: prev?.pantallas ?? [],
+    artefactos: prev?.artefactos ?? [],
+    comentarios: prev?.comentarios ?? {},
+  });
   try {
-    const lista = await design.list(ruta);
+    const [lista, artefactos] = await Promise.all([
+      design.list(ruta),
+      studioArtifacts.list(ruta).catch(() => [] as StudioArtifact[]),
+    ]);
     const pantallas = await Promise.all(lista.filter((s) => s.id != null).map(async (screen) => ({ screen, shots: await design.shots(ruta, screen.id!).catch(() => []), imagenes: {}, refs: null })));
-    datos.set(pid, { cargando: false, pantallas });
+    datos.set(pid, { cargando: false, pantallas, artefactos, comentarios: prev?.comentarios ?? {} });
     const tabs = pantallas.map((p) => ({ id: `scr-${p.screen.id}`, label: p.screen.name }));
-    S.lens.tabs.studio = [...tabs, { id: 'refs', label: 'Referencias' }];
-    if (!S.lens.tabs.studio.some((t: any) => t.id === S.lens.active.studio)) S.lens.active.studio = tabs[0]?.id ?? 'refs';
-  } catch (err) { datos.set(pid, { cargando: false, pantallas: [], error: String(err) }); }
+    S.lens.tabs.studio = [
+      ...tabs,
+      { id: 'artefactos', label: artefactos.length ? `Artefactos (${artefactos.length})` : 'Artefactos' },
+      { id: 'refs', label: 'Referencias' },
+    ];
+    if (!S.lens.tabs.studio.some((t: any) => t.id === S.lens.active.studio)) S.lens.active.studio = tabs[0]?.id ?? 'artefactos';
+  } catch (err) {
+    datos.set(pid, { cargando: false, pantallas: [], artefactos: [], comentarios: {}, error: String(err) });
+  }
   pintarPronto();
 }
 
@@ -48,7 +80,39 @@ function pareja(p: Pantalla) {
   return { a: aprobada && aprobada !== ultima ? aprobada : ultima, b: aprobada && aprobada !== ultima ? ultima : undefined, num };
 }
 
+function renderStudioArtifacts() {
+  const d = datos.get(S.project);
+  if (!d) { void cargar(S.project); return '<div class="empty center"><p>Cargando artefactos…</p></div>'; }
+  const lista = d.artefactos;
+  if (!lista.length) {
+    return `<div class="studio"><div class="lens-sub">Artefactos versionados de Studio (ST-01..03) · 0</div><div class="empty center"><p>Aún no hay artefactos versionados publicados en este proyecto.</p></div></div>`;
+  }
+  return `<div class="studio"><div class="lens-sub">Artefactos versionados de Studio (ST-01..03) · ${lista.length}</div><div style="padding:10px 14px;display:grid;gap:10px">${lista
+    .map((art) => {
+      const comments = d.comentarios[art.id];
+      if (comments === undefined) {
+        d.comentarios[art.id] = [];
+        studioArtifacts.listComments(art.id).then((list) => { d.comentarios[art.id] = list; pintarPronto(); }, () => {});
+      }
+      const list = d.comentarios[art.id] ?? [];
+      return `<div style="border:1px solid var(--hair);border-radius:8px;padding:10px 12px;display:grid;gap:6px;font-size:12.5px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <b>${esc(art.title)} <span class="mono" style="font-weight:400;color:var(--t2)">v${art.version}</span></b>
+          <span class="mono" style="font-size:11px;color:var(--t2)">${esc(art.mime)} · ${art.bytes} B · ${esc(art.sha256.slice(0, 12))}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--t2)">Clave: <span class="mono">${esc(art.logicalKey)}</span> · Sandbox aislado: <span class="mono">${esc(art.iframeSandbox || 'strict')}</span></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span style="font-size:11.5px;color:var(--t2)">Comentarios de revisión: ${list.length}</span>
+          <button type="button" class="btn sm ghost" data-act="studioartcomment" data-art="${art.id}">Añadir comentario</button>
+        </div>
+        ${list.length ? `<div style="display:grid;gap:4px;border-top:1px solid var(--hair);padding-top:6px">${list.map((c) => `<div style="font-size:12px;color:var(--t1)">• ${esc(c.body)}</div>`).join('')}</div>` : ''}
+      </div>`;
+    })
+    .join('')}</div></div>`;
+}
+
 function renderStudio() {
+  if (S.lens.active.studio === 'artefactos') return renderStudioArtifacts();
   const d = datos.get(S.project); const p = pantallaActual(); const st = S.studio;
   if (!p) {
     const msg = !d || d.cargando ? 'Cargando Studio…' : d.error ? `No se pudo leer Studio: ${d.error}` : 'Aún no hay pantallas en Studio.';
@@ -127,5 +191,36 @@ export function montarStudio() {
         window.closeSheet();
         design.save(ruta, { id: null, name, url, constraints: '', revision: null, approved: null }).then(() => cargar(S.project), (err) => toast(`No se pudo crear la pantalla: ${err}`));
       } }]);
+  };
+  ACT.studioartcomment = (el) => {
+    const id = Number(el.dataset.art);
+    if (!Number.isFinite(id) || id <= 0) return;
+    window.openSheet(
+      'Comentario de revisión del artefacto',
+      `<div class="field" style="display:grid;gap:4px"><label for="artcmt">Comentario</label><textarea id="artcmt" rows="3" placeholder="Indica el ajuste o validación sobre esta versión…"></textarea></div>`,
+      [
+        { l: 'Cancelar', fn: window.closeSheet },
+        {
+          l: 'Guardar comentario',
+          primary: true,
+          fn: () => {
+            const body = (document.getElementById('artcmt') as HTMLTextAreaElement | null)?.value.trim() ?? '';
+            if (!body) return;
+            window.closeSheet();
+            studioArtifacts.addComment(id, body).then(
+              (c) => {
+                const d = datos.get(S.project);
+                if (d) {
+                  d.comentarios[id] = [...(d.comentarios[id] ?? []), c];
+                  pintarPronto();
+                }
+                toast('Comentario guardado en el artefacto');
+              },
+              (err) => toast(`No se pudo guardar el comentario: ${err}`),
+            );
+          },
+        },
+      ],
+    );
   };
 }

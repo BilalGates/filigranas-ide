@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
@@ -516,24 +516,58 @@ pub async fn sandbox_remove(app: AppHandle, runtime_id: String) -> CmdResult<()>
     .map_err(err)?
 }
 
+/// Resuelve y valida el checkout real correspondiente a `workspace_id` dentro de `project`.
+/// Nunca cae silenciosamente a la ruta principal del proyecto para un `workspace_id` aislado o desconocido.
+pub fn resolve_workspace_checkout(conn: &Connection, project: &str, workspace_id: &str) -> CmdResult<String> {
+    let ws = workspace_id.trim();
+    if ws.is_empty() {
+        return Err("workspaceId obligatorio para crear sandbox".into());
+    }
+    if ws == "main" || ws == "default" {
+        if !Path::new(project).is_dir() {
+            return Err("sandbox_checkout_missing: el checkout principal no existe".into());
+        }
+        return Ok(project.to_string());
+    }
+    let id_str = ws.strip_prefix("ws:").unwrap_or(ws);
+    let ws_id: i64 = id_str
+        .parse()
+        .map_err(|_| format!("sandbox_workspace_not_found: workspaceId '{ws}' no reconocido"))?;
+    let checkout: Option<String> = conn
+        .query_row(
+            "SELECT COALESCE(checkout, project) FROM work_sessions
+             WHERE id = ?1 AND project = ?2 AND state != 'finished'",
+            params![ws_id, project],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    let Some(path) = checkout else {
+        return Err(format!("sandbox_workspace_not_found: no existe workspace activo '{ws}' en el proyecto"));
+    };
+    if !Path::new(&path).is_dir() {
+        return Err(format!("sandbox_checkout_missing: el checkout del workspace '{ws}' no existe en disco"));
+    }
+    Ok(path)
+}
+
 #[tauri::command]
 pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdResult<SandboxEnvironment> {
     tauri::async_runtime::spawn_blocking(move || {
         let diag = detect_host_sandbox();
         let mounts = input.mounts.unwrap_or_default();
-        // 1. Reserva breve en SQLite; el lock se libera ANTES de lanzar el subproceso `sbx`.
-        let (env, project) = {
+        // 1. Reserva breve en SQLite resolviendo el checkout real del workspace; el lock se libera ANTES de lanzar `sbx`.
+        let (env, checkout) = {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
             let project = workspace::project_path(&conn, &input.project)?;
-            let host_id = crate::db::get_setting(&conn, "runtime.host-id")
-                .map_err(err)?
-                .unwrap_or_else(|| "local-uninitialized".into());
+            let checkout = resolve_workspace_checkout(&conn, &project, &input.workspace_id)?;
+            let host_id = crate::db::host_id(&conn).map_err(err)?;
             let env = register_sandbox(&conn, &diag, &host_id, &project, &input.workspace_id, &mounts)?;
-            (env, project)
+            (env, checkout)
         };
-        // 2. Ejecución externa con timeout acotado SIN retener el lock de SQLite.
-        let args = build_create_args(&env.runtime_id, &project, &mounts);
+        // 2. Ejecución externa con timeout acotado sobre el checkout real del workspace SIN retener el lock SQLite.
+        let args = build_create_args(&env.runtime_id, &checkout, &mounts);
         let outcome = run_sbx("sbx", &args);
         // 3. Actualización breve del estado resultante en SQLite.
         let state = app.state::<AppState>();

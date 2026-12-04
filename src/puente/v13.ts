@@ -266,12 +266,18 @@ async function dirigirTurnoActivo(texto: string) {
 
 const QA_CURSOR_ID = 'filigranas-qa-cursor';
 
-function actualizarCursorQa(state: QaCursorState, targetX = 0, targetY = 0) {
+function actualizarCursorQa(state: QaCursorState, targetX?: number, targetY?: number) {
   const calmMode = document.documentElement.dataset.calma === '1' || document.body.classList.contains('calm');
   const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const spec = resolveQaCursorSpec(state, { calmMode, reducedMotion });
+  // Nunca mostrar el cursor QA en coordenadas simuladas o por defecto si faltan coordenadas reales.
+  const hasRealCoords = typeof targetX === 'number' && Number.isFinite(targetX) && targetX >= 0
+    && typeof targetY === 'number' && Number.isFinite(targetY) && targetY >= 0;
+  const effectiveState: QaCursorState = (state === 'moving' || state === 'clicking' || state === 'idle') && !hasRealCoords
+    ? 'hidden'
+    : state;
+  const spec = resolveQaCursorSpec(effectiveState, { calmMode, reducedMotion });
   let el = document.getElementById(QA_CURSOR_ID);
-  if (!spec.visible) {
+  if (!spec.visible || !hasRealCoords) {
     el?.remove();
     return;
   }
@@ -287,7 +293,7 @@ function actualizarCursorQa(state: QaCursorState, targetX = 0, targetY = 0) {
     document.body.append(el);
   }
   const pos = cursorPositionForTarget(targetX, targetY);
-  el.dataset.state = state;
+  el.dataset.state = effectiveState;
   el.dataset.animated = spec.animated ? '1' : '0';
   el.style.left = `${pos.left}px`;
   el.style.top = `${pos.top}px`;
@@ -736,13 +742,32 @@ export function montarV13() {
   };
   ACT.mostrarCursorQa = (el?: HTMLElement) => {
     const state = (el?.dataset.state as QaCursorState | undefined) ?? 'moving';
-    const x = Number(el?.dataset.x ?? 120);
-    const y = Number(el?.dataset.y ?? 120);
+    const rawX = el?.dataset.x;
+    const rawY = el?.dataset.y;
+    if (rawX === undefined || rawY === undefined) {
+      actualizarCursorQa('hidden');
+      return;
+    }
+    const x = Number(rawX);
+    const y = Number(rawY);
     actualizarCursorQa(state, x, y);
   };
   ACT.ocultarCursorQa = () => {
     actualizarCursorQa('user_control');
   };
+  // Escucha eventos reales de Browser QA emitidos por el WebView/backend o por la sesión activa.
+  window.addEventListener('filigranas:qa-action', (event: Event) => {
+    const detail = (event as CustomEvent<{ state?: QaCursorState; x?: number; y?: number }>).detail;
+    if (!detail) return;
+    actualizarCursorQa(detail.state ?? 'moving', detail.x, detail.y);
+  });
+  void import('@tauri-apps/api/event')
+    .then(({ listen }) =>
+      listen<{ state?: QaCursorState; x?: number; y?: number }>('browser:qa_action', (ev) => {
+        actualizarCursorQa(ev.payload?.state ?? 'moving', ev.payload?.x, ev.payload?.y);
+      }),
+    )
+    .catch(() => {});
   ACT.dirigirTurno = (el?: HTMLElement) => {
     const text = el?.dataset.text ?? String(S.drafts[S.session] ?? '').trim();
     if (!text) {

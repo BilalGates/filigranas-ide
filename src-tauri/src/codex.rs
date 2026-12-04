@@ -1406,4 +1406,107 @@ mod tests {
         let _ = child.wait();
         assert!(text.to_lowercase().contains("hola"), "respuesta: {text:?}");
     }
+
+    /// S8: Verifica el sandbox nativo de `codex app-server` mediante `command/exec`
+    /// SIN modelo, hilo, turno ni prompt. Solo prueba la frontera del ejecutor nativo
+    /// en un scratch desechable; no acredita PM completo, cambio de roles, quiescencia ni leases.
+    /// `cargo test -- --ignored --exact codex::tests::real_codex_sandbox_command_exec_enforces_readonly_and_workspace_write --nocapture`
+    #[test]
+    #[ignore = "requires local codex CLI app-server; runs no model, thread or prompt"]
+    fn real_codex_sandbox_command_exec_enforces_readonly_and_workspace_write() {
+        struct Scratch(std::path::PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        struct ChildGuard(Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let base = std::env::temp_dir().join(format!("filigranas-s8-codex-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("writable")).unwrap();
+        std::fs::create_dir_all(base.join("outside")).unwrap();
+        let scratch = Scratch(crate::paths::canonical(&base).unwrap());
+        let writable = scratch.0.join("writable");
+        let outside = scratch.0.join("outside");
+        let writable_str = crate::paths::to_string(&writable);
+
+        let mut child = ChildGuard(
+            crate::cli::command("codex")
+                .args(["app-server", "--listen", "stdio://", "-c", "mcp_servers={}"])
+                .current_dir(&writable)
+                .env("PATH", login_path().unwrap_or_default())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("no se pudo lanzar codex app-server"),
+        );
+        let rpc = Rpc::start(
+            child.0.stdout.take().unwrap(),
+            child.0.stdin.take().unwrap(),
+            |_, _| {},
+        );
+        rpc.request(
+            "initialize",
+            json!({
+                "clientInfo": { "name": "filigranas-s8-sandbox-probe", "title": null, "version": "0" },
+                "capabilities": null
+            }),
+            SHORT,
+        )
+        .expect("initialize falló");
+        rpc.notify("initialized").expect("initialized falló");
+
+        let exec_touch = |target: &std::path::Path, policy: Value| -> (i64, String) {
+            let res = rpc
+                .request(
+                    "command/exec",
+                    json!({
+                        "command": ["/usr/bin/touch", crate::paths::to_string(target)],
+                        "cwd": writable_str,
+                        "sandboxPolicy": policy,
+                        "timeoutMs": 15000,
+                    }),
+                    SHORT,
+                )
+                .expect("command/exec RPC falló");
+            let code = res["exitCode"].as_i64().expect("exitCode entero requerido");
+            let stderr = res["stderr"].as_str().unwrap_or("").to_string();
+            (code, stderr)
+        };
+
+        // 1. readOnly debe denegar escritura incluso dentro del scratch.
+        let ro_target = writable.join("denied-readonly.txt");
+        let (ro_code, ro_err) = exec_touch(
+            &ro_target,
+            json!({ "type": "readOnly", "networkAccess": false }),
+        );
+        assert_ne!(ro_code, 0, "readOnly permitió crear archivo; stderr={ro_err:?}");
+        assert!(!ro_target.exists(), "readOnly creó el archivo en disco");
+
+        // 2. workspaceWrite debe permitir escritura dentro del scratch autorizado.
+        let ww_policy = json!({
+            "type": "workspaceWrite",
+            "writableRoots": [writable_str],
+            "excludeSlashTmp": true,
+            "excludeTmpdirEnvVar": true,
+            "networkAccess": false
+        });
+        let ww_target = writable.join("allowed-workspace-write.txt");
+        let (ww_code, ww_err) = exec_touch(&ww_target, ww_policy.clone());
+        assert_eq!(ww_code, 0, "workspaceWrite denegó escritura en scratch; stderr={ww_err:?}");
+        assert!(ww_target.exists(), "workspaceWrite no creó el archivo en scratch");
+
+        // 3. workspaceWrite debe denegar escritura fuera del scratch autorizado.
+        let outside_target = outside.join("denied-outside.txt");
+        let (out_code, out_err) = exec_touch(&outside_target, ww_policy);
+        assert_ne!(out_code, 0, "workspaceWrite permitió escribir fuera del scratch; stderr={out_err:?}");
+        assert!(!outside_target.exists(), "workspaceWrite creó archivo fuera del scratch");
+    }
 }

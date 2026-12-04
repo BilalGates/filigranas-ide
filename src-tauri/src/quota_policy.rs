@@ -322,7 +322,6 @@ pub fn due_waits(conn: &Connection, now_ms: i64) -> CmdResult<Vec<QuotaWait>> {
     Ok(active)
 }
 
-#[allow(dead_code)]
 pub fn mark_wait_terminal(conn: &Connection, id: i64, status: &str, now_ms: i64) -> CmdResult<QuotaWait> {
     if !matches!(status, "resumed" | "cancelled") {
         return Err("estado terminal de espera no válido".into());
@@ -453,6 +452,13 @@ pub fn quota_waits_list(app: AppHandle, project: Option<String>) -> CmdResult<Ve
         None => None,
     };
     list_waits(&conn, project.as_deref())
+}
+
+#[tauri::command]
+pub fn quota_wait_complete(app: AppHandle, id: i64, status: String) -> CmdResult<QuotaWait> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    mark_wait_terminal(&conn, id, &status, crate::runs::now())
 }
 
 #[tauri::command]

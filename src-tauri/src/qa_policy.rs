@@ -122,7 +122,6 @@ fn sha256_hex(input: &str) -> String {
 
 /// Emite un token de aprobación de un solo uso ligado a
 /// `(session_id, lease_generation, origin, actor_id, action_kind, target_selector, params_hash)`.
-#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn grant_mutation_approval(
     conn: &Connection,
@@ -203,6 +202,12 @@ fn check_host_not_metadata_or_ssrf(host: &str) -> CmdResult<()> {
                 }
             }
             IpAddr::V6(v6) => {
+                if let Some(mapped_v4) = v6.to_ipv4_mapped() {
+                    let oct = mapped_v4.octets();
+                    if (oct[0] == 169 && oct[1] == 254) || oct[0] == 0 {
+                        return Err("qa_ssrf_blocked: dirección IPv4-mapeada link-local o reservada bloqueada".into());
+                    }
+                }
                 let seg = v6.segments();
                 // fe80::/10 (link-local), fc00::/7 (ULA), :: (unspecified).
                 if (seg[0] & 0xffc0) == 0xfe80 || (seg[0] & 0xfe00) == 0xfc00 || v6.is_unspecified() {
@@ -372,6 +377,34 @@ pub fn authorize_agent_action(conn: &Connection, check: &QaActionCheck) -> CmdRe
         }
     }
     Ok(origin)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn qa_mutation_grant(
+    app: AppHandle,
+    session_id: i64,
+    actor_id: String,
+    action_kind: String,
+    target_url: String,
+    target_selector: String,
+    params_json: String,
+    action_summary: String,
+    ttl_secs: Option<i64>,
+) -> CmdResult<QaMutationGrant> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    grant_mutation_approval(
+        &conn,
+        session_id,
+        &actor_id,
+        &action_kind,
+        &target_url,
+        &target_selector,
+        &params_json,
+        &action_summary,
+        ttl_secs.unwrap_or(120),
+    )
 }
 
 #[tauri::command]

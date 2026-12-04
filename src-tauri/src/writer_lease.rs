@@ -7,7 +7,9 @@
 
 use std::path::Path;
 
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection};
+#[cfg(test)]
+use rusqlite::TransactionBehavior;
 use serde::Serialize;
 
 use crate::{db, runs, AppState, CmdResult};
@@ -106,7 +108,7 @@ pub(crate) fn acquire_in_tx(
 /// Adquiere de forma atómica (`IMMEDIATE`) el lease de escritor único para
 /// `(host_id, checkout)`. Distingue conflicto de PK/UNIQUE (`checkout_writer_busy`)
 /// de violación de clave foránea (`checkout_writer_invalid_run`).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn acquire(
     conn: &mut Connection,
     checkout_path: &Path,
@@ -146,7 +148,7 @@ pub(crate) fn mark_all_uncertain_on_recovery(tx: &rusqlite::Transaction<'_>) -> 
 
 /// Marca el lease como `uncertain` y, opcionalmente, incrementa `generation`
 /// para invalidar tokens obsoletos (fencing).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn mark_uncertain(
     conn: &Connection,
     lease: &WriterLease,
@@ -181,7 +183,7 @@ pub fn mark_uncertain(
 
 /// Libera el lease solo si coincide `(host_id, checkout, run_id, generation)` y
 /// el `task_run` asociado ya registró fin (`ended_ms IS NOT NULL`).
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn release(conn: &Connection, lease: &WriterLease) -> CmdResult<bool> {
     let deleted = conn
         .execute(
@@ -266,7 +268,7 @@ pub(crate) fn writer_lease_list(
     state: tauri::State<AppState>,
     host_id: Option<String>,
 ) -> CmdResult<Vec<WriterLease>> {
-    let conn = state.db.lock().unwrap();
+    let conn = state.db.lock().map_err(crate::err)?;
     list(&conn, host_id.as_deref())
 }
 
@@ -279,7 +281,7 @@ pub(crate) fn writer_lease_reconcile(
     generation: i64,
     confirmed_exited: bool,
 ) -> CmdResult<bool> {
-    let conn = state.db.lock().unwrap();
+    let conn = state.db.lock().map_err(crate::err)?;
     reconcile(&conn, &host_id, &checkout, run_id, generation, confirmed_exited)
 }
 

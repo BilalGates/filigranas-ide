@@ -650,8 +650,9 @@ async function abrirPanelIntegraciones() {
        <div data-v13-dokploy-out style="font-size:12px;color:var(--t2);"></div>
      </form>
      <form data-v13-cf-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
-       <strong style="font-size:13px;">Cloudflare DNS (CF-01..04 · solo A/AAAA/CNAME, escritor único)</strong>
-       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+       <strong style="font-size:13px;">Cloudflare DNS (CF-01..05 · solo A/AAAA/CNAME, escritor único)</strong>
+       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+         <input name="zoneId" type="text" placeholder="Zone ID real (32 hex)" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
          <input name="zoneName" type="text" placeholder="ejemplo.com" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
          <select name="writer" aria-label="Escritor DNS" style="padding:6px 8px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
            <option value="cloudflare_direct">cloudflare_direct</option>
@@ -697,10 +698,15 @@ async function abrirPanelIntegraciones() {
         ev.preventDefault();
         if (!ruta) return;
         const fd = new FormData(cf);
+        const zoneId = String(fd.get('zoneId') ?? '').trim();
         const zoneName = String(fd.get('zoneName') ?? '').trim();
+        if (!zoneId) {
+          toast('Introduce el Zone ID real de Cloudflare.');
+          return;
+        }
         try {
           const z = await cloudflare.saveZone({
-            zoneId: `zone-${zoneName}`,
+            zoneId,
             project: ruta,
             zoneName,
             dnsWriter: String(fd.get('writer') ?? 'cloudflare_direct') as 'cloudflare_direct' | 'dokploy_delegated',

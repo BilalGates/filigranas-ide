@@ -280,6 +280,52 @@ mockIPC(
         throw new Error('inbox_not_persisted_in_simulation');
       case 'inbox_delete':
         return null;
+      case 'automation_status':
+        return { globalPaused: false, revocations: [], roots: [] };
+      case 'automation_set_global_paused':
+        return Boolean((args as Record<string, unknown> | undefined)?.paused);
+      case 'automation_revoke':
+        return null;
+      case 'automation_cancel_incident':
+        return false;
+      case 'automation_reserve':
+      case 'automation_reconcile':
+        throw new Error('automation_not_persisted_in_simulation');
+      case 'studio_artifact_list':
+      case 'studio_artifact_comment_list':
+        return [];
+      case 'studio_artifact_publish':
+      case 'studio_artifact_comment_add':
+        throw new Error('studio_artifacts_not_persisted_in_simulation');
+      case 'quota_classify_error':
+        return 'protocol_error';
+      case 'quota_policy_get':
+        return 'manual';
+      case 'quota_policy_set':
+        return String((args as Record<string, unknown> | undefined)?.policy ?? 'manual');
+      case 'quota_waits_list':
+      case 'quota_waits_due':
+        return [];
+      case 'quota_wait_schedule':
+      case 'quota_wait_pause':
+        throw new Error('quota_waits_not_persisted_in_simulation');
+      case 'sandbox_diagnostics':
+        return {
+          available: false,
+          backend: null,
+          version: null,
+          dockerEngineDetected: false,
+          fallbackForbidden: true,
+          reason: 'sbx_not_checked_in_simulation',
+        };
+      case 'sandbox_list':
+        return [];
+      case 'sandbox_create':
+        throw new Error('sandbox_backend_unavailable: simulation');
+      case 'qa_session_open':
+      case 'qa_session_control':
+      case 'qa_authorize_action':
+        throw new Error('qa_policy_not_persisted_in_simulation');
       case 'system_metrics':
         return { cpuPercent: 18.4, ramUsedBytes: 11.4 * 1024 ** 3, ramTotalBytes: 16 * 1024 ** 3, ramPercent: 71.2 };
       case 'home_summary':

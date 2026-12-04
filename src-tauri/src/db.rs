@@ -67,6 +67,11 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         tx.commit()?;
     }
     crate::inbox::migrate(&conn)?;
+    crate::automation::migrate(&conn)?;
+    crate::studio_artifacts::migrate(&conn)?;
+    crate::quota_policy::migrate(&conn)?;
+    crate::sandbox::migrate(&conn)?;
+    crate::qa_policy::migrate(&conn)?;
     Ok(conn)
 }
 
@@ -125,6 +130,11 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     crate::delivery_auto::migrate(conn)?;
     crate::composer::migrate(conn)?;
     crate::inbox::migrate(conn)?;
+    crate::automation::migrate(conn)?;
+    crate::studio_artifacts::migrate(conn)?;
+    crate::quota_policy::migrate(conn)?;
+    crate::sandbox::migrate(conn)?;
+    crate::qa_policy::migrate(conn)?;
     Ok(())
 }
 

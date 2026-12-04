@@ -1,0 +1,542 @@
+//! Control global de automatizaciones, presupuestos atómicos y kill-switch (AU-04..05).
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use crate::{db, err, workspace, AppState, CmdResult};
+
+pub const MAX_REPAIRS_PER_INCIDENT: i64 = 3;
+pub const MAX_STAGING_DEPLOYS_PER_INCIDENT: i64 = 2;
+const GLOBAL_PAUSE_KEY: &str = "automation.global-paused";
+
+const KINDS: [&str; 3] = ["repair", "staging_deploy", "external_mutation"];
+const TERMINAL_OR_UNCERTAIN: [&str; 4] = ["succeeded", "failed", "cancelled", "uncertain"];
+
+pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS automation_roots (
+           root_id       TEXT PRIMARY KEY,
+           project       TEXT NOT NULL,
+           incident_key  TEXT NOT NULL,
+           objective     TEXT NOT NULL DEFAULT '',
+           policy        TEXT NOT NULL DEFAULT 'manual',
+           auth_rev      INTEGER NOT NULL DEFAULT 1,
+           status        TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','paused','cancelled')),
+           created_at    INTEGER NOT NULL DEFAULT (unixepoch()),
+           updated_at    INTEGER NOT NULL DEFAULT (unixepoch()),
+           UNIQUE(project, incident_key)
+         );
+         CREATE TABLE IF NOT EXISTS automation_actions (
+           id            INTEGER PRIMARY KEY,
+           root_id       TEXT NOT NULL REFERENCES automation_roots(root_id),
+           kind          TEXT NOT NULL CHECK(kind IN ('repair','staging_deploy','external_mutation')),
+           provider      TEXT NOT NULL,
+           target_key    TEXT NOT NULL,
+           head_sha      TEXT,
+           intent_json   TEXT NOT NULL,
+           status        TEXT NOT NULL DEFAULT 'reserved'
+                         CHECK(status IN ('reserved','running','succeeded','failed','cancelled','uncertain')),
+           observed      TEXT,
+           created_at    INTEGER NOT NULL DEFAULT (unixepoch()),
+           updated_at    INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE UNIQUE INDEX IF NOT EXISTS automation_target_active
+           ON automation_actions(target_key)
+           WHERE status IN ('reserved','running','uncertain');
+         CREATE INDEX IF NOT EXISTS automation_actions_root
+           ON automation_actions(root_id, kind, status);
+         CREATE TABLE IF NOT EXISTS automation_revocations (
+           scope_kind    TEXT NOT NULL CHECK(scope_kind IN ('provider','target')),
+           scope_value   TEXT NOT NULL,
+           reason        TEXT NOT NULL DEFAULT '',
+           revoked_at    INTEGER NOT NULL DEFAULT (unixepoch()),
+           PRIMARY KEY(scope_kind, scope_value)
+         );",
+    )
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationRoot {
+    pub root_id: String,
+    pub project: String,
+    pub incident_key: String,
+    pub objective: String,
+    pub policy: String,
+    pub auth_rev: i64,
+    pub status: String,
+    pub repairs_used: i64,
+    pub staging_deploys_used: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationAction {
+    pub id: i64,
+    pub root_id: String,
+    pub kind: String,
+    pub provider: String,
+    pub target_key: String,
+    pub head_sha: Option<String>,
+    pub intent_json: String,
+    pub status: String,
+    pub observed: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationStatus {
+    pub global_paused: bool,
+    pub revocations: Vec<AutomationRevocation>,
+    pub roots: Vec<AutomationRoot>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationRevocation {
+    pub scope_kind: String,
+    pub scope_value: String,
+    pub reason: String,
+    pub revoked_at: i64,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReserveRequest {
+    pub project: String,
+    pub incident_key: String,
+    pub objective: Option<String>,
+    pub policy: Option<String>,
+    pub kind: String,
+    pub provider: String,
+    pub target_key: String,
+    pub head_sha: Option<String>,
+    pub intent_json: String,
+}
+
+pub fn is_global_paused(conn: &Connection) -> CmdResult<bool> {
+    Ok(db::get_setting(conn, GLOBAL_PAUSE_KEY)
+        .map_err(err)?
+        .as_deref()
+        == Some("1"))
+}
+
+/// Persiste el kill-switch global en SQLite antes de acusar recibo (AU-05).
+pub fn set_global_paused(conn: &Connection, paused: bool) -> CmdResult<bool> {
+    db::set_setting(conn, GLOBAL_PAUSE_KEY, if paused { "1" } else { "0" }).map_err(err)?;
+    Ok(paused)
+}
+
+pub fn revoke_scope(conn: &Connection, scope_kind: &str, scope_value: &str, reason: &str) -> CmdResult<()> {
+    if !matches!(scope_kind, "provider" | "target") {
+        return Err("ámbito de revocación no válido (usa provider o target)".into());
+    }
+    let value = scope_value.trim();
+    if value.is_empty() {
+        return Err("el destino o proveedor a revocar no puede estar vacío".into());
+    }
+    conn.execute(
+        "INSERT INTO automation_revocations(scope_kind, scope_value, reason)
+         VALUES(?1, ?2, ?3)
+         ON CONFLICT(scope_kind, scope_value) DO UPDATE SET reason = excluded.reason, revoked_at = unixepoch()",
+        params![scope_kind, value, reason.trim()],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+pub fn cancel_incident(conn: &mut Connection, project: &str, incident_key: &str) -> CmdResult<bool> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    let root_id: Option<String> = tx
+        .query_row(
+            "SELECT root_id FROM automation_roots WHERE project = ?1 AND incident_key = ?2",
+            params![project, incident_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    let Some(root_id) = root_id else {
+        tx.commit().map_err(err)?;
+        return Ok(false);
+    };
+    tx.execute(
+        "UPDATE automation_roots SET status = 'cancelled', updated_at = unixepoch() WHERE root_id = ?1",
+        [&root_id],
+    )
+    .map_err(err)?;
+    // Solo cancela reservas aún no despachadas; acciones `running`/`uncertain` requieren reconciliación.
+    tx.execute(
+        "UPDATE automation_actions SET status = 'cancelled', updated_at = unixepoch()
+         WHERE root_id = ?1 AND status = 'reserved'",
+        [&root_id],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(true)
+}
+
+/// Reserva atómicamente una acción automática bajo `automationRootId` (AU-04..05).
+/// Un nuevo `head_sha` jamás reinicia los contadores del incidente.
+pub fn reserve_action(conn: &mut Connection, req: ReserveRequest, resolved_project: &str) -> CmdResult<AutomationAction> {
+    if !KINDS.contains(&req.kind.as_str()) {
+        return Err("tipo de acción automática no válido".into());
+    }
+    let incident = req.incident_key.trim();
+    let provider = req.provider.trim();
+    let target = req.target_key.trim();
+    if incident.is_empty() || provider.is_empty() || target.is_empty() || req.intent_json.trim().is_empty() {
+        return Err("incidente, proveedor, target e intención son obligatorios".into());
+    }
+
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    if is_global_paused(&tx)? {
+        return Err("automation_global_paused: las automatizaciones del perfil están pausadas".into());
+    }
+    let revoked: Option<String> = tx
+        .query_row(
+            "SELECT scope_kind || ':' || scope_value FROM automation_revocations
+             WHERE (scope_kind = 'provider' AND scope_value = ?1)
+                OR (scope_kind = 'target' AND scope_value = ?2)
+             LIMIT 1",
+            params![provider, target],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    if let Some(scope) = revoked {
+        return Err(format!("automation_revoked: ámbito revocado ({scope})"));
+    }
+
+    let existing_root: Option<(String, String)> = tx
+        .query_row(
+            "SELECT root_id, status FROM automation_roots WHERE project = ?1 AND incident_key = ?2",
+            params![resolved_project, incident],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+
+    let root_id = match existing_root {
+        Some((root_id, status)) => {
+            if status != "active" {
+                return Err(format!("automation_incident_{status}: el incidente no admite nuevas acciones"));
+            }
+            root_id
+        }
+        None => {
+            let root_id = uuid::Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO automation_roots(root_id, project, incident_key, objective, policy)
+                 VALUES(?1, ?2, ?3, ?4, ?5)",
+                params![
+                    root_id,
+                    resolved_project,
+                    incident,
+                    req.objective.as_deref().unwrap_or(""),
+                    req.policy.as_deref().unwrap_or("manual"),
+                ],
+            )
+            .map_err(err)?;
+            root_id
+        }
+    };
+
+    // Comprobar si hay alguna acción incierta sin reconciliar en el mismo incidente/target.
+    let uncertain: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM automation_actions WHERE root_id = ?1 AND status = 'uncertain')",
+            [&root_id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if uncertain {
+        return Err("automation_uncertain_pending: concilia el estado incierto antes de reintentar".into());
+    }
+
+    // Presupuesto duro por incidente (no se rearma por nuevo head_sha).
+    if req.kind == "repair" {
+        let count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM automation_actions
+                 WHERE root_id = ?1 AND kind = 'repair' AND status != 'cancelled'",
+                [&root_id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if count >= MAX_REPAIRS_PER_INCIDENT {
+            return Err(format!(
+                "automation_budget_exhausted: máximo {MAX_REPAIRS_PER_INCIDENT} reparaciones por incidente"
+            ));
+        }
+    } else if req.kind == "staging_deploy" {
+        let count: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM automation_actions
+                 WHERE root_id = ?1 AND kind = 'staging_deploy' AND status != 'cancelled'",
+                [&root_id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if count >= MAX_STAGING_DEPLOYS_PER_INCIDENT {
+            return Err(format!(
+                "automation_budget_exhausted: máximo {MAX_STAGING_DEPLOYS_PER_INCIDENT} deploys automáticos en staging por incidente"
+            ));
+        }
+    }
+
+    let inserted = tx.execute(
+        "INSERT INTO automation_actions(root_id, kind, provider, target_key, head_sha, intent_json, status)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'reserved')",
+        params![root_id, req.kind, provider, target, req.head_sha, req.intent_json],
+    );
+    if let Err(rusqlite::Error::SqliteFailure(code, _)) = inserted {
+        if code.code == rusqlite::ErrorCode::ConstraintViolation {
+            return Err("automation_target_busy: ya existe una mutación activa o incierta en este destino".into());
+        }
+        return Err(err(rusqlite::Error::SqliteFailure(code, None)));
+    }
+    inserted.map_err(err)?;
+    let id = tx.last_insert_rowid();
+    let action = read_action(&tx, id)?;
+    tx.commit().map_err(err)?;
+    Ok(action)
+}
+
+pub fn reconcile_action(conn: &Connection, action_id: i64, status: &str, observed: Option<&str>) -> CmdResult<AutomationAction> {
+    if !TERMINAL_OR_UNCERTAIN.contains(&status) && status != "running" {
+        return Err("estado de reconciliación no válido".into());
+    }
+    let updated = conn
+        .execute(
+            "UPDATE automation_actions SET status = ?2, observed = ?3, updated_at = unixepoch()
+             WHERE id = ?1",
+            params![action_id, status, observed],
+        )
+        .map_err(err)?;
+    if updated != 1 {
+        return Err("acción automática no encontrada".into());
+    }
+    read_action(conn, action_id)
+}
+
+fn read_action(conn: &Connection, id: i64) -> CmdResult<AutomationAction> {
+    conn.query_row(
+        "SELECT id, root_id, kind, provider, target_key, head_sha, intent_json, status, observed, created_at, updated_at
+         FROM automation_actions WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(AutomationAction {
+                id: r.get(0)?,
+                root_id: r.get(1)?,
+                kind: r.get(2)?,
+                provider: r.get(3)?,
+                target_key: r.get(4)?,
+                head_sha: r.get(5)?,
+                intent_json: r.get(6)?,
+                status: r.get(7)?,
+                observed: r.get(8)?,
+                created_at: r.get(9)?,
+                updated_at: r.get(10)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(err)?
+    .ok_or_else(|| "acción automática no encontrada".into())
+}
+
+pub fn status(conn: &Connection, project: Option<&str>) -> CmdResult<AutomationStatus> {
+    let global_paused = is_global_paused(conn)?;
+    let mut rev_stmt = conn
+        .prepare("SELECT scope_kind, scope_value, reason, revoked_at FROM automation_revocations ORDER BY revoked_at DESC")
+        .map_err(err)?;
+    let revocations = rev_stmt
+        .query_map([], |r| {
+            Ok(AutomationRevocation {
+                scope_kind: r.get(0)?,
+                scope_value: r.get(1)?,
+                reason: r.get(2)?,
+                revoked_at: r.get(3)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+
+    let mut root_stmt = conn
+        .prepare(
+            "SELECT r.root_id, r.project, r.incident_key, r.objective, r.policy, r.auth_rev, r.status,
+                    (SELECT COUNT(*) FROM automation_actions a WHERE a.root_id = r.root_id AND a.kind = 'repair' AND a.status != 'cancelled'),
+                    (SELECT COUNT(*) FROM automation_actions a WHERE a.root_id = r.root_id AND a.kind = 'staging_deploy' AND a.status != 'cancelled'),
+                    r.created_at, r.updated_at
+             FROM automation_roots r
+             WHERE (?1 IS NULL OR r.project = ?1)
+             ORDER BY r.updated_at DESC",
+        )
+        .map_err(err)?;
+    let roots = root_stmt
+        .query_map([project], |r| {
+            Ok(AutomationRoot {
+                root_id: r.get(0)?,
+                project: r.get(1)?,
+                incident_key: r.get(2)?,
+                objective: r.get(3)?,
+                policy: r.get(4)?,
+                auth_rev: r.get(5)?,
+                status: r.get(6)?,
+                repairs_used: r.get(7)?,
+                staging_deploys_used: r.get(8)?,
+                created_at: r.get(9)?,
+                updated_at: r.get(10)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+
+    Ok(AutomationStatus { global_paused, revocations, roots })
+}
+
+#[tauri::command]
+pub fn automation_status(app: AppHandle, project: Option<String>) -> CmdResult<AutomationStatus> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    let project = match project.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => Some(workspace::project_path(&conn, p)?),
+        None => None,
+    };
+    status(&conn, project.as_deref())
+}
+
+#[tauri::command]
+pub fn automation_set_global_paused(app: AppHandle, paused: bool) -> CmdResult<bool> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    set_global_paused(&conn, paused)
+}
+
+#[tauri::command]
+pub fn automation_revoke(app: AppHandle, scope_kind: String, scope_value: String, reason: Option<String>) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    revoke_scope(&conn, &scope_kind, &scope_value, reason.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+pub fn automation_cancel_incident(app: AppHandle, project: String, incident_key: String) -> CmdResult<bool> {
+    let state = app.state::<AppState>();
+    let mut conn = state.db.lock().map_err(err)?;
+    let project = workspace::project_path(&conn, &project)?;
+    cancel_incident(&mut conn, &project, &incident_key)
+}
+
+#[tauri::command]
+pub fn automation_reserve(app: AppHandle, req: ReserveRequest) -> CmdResult<AutomationAction> {
+    let state = app.state::<AppState>();
+    let mut conn = state.db.lock().map_err(err)?;
+    let project = workspace::project_path(&conn, &req.project)?;
+    reserve_action(&mut conn, req, &project)
+}
+
+#[tauri::command]
+pub fn automation_reconcile(
+    app: AppHandle,
+    action_id: i64,
+    status: String,
+    observed: Option<String>,
+) -> CmdResult<AutomationAction> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    reconcile_action(&conn, action_id, &status, observed.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(incident: &str, kind: &str, target: &str, sha: &str) -> ReserveRequest {
+        ReserveRequest {
+            project: "/repo/a".into(),
+            incident_key: incident.into(),
+            objective: Some("PR #73 CI".into()),
+            policy: Some("auto_bounded".into()),
+            kind: kind.into(),
+            provider: "github".into(),
+            target_key: target.into(),
+            head_sha: Some(sha.into()),
+            intent_json: r#"{"op":"autofix"}"#.into(),
+        }
+    }
+
+    #[test]
+    fn incident_budget_caps_repairs_at_3_even_when_head_sha_changes_and_staging_at_2() {
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let mut root_id = None;
+        for (i, sha) in ["sha-1", "sha-2", "sha-3"].into_iter().enumerate() {
+            let a = reserve_action(&mut conn, req("pr-73", "repair", "pr-73-branch", sha), "/repo/a").unwrap();
+            if let Some(prev) = &root_id {
+                assert_eq!(&a.root_id, prev, "debe reutilizar el mismo automationRootId");
+            } else {
+                root_id = Some(a.root_id.clone());
+            }
+            // Mientras está reservado/en curso, no se admite otra mutación sobre el mismo target.
+            let busy = reserve_action(&mut conn, req("pr-73", "repair", "pr-73-branch", sha), "/repo/a").unwrap_err();
+            if i < 2 {
+                assert!(busy.starts_with("automation_target_busy:"), "{busy}");
+            } else {
+                assert!(busy.starts_with("automation_budget_exhausted:"), "{busy}");
+            }
+            reconcile_action(&conn, a.id, "failed", Some(&format!("attempt {}", i + 1))).unwrap();
+        }
+        // El 4º intento con un nuevo SHA debe rechazarse: el nuevo SHA no rearma el contador.
+        let fourth = reserve_action(&mut conn, req("pr-73", "repair", "pr-73-branch", "sha-4"), "/repo/a").unwrap_err();
+        assert!(fourth.starts_with("automation_budget_exhausted:"), "{fourth}");
+
+        // Staging deploys: máximo 2 por incidente.
+        for sha in ["sha-a", "sha-b"] {
+            let d = reserve_action(&mut conn, req("pr-73", "staging_deploy", "dokploy-staging", sha), "/repo/a").unwrap();
+            reconcile_action(&conn, d.id, "failed", None).unwrap();
+        }
+        let third_deploy = reserve_action(&mut conn, req("pr-73", "staging_deploy", "dokploy-staging", "sha-c"), "/repo/a").unwrap_err();
+        assert!(third_deploy.starts_with("automation_budget_exhausted:"), "{third_deploy}");
+
+        let st = status(&conn, Some("/repo/a")).unwrap();
+        assert_eq!(st.roots.len(), 1);
+        assert_eq!(st.roots[0].repairs_used, 3);
+        assert_eq!(st.roots[0].staging_deploys_used, 2);
+    }
+
+    #[test]
+    fn kill_switch_revocation_cancellation_and_uncertain_block_new_reservations() {
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+
+        // 1. Estado incierto bloquea reintento a ciegas hasta reconciliarse.
+        let a1 = reserve_action(&mut conn, req("inc-1", "external_mutation", "dns-zone-1", "s1"), "/repo/a").unwrap();
+        reconcile_action(&conn, a1.id, "uncertain", Some("timeout")).unwrap();
+        let blocked_uncertain = reserve_action(&mut conn, req("inc-1", "external_mutation", "dns-zone-2", "s1"), "/repo/a").unwrap_err();
+        assert!(blocked_uncertain.starts_with("automation_uncertain_pending:"), "{blocked_uncertain}");
+        reconcile_action(&conn, a1.id, "succeeded", Some("verified-after-read")).unwrap();
+
+        // 2. Kill-switch global persistido bloquea toda reserva nueva.
+        assert!(set_global_paused(&conn, true).unwrap());
+        let paused = reserve_action(&mut conn, req("inc-2", "repair", "t2", "s2"), "/repo/a").unwrap_err();
+        assert!(paused.starts_with("automation_global_paused:"), "{paused}");
+        assert!(!set_global_paused(&conn, false).unwrap());
+
+        // 3. Revocación de proveedor/destino bloquea reservas para ese ámbito.
+        revoke_scope(&conn, "provider", "github", "token rotado").unwrap();
+        let revoked = reserve_action(&mut conn, req("inc-2", "repair", "t2", "s2"), "/repo/a").unwrap_err();
+        assert!(revoked.starts_with("automation_revoked:"), "{revoked}");
+
+        // 4. Cancelación de incidente marca cancelado y bloquea reservas futuras.
+        assert!(cancel_incident(&mut conn, "/repo/a", "inc-1").unwrap());
+        let mut r = req("inc-1", "repair", "t3", "s3");
+        r.provider = "dokploy".into();
+        let cancelled = reserve_action(&mut conn, r, "/repo/a").unwrap_err();
+        assert!(cancelled.starts_with("automation_incident_cancelled:"), "{cancelled}");
+    }
+}

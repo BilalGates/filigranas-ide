@@ -102,9 +102,11 @@ jobs:
           test "$(jq -r .version release-info.json)" = "$VERSION"
           test "$(jq -r .sha release-info.json)" = "$SOURCE_SHA"
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="v$VERSION" -f target_commitish="$SOURCE_SHA" --jq .body > release-notes.md
-          echo "" >> release-notes.md
-          echo "Commit $SOURCE_SHA · canal $CHANNEL" >> release-notes.md
-          gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls" --jq '.[] | "- PR #\(.number) · \(.title)"' >> release-notes.md
+          {
+            echo ""
+            echo "Commit $SOURCE_SHA · canal $CHANNEL"
+            gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls" --jq '.[] | "- PR #\(.number) · \(.title)"'
+          } >> release-notes.md
           node scripts/release/manifest.mjs release-artifacts
           node scripts/release/channel-guard.mjs
           # El tag es inmutable. Reejecutar una publicación existente falla.

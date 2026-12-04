@@ -63,6 +63,10 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            payload_json TEXT NOT NULL,
            status       TEXT NOT NULL DEFAULT 'queued',
            created_at   INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS remote_used_nonces (
+           nonce_hash TEXT PRIMARY KEY,
+           expires_at INTEGER NOT NULL
          );",
     )
 }
@@ -260,19 +264,24 @@ pub fn enqueue_remote_command(
     if target_id.trim().is_empty() || action.trim().is_empty() {
         return Err("remote_command_invalid: targetId y action son obligatorios".into());
     }
-    if let Some(res_key) = resource_key.map(str::trim).filter(|s| !s.is_empty()) {
-        let lease_owner: Option<i64> = conn
-            .query_row(
-                "SELECT device_id FROM remote_leases WHERE host_id = ?1 AND resource_key = ?2",
-                params![host_id, res_key],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(err)?;
-        if let Some(owner) = lease_owner {
-            if owner != device_id {
-                return Err("remote_lease_busy: otro dispositivo posee el lease de escritor".into());
-            }
+    // Derivar siempre un resource_key determinista en el servidor si el cliente no envía uno,
+    // evitando que omitir resourceKey burle el fencing de remote_leases.
+    let derived_key = format!("remote:{}:{}:{}", project.trim(), target_kind, target_id.trim());
+    let effective_key = resource_key
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&derived_key);
+    let lease_owner: Option<i64> = conn
+        .query_row(
+            "SELECT device_id FROM remote_leases WHERE host_id = ?1 AND resource_key = ?2",
+            params![host_id, effective_key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    if let Some(owner) = lease_owner {
+        if owner != device_id {
+            return Err("remote_lease_busy: otro dispositivo posee el lease de escritor".into());
         }
     }
     conn.execute(
@@ -593,6 +602,7 @@ pub fn handle_authenticated_http_request_full(
     let mut bearer: Option<&str> = None;
     let mut sig_ts: Option<&str> = None;
     let mut sig_hex: Option<&str> = None;
+    let mut sig_nonce: Option<&str> = None;
     let mut last_event_id: Option<i64> = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
@@ -606,6 +616,8 @@ pub fn handle_authenticated_http_request_full(
                 sig_ts = Some(v);
             } else if k.eq_ignore_ascii_case("x-filigranas-signature") {
                 sig_hex = Some(v);
+            } else if k.eq_ignore_ascii_case("x-filigranas-nonce") {
+                sig_nonce = Some(v);
             } else if k.eq_ignore_ascii_case("last-event-id") {
                 last_event_id = v.parse::<i64>().ok();
             }
@@ -630,16 +642,29 @@ pub fn handle_authenticated_http_request_full(
     };
 
     // Las peticiones mutantes (POST/PUT/DELETE) o cualquier petición que incluya cabeceras de firma
-    // deben validar HMAC-SHA256 sobre "{method}\n{raw_target}\n{timestamp}\n{body}" dentro de ±300s.
-    let requires_hmac = method == "POST" || method == "PUT" || method == "DELETE" || sig_ts.is_some() || sig_hex.is_some();
+    // deben validar HMAC-SHA256 + nonce de un solo uso sobre
+    // "{method}\n{raw_target}\n{timestamp}\n{nonce}\n{body}" dentro de ±300s (anti-replay).
+    let requires_hmac = method == "POST"
+        || method == "PUT"
+        || method == "DELETE"
+        || sig_ts.is_some()
+        || sig_hex.is_some()
+        || sig_nonce.is_some();
     if requires_hmac {
-        let (Some(ts_raw), Some(provided_sig)) = (sig_ts, sig_hex) else {
+        let (Some(ts_raw), Some(provided_sig), Some(nonce)) = (sig_ts, sig_hex, sig_nonce) else {
             return RemoteHttpResponse {
                 status: 401,
                 content_type: "application/json",
-                body: r#"{"error":"remote_signature_required"}"#.into(),
+                body: r#"{"error":"remote_signature_and_nonce_required"}"#.into(),
             };
         };
+        if nonce.len() < 8 || nonce.len() > 128 {
+            return RemoteHttpResponse {
+                status: 401,
+                content_type: "application/json",
+                body: r#"{"error":"remote_nonce_invalid"}"#.into(),
+            };
+        }
         let Ok(ts) = ts_raw.parse::<i64>() else {
             return RemoteHttpResponse {
                 status: 401,
@@ -654,13 +679,29 @@ pub fn handle_authenticated_http_request_full(
                 body: r#"{"error":"remote_signature_expired"}"#.into(),
             };
         }
-        let signing_input = format!("{method}\n{raw_target}\n{ts}\n{body}");
+        let signing_input = format!("{method}\n{raw_target}\n{ts}\n{nonce}\n{body}");
         let expected_sig = hmac_sha256_hex(token.as_bytes(), signing_input.as_bytes());
         if !ct_eq(expected_sig.as_bytes(), provided_sig.as_bytes()) {
             return RemoteHttpResponse {
                 status: 401,
                 content_type: "application/json",
                 body: r#"{"error":"remote_signature_invalid"}"#.into(),
+            };
+        }
+        // Registrar nonce en SQLite para impedir replays dentro de la ventana de ±300s.
+        let _ = conn.execute("DELETE FROM remote_used_nonces WHERE expires_at < ?1", [now]);
+        let nonce_hash = sha256_hex(&format!("{}:{nonce}", device.id));
+        if conn
+            .execute(
+                "INSERT INTO remote_used_nonces(nonce_hash, expires_at) VALUES(?1, ?2)",
+                params![nonce_hash, now + SIGNATURE_WINDOW_SECS + 60],
+            )
+            .is_err()
+        {
+            return RemoteHttpResponse {
+                status: 401,
+                content_type: "application/json",
+                body: r#"{"error":"remote_replay_detected"}"#.into(),
             };
         }
     }
@@ -711,7 +752,14 @@ pub fn handle_authenticated_http_request_full(
                 };
             }
             let mut stmt = match conn.prepare(
-                "SELECT id, project, engine, name, closed FROM sessions ORDER BY id ASC LIMIT 200",
+                "SELECT s.id, s.project, s.engine, s.name, s.closed
+                 FROM sessions s
+                 WHERE EXISTS (
+                     SELECT 1 FROM remote_device_projects dp
+                     WHERE dp.device_id = ?1 AND dp.project = s.project
+                 )
+                 AND (?2 IS NULL OR s.project = ?2)
+                 ORDER BY s.id ASC LIMIT 200",
             ) {
                 Ok(s) => s,
                 Err(e) => {
@@ -723,40 +771,22 @@ pub fn handle_authenticated_http_request_full(
                 }
             };
             let rows = stmt
-                .query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, i64>(4)? != 0,
-                    ))
+                .query_map(params![device.id, requested_project], |r| {
+                    Ok(serde_json::json!({
+                        "id": r.get::<_, i64>(0)?,
+                        "project": r.get::<_, String>(1)?,
+                        "engine": r.get::<_, String>(2)?,
+                        "name": r.get::<_, String>(3)?,
+                        "closed": r.get::<_, i64>(4)? != 0,
+                    }))
                 })
                 .and_then(|iter| iter.collect::<rusqlite::Result<Vec<_>>>());
             match rows {
-                Ok(all_sessions) => {
-                    let sessions: Vec<_> = all_sessions
-                        .into_iter()
-                        .filter(|(_, proj, _, _, _)| {
-                            allowed.iter().any(|p| p == proj)
-                                && requested_project.is_none_or(|rp| rp == proj)
-                        })
-                        .map(|(id, project, engine, name, closed)| {
-                            serde_json::json!({
-                                "id": id,
-                                "project": project,
-                                "engine": engine,
-                                "name": name,
-                                "closed": closed,
-                            })
-                        })
-                        .collect();
-                    RemoteHttpResponse {
-                        status: 200,
-                        content_type: "application/json",
-                        body: serde_json::json!({ "hostId": device.host_id, "sessions": sessions }).to_string(),
-                    }
-                }
+                Ok(sessions) => RemoteHttpResponse {
+                    status: 200,
+                    content_type: "application/json",
+                    body: serde_json::json!({ "hostId": device.host_id, "sessions": sessions }).to_string(),
+                },
                 Err(e) => RemoteHttpResponse {
                     status: 500,
                     content_type: "application/json",
@@ -778,8 +808,14 @@ pub fn handle_authenticated_http_request_full(
                 .or(last_event_id)
                 .unwrap_or(0);
             let mut stmt = match conn.prepare(
-                "SELECT id, project, kind, payload_json, created_at
-                 FROM remote_events WHERE id > ?1 ORDER BY id ASC LIMIT 200",
+                "SELECT e.id, e.project, e.kind, e.payload_json, e.created_at
+                 FROM remote_events e
+                 WHERE e.id > ?1
+                 AND EXISTS (
+                     SELECT 1 FROM remote_device_projects dp
+                     WHERE dp.device_id = ?2 AND dp.project = e.project
+                 )
+                 ORDER BY e.id ASC LIMIT 200",
             ) {
                 Ok(s) => s,
                 Err(e) => {
@@ -791,7 +827,7 @@ pub fn handle_authenticated_http_request_full(
                 }
             };
             let rows = stmt
-                .query_map([since_id], |r| {
+                .query_map(params![since_id, device.id], |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
                         r.get::<_, String>(1)?,
@@ -805,9 +841,6 @@ pub fn handle_authenticated_http_request_full(
                 Ok(events) => {
                     let mut sse = String::new();
                     for (id, project, kind, payload_json, created_at) in events {
-                        if !allowed.iter().any(|p| p == &project) {
-                            continue;
-                        }
                         let data = serde_json::json!({
                             "id": id,
                             "project": project,
@@ -964,8 +997,72 @@ impl Drop for RemoteServerHandle {
     }
 }
 
+/// Lee una petición HTTP/1.1 respetando `Content-Length` hasta 1 MiB para evitar truncados.
+fn read_http_request(stream: &mut std::net::TcpStream) -> std::io::Result<String> {
+    use std::io::Read;
+    const MAX_REQ_BYTES: usize = 1024 * 1024;
+    let mut data = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 8192];
+    let mut header_end: Option<usize> = None;
+    let mut expected_total: Option<usize> = None;
+    loop {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        if data.len() + n > MAX_REQ_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "remote_request_too_large",
+            ));
+        }
+        data.extend_from_slice(&chunk[..n]);
+        if header_end.is_none() {
+            if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                let hend = pos + 4;
+                header_end = Some(hend);
+                let head_str = String::from_utf8_lossy(&data[..hend]);
+                let content_len = head_str
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            v.trim().parse::<usize>().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(0);
+                expected_total = Some(hend + content_len);
+            }
+        }
+        if let Some(total) = expected_total {
+            if data.len() >= total {
+                break;
+            }
+        }
+    }
+    Ok(String::from_utf8_lossy(&data).into_owned())
+}
+
+fn is_loopback_bind(bind_addr: &str) -> bool {
+    if let Ok(sa) = bind_addr.parse::<std::net::SocketAddr>() {
+        return sa.ip().is_loopback();
+    }
+    let lower = bind_addr.trim().to_ascii_lowercase();
+    lower.starts_with("localhost:") || lower.starts_with("127.0.0.1:") || lower.starts_with("[::1]:")
+}
+
 /// Arranca un runtime HTTP persistente en segundo plano apuntando a la única base de datos del host.
+/// Rechaza interfaces no-loopback (`0.0.0.0`, IPs públicas) para nunca exponer tokens en texto plano;
+/// el tráfico remoto externo debe entrar a través de un túnel cifrado local (Tailscale/TLS).
 pub fn start_remote_server(db_path: std::path::PathBuf, bind_addr: &str) -> CmdResult<RemoteServerHandle> {
+    if !is_loopback_bind(bind_addr) {
+        return Err(
+            "remote_plaintext_bind_forbidden: el servidor HTTP local solo puede escuchar en loopback (use túnel cifrado TLS/Tailscale)"
+                .into(),
+        );
+    }
     let listener = std::net::TcpListener::bind(bind_addr).map_err(err)?;
     let addr = listener.local_addr().map_err(err)?;
     listener.set_nonblocking(true).map_err(err)?;
@@ -981,13 +1078,11 @@ pub fn start_remote_server(db_path: std::path::PathBuf, bind_addr: &str) -> CmdR
             while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        use std::io::{Read, Write};
+                        use std::io::Write;
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-                        let mut buf = [0u8; 32768];
-                        if let Ok(n) = stream.read(&mut buf) {
-                            if n > 0 {
-                                let raw = String::from_utf8_lossy(&buf[..n]);
+                        if let Ok(raw) = read_http_request(&mut stream) {
+                            if !raw.is_empty() {
                                 let resp = handle_authenticated_http_request_full(&conn, &raw, now_secs());
                                 let wire = format_http_response(&resp);
                                 let _ = stream.write_all(wire.as_bytes());
@@ -1185,6 +1280,12 @@ mod tests {
         let paired = accept_invite(&mut conn, &inv.code, &inv.host_fingerprint, "ThinkPad", now).unwrap();
         grant_device_project(&conn, paired.device.id, "/repo/allowed", "control", now).unwrap();
 
+        // 0. Non-loopback plaintext bind (0.0.0.0) must be rejected.
+        assert!(start_remote_server(db_path.clone(), "0.0.0.0:0")
+            .err()
+            .unwrap()
+            .starts_with("remote_plaintext_bind_forbidden:"));
+
         let handle = start_remote_server(db_path.clone(), "127.0.0.1:0").unwrap();
         let addr = handle.addr();
 
@@ -1220,17 +1321,23 @@ mod tests {
         ));
         assert!(r_nosig.starts_with("HTTP/1.1 401"), "{r_nosig}");
 
-        // 3. Valid HMAC-SHA256 signed POST -> 202 Accepted and emits SSE event.
+        // 3. Valid HMAC-SHA256 + nonce signed POST -> 202 Accepted and emits SSE event.
         let ts = now_secs();
-        let sig_input = format!("POST\n/api/v1/remote/commands\n{ts}\n{cmd_body}");
+        let nonce = "nonce-unique-12345678";
+        let sig_input = format!("POST\n/api/v1/remote/commands\n{ts}\n{nonce}\n{cmd_body}");
         let sig = hmac_sha256_hex(paired.device_token.as_bytes(), sig_input.as_bytes());
-        let r_cmd = send(&format!(
-            "POST /api/v1/remote/commands HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nX-Filigranas-Timestamp: {ts}\r\nX-Filigranas-Signature: {sig}\r\nContent-Length: {}\r\n\r\n{}",
+        let signed_req = format!(
+            "POST /api/v1/remote/commands HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nX-Filigranas-Timestamp: {ts}\r\nX-Filigranas-Nonce: {nonce}\r\nX-Filigranas-Signature: {sig}\r\nContent-Length: {}\r\n\r\n{}",
             paired.device_token,
             cmd_body.len(),
             cmd_body
-        ));
+        );
+        let r_cmd = send(&signed_req);
         assert!(r_cmd.starts_with("HTTP/1.1 202"), "{r_cmd}");
+
+        // 3b. Replaying the exact same signed request (same nonce) -> 401 remote_replay_detected.
+        let r_replay = send(&signed_req);
+        assert!(r_replay.starts_with("HTTP/1.1 401") && r_replay.contains("remote_replay_detected"), "{r_replay}");
 
         // 4. SSE event stream returns the queued command event and supports cursor reconnect (since_id).
         let r_sse1 = send(&format!(

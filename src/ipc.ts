@@ -8,6 +8,31 @@ export type Project = { name: string; path: string; folder?: string | null; grou
 export type Workspace = { root: string | null; groups: Group[]; projects: Project[] };
 export type Entry = { name: string; path: string; dir: boolean };
 
+export type SandboxDiagnostics = {
+  available: boolean;
+  backend: 'sbx' | null;
+  version: string | null;
+  dockerEngineDetected: boolean;
+  fallbackForbidden: boolean;
+  reason: string;
+};
+export type SandboxEnvironment = {
+  runtimeId: string;
+  hostId: string;
+  project: string;
+  workspaceId: string;
+  backend: string;
+  status: 'created' | 'running' | 'stopped' | 'removed' | 'failed';
+  createdAt: number;
+  updatedAt: number;
+};
+export const sandboxes = {
+  diagnostics: () => invoke<SandboxDiagnostics>('sandbox_diagnostics'),
+  create: (input: { project: string; workspaceId: string; mounts?: string[] | null }) =>
+    invoke<SandboxEnvironment>('sandbox_create', { input }),
+  list: (project: string | null = null) => invoke<SandboxEnvironment[]>('sandbox_list', { project }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

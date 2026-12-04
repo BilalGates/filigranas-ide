@@ -43,6 +43,7 @@ mod pr;
 mod pty;
 mod rpc;
 mod runs;
+mod sandbox;
 mod services;
 mod system_curl;
 mod skills;
@@ -336,6 +337,9 @@ pub fn run() {
             pty::pty_close,
             pty::pty_pid,
             pty::pty_busy,
+            sandbox::sandbox_diagnostics,
+            sandbox::sandbox_create,
+            sandbox::sandbox_list,
             codex::coordinator_open,
             codex::coordinator_send,
             codex::coordinator_interrupt,

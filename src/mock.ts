@@ -257,6 +257,19 @@ mockIPC(
       }
       case 'get_workspace':
         return workspace();
+      case 'sandbox_diagnostics':
+        return {
+          available: false,
+          backend: null,
+          version: null,
+          dockerEngineDetected: false,
+          fallbackForbidden: true,
+          reason: 'sbx_not_checked_in_simulation',
+        };
+      case 'sandbox_list':
+        return [];
+      case 'sandbox_create':
+        throw new Error('sandbox_backend_unavailable: simulation');
       case 'system_metrics':
         return { cpuPercent: 18.4, ramUsedBytes: 11.4 * 1024 ** 3, ramTotalBytes: 16 * 1024 ** 3, ramPercent: 71.2 };
       case 'home_summary':

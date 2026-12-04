@@ -349,6 +349,12 @@ export class Conversacion {
 
   /** Empieza a escuchar, recupera lo pendiente y carga el historial. */
   async montar() {
+    // El diario global cubre el alta asíncrona de este listener. Durante el
+    // alta no aplicamos deltas: se reproducen una sola vez al tomar la copia.
+    let escuchando = false;
+    const off = await listen<SessionEvent>('session', ({ payload }) => { if (escuchando && payload.id === this.id) this.aplicar(payload.msg); });
+    if (!this.vivo) { off(); return; }
+    this.apagar.push(off);
     for (const msg of permissionJournal.pending(this.id)) {
       const p = msg.type === 'control_request' ? claudeAsk(msg) : acpAsk(msg);
       this.repetidas.add(p.requestId); this.anadirPendiente(p);
@@ -359,9 +365,8 @@ export class Conversacion {
       this.cambio();
     }, () => {});
     streamJournal.attach(this.id).forEach((msg) => this.aplicar(msg));
-    const off = await listen<SessionEvent>('session', ({ payload }) => { if (payload.id === this.id) this.aplicar(payload.msg); });
-    if (!this.vivo) { off(); return; }
-    this.apagar.push(off);
+    escuchando = true;
+    if (streamJournal.hasGap(this.id)) this.e.error = 'El fragmento en curso está incompleto: se alcanzó el límite del búfer. El historial confirmado se conserva.';
     if (!this.claude && this.sesion.providerSession) this.e.arrancando = true;
     const antes = new Set(this.e.items.map((it) => it.id));
     try {
@@ -369,7 +374,7 @@ export class Conversacion {
       if (this.claude) {
         const { items, horas } = historyItems(h);
         Object.assign(this.e.horas, horas);
-        this.set(mergeLateHistory(items, this.e.items.filter((it) => !antes.has(it.id)), (it) => userMessageParts(it.content).text));
+        this.set(mergeLateHistory(items, this.e.items.filter((it) => it.id.startsWith('live') || !antes.has(it.id)), (it) => userMessageParts(it.content).text));
       }
     } catch (err) { this.e.arrancando = false; this.e.error = String(err); }
     this.cambio();

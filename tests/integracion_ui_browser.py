@@ -3,6 +3,7 @@
 python tests/integracion_ui_browser.py [url] [carpeta-capturas]
 """
 import json
+import os
 import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -24,7 +25,7 @@ def shot(page, name):
 
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(channel='msedge', headless=True)
+    browser = pw.chromium.launch(channel=os.environ.get('FILIGRANAS_BROWSER_CHANNEL', 'msedge'), headless=True)
     page = browser.new_page(viewport={'width': 1440, 'height': 1000})
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))

@@ -139,16 +139,29 @@ const oyentes: (() => void)[] = [];
 export const alCambiarModelo = (f: () => void) => { oyentes.push(f); };
 const avisar = () => oyentes.forEach((f) => f());
 
+let espacioRevision = 0;
+let catalogoRevision = 0;
+
 export async function recargarEspacio() {
-  M.ws = await api.workspace();
+  const revision = ++espacioRevision;
+  const ws = await api.workspace();
+  if (revision !== espacioRevision) return;
+  M.ws = ws;
+  // Invalida también el catálogo anterior aunque su respuesta llegue antes
+  // de que termine la nueva consulta de sesiones.
+  ++catalogoRevision;
   construirProyectos();
   await recargarCatalogo();
 }
 
 export async function recargarCatalogo() {
+  const revision = ++catalogoRevision;
+  const host = M.ws?.hostId;
   const rutas = PROJECTS.map((p) => p.ruta as string);
   if (rutas.length) {
     const c = await sesionesApi.catalog(rutas);
+    if (revision !== catalogoRevision || host !== M.ws?.hostId
+      || JSON.stringify(rutas) !== JSON.stringify(PROJECTS.map((p) => p.ruta))) return;
     M.chatKinds = c.chatKinds ?? {};
     M.catalogo = c.sessions; M.pmClaude = c.pmClaude; M.pmCodex = new Set(c.pmCodexProjects);
   } else { M.catalogo = []; M.pmClaude = {}; M.pmCodex = new Set(); }

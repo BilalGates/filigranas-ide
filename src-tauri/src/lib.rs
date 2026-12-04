@@ -44,6 +44,7 @@ mod pty;
 mod rpc;
 mod runs;
 mod services;
+mod studio_artifacts;
 mod system_curl;
 mod skills;
 mod instructions;
@@ -276,6 +277,10 @@ pub fn run() {
             design::design_generate,
             design::design_review,
             design::design_send,
+            studio_artifacts::studio_artifact_publish,
+            studio_artifacts::studio_artifact_list,
+            studio_artifacts::studio_artifact_comment_add,
+            studio_artifacts::studio_artifact_comment_list,
             git_ops::git_fetch,
             git_ops::git_pull,
             git_ops::git_push,

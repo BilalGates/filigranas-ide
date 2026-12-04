@@ -61,6 +61,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     crate::github::migrate(&conn)?;
     crate::delivery_auto::migrate(&conn)?;
     crate::composer::migrate(&conn)?;
+    crate::studio_artifacts::migrate(&conn)?;
     Ok(conn)
 }
 

@@ -257,6 +257,12 @@ mockIPC(
       }
       case 'get_workspace':
         return workspace();
+      case 'studio_artifact_list':
+      case 'studio_artifact_comment_list':
+        return [];
+      case 'studio_artifact_publish':
+      case 'studio_artifact_comment_add':
+        throw new Error('studio_artifacts_not_persisted_in_simulation');
       case 'system_metrics':
         return { cpuPercent: 18.4, ramUsedBytes: 11.4 * 1024 ** 3, ramTotalBytes: 16 * 1024 ** 3, ramPercent: 71.2 };
       case 'home_summary':

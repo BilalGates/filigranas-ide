@@ -8,6 +8,48 @@ export type Project = { name: string; path: string; folder?: string | null; grou
 export type Workspace = { root: string | null; groups: Group[]; projects: Project[] };
 export type Entry = { name: string; path: string; dir: boolean };
 
+export type StudioArtifact = {
+  id: number;
+  project: string;
+  logicalKey: string;
+  version: number;
+  title: string;
+  mime: string;
+  sha256: string;
+  bytes: number;
+  workId: number | null;
+  sessionId: number | null;
+  runId: number | null;
+  previewCsp: string;
+  iframeSandbox: string;
+  createdAt: number;
+};
+export type StudioArtifactComment = {
+  id: number;
+  artifactId: number;
+  regionJson: string | null;
+  body: string;
+  createdAt: number;
+};
+export const studioArtifacts = {
+  publish: (input: {
+    project: string;
+    logicalKey: string;
+    title: string;
+    mime: string;
+    contentUtf8: string;
+    workId?: number | null;
+    sessionId?: number | null;
+    runId?: number | null;
+  }) => invoke<StudioArtifact>('studio_artifact_publish', { input }),
+  list: (project: string, logicalKey: string | null = null) =>
+    invoke<StudioArtifact[]>('studio_artifact_list', { project, logicalKey }),
+  addComment: (artifactId: number, body: string, regionJson: string | null = null) =>
+    invoke<StudioArtifactComment>('studio_artifact_comment_add', { artifactId, regionJson, body }),
+  listComments: (artifactId: number) =>
+    invoke<StudioArtifactComment[]>('studio_artifact_comment_list', { artifactId }),
+};
+
 export type SystemMetrics = {
   cpuPercent: number;
   ramUsedBytes: number;

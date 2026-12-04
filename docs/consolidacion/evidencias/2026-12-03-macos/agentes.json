@@ -1,0 +1,26 @@
+{
+  "base": "f6abf6d",
+  "date": "2026-12-03",
+  "sol": {
+    "provider": "collaboration",
+    "model": "gpt-6.1-sol",
+    "reasoningEffort": "medium",
+    "task": "S3 terminado e integrado como ensayo test-only; S4 proyección ACP real y auditoría N1",
+    "status": "activo: diseño S4 aprobado; 10/10 tests S3 integrados correctos"
+  },
+  "antigravity": {
+    "provider": "agy ACP",
+    "requestedModel": "gemini-4-carbon-low",
+    "effectiveFamily": "gemini-4-carbon",
+    "thoughtLevel": "low",
+    "mode": "default",
+    "task": "N1",
+    "attempt1": "HTTP503 No capacity available; cancelado tras 5 minutos sin progreso",
+    "attempt2": "session/load sin respuesta en 60 s; proceso cerrado limpiamente",
+    "realIntegrationVerified": false,
+    "status": "activo: Carbon Low confirmado ACP, script+tests publicados y revisión en curso",
+    "previousModel": "gemini-4-neon-medium",
+    "orchestrationCorrection": "Lector del coordinador tenía límite por línea64KiB; fixture con salida ACP99527 bytes reproduce ValueError. Corregido a4MiB y propagación de error; timeout previo de reattach no acredita fallo nativo.",
+    "alternatives": "Carbon Medium e Hydrogen Medium respondieron marcador en pruebas mínimas con end_turn, sin503; no acredita implementación."
+  }
+}

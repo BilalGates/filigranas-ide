@@ -8,7 +8,7 @@ use crate::{db, err, workspace::project_path, AppState, CmdResult};
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "BEGIN;
+        "SAVEPOINT migrate_tasks;
          CREATE TABLE IF NOT EXISTS task_plans (
            id INTEGER PRIMARY KEY, project TEXT NOT NULL, title TEXT NOT NULL,
            goal TEXT NOT NULL, criteria TEXT NOT NULL,
@@ -32,7 +32,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            session_id INTEGER PRIMARY KEY REFERENCES sessions(id), task_id INTEGER NOT NULL REFERENCES tasks(id)
          );
          CREATE INDEX IF NOT EXISTS task_sessions_task ON task_sessions(task_id);
-         COMMIT;",
+         RELEASE migrate_tasks;",
     )?;
     db::add_columns(conn, "tasks", &[
         ("plan_id", "INTEGER REFERENCES task_plans(id)"),

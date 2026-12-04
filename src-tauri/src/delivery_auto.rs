@@ -20,7 +20,7 @@ pub const PM_BLOCKED_REASON: &str = "";
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "BEGIN;
+        "SAVEPOINT migrate_delivery_auto;
          CREATE TABLE IF NOT EXISTS delivery_automation_policy (
            project TEXT PRIMARY KEY,
            mode TEXT NOT NULL DEFAULT 'manual',
@@ -58,7 +58,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            cleaned_at INTEGER NOT NULL DEFAULT (unixepoch()),
            notes TEXT
          );
-         COMMIT;",
+         RELEASE migrate_delivery_auto;",
     )
 }
 

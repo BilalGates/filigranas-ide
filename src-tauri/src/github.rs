@@ -5,7 +5,7 @@ use crate::{err, CmdResult};
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "BEGIN;
+        "SAVEPOINT migrate_github;
          CREATE TABLE IF NOT EXISTS larry_commits (
            project TEXT NOT NULL, branch TEXT NOT NULL, oid TEXT NOT NULL, subject TEXT NOT NULL,
            PRIMARY KEY(project,branch,oid)
@@ -20,7 +20,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            project TEXT NOT NULL, repository TEXT NOT NULL, branch TEXT NOT NULL, base TEXT NOT NULL, oid TEXT NOT NULL,
            pending_create INTEGER NOT NULL, PRIMARY KEY(project,repository,branch,base,oid)
          );
-         COMMIT;",
+         RELEASE migrate_github;",
     )
 }
 

@@ -4,14 +4,26 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+use rusqlite::OptionalExtension;
 use serde::Serialize;
 use tauri::{ipc::Channel, AppHandle, Manager, State};
 
-use crate::{err, workspace::project_path, AppState, CmdResult};
+use crate::{db, err, workspace::project_path, AppState, CmdResult};
 
 // Terminales reales: el shell del usuario en un pseudoterminal, con la
 // carpeta del proyecto como directorio de trabajo. La salida llega a la
 // interfaz por un canal propio de cada terminal.
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyScope {
+    pub id: u32,
+    pub host_id: Option<String>,
+    pub project_id: Option<String>,
+    pub cwd: String,
+    pub session_id: Option<i64>,
+    pub runtime: &'static str,
+}
 
 struct Pty {
     master: Box<dyn MasterPty + Send>,
@@ -19,6 +31,7 @@ struct Pty {
     /// debe frenar a los demás terminales.
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn Child + Send + Sync>,
+    scope: PtyScope,
 }
 
 #[derive(Default)]
@@ -85,17 +98,29 @@ pub fn pty_open(
 ) -> CmdResult<u32> {
     let _update = crate::updates::PROCESS_GATE.lock().map_err(err)?;
     if crate::updates::INSTALLING.load(Ordering::SeqCst) { return Err("instalando actualización".into()); }
-    let dir = project_path(&*state.db.lock().map_err(err)?, &project)?;
+    let (project_dir, host_id, project_id) = {
+        let conn = state.db.lock().map_err(err)?;
+        let dir = project_path(&conn, &project)?;
+        let host_id = db::get_setting(&conn, "runtime.host-id").map_err(err)?;
+        let project_id = conn
+            .query_row("SELECT project_id FROM projects WHERE path=?1", [&dir], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()
+            .map_err(err)?
+            .flatten();
+        (dir, host_id, project_id)
+    };
     // Terminal de una sesión aislada: en su worktree (registrado por el IDE).
     let dir = match session {
         Some(id) => {
             let s = crate::claude::open_session(&state, id)?;
-            if s.project != dir {
+            if s.project != project_dir {
                 return Err("la sesión no es de este proyecto".into());
             }
             s.worktree.ok_or("la sesión no tiene worktree propio")?
         }
-        None => dir,
+        None => project_dir,
     };
     let pair = native_pty_system().openpty(size(cols, rows)).map_err(err)?;
     // El shell por defecto como shell de login, para que tenga el PATH del
@@ -111,7 +136,23 @@ pub fn pty_open(
 
     let ptys = &state.ptys;
     let id = ptys.next.fetch_add(1, Ordering::Relaxed);
-    ptys.open.lock().map_err(err)?.insert(id, Pty { master: pair.master, writer: Arc::new(Mutex::new(writer)), child });
+    let scope = PtyScope {
+        id,
+        host_id,
+        project_id,
+        cwd: dir,
+        session_id: session,
+        runtime: "host",
+    };
+    ptys.open.lock().map_err(err)?.insert(
+        id,
+        Pty {
+            master: pair.master,
+            writer: Arc::new(Mutex::new(writer)),
+            child,
+            scope,
+        },
+    );
 
     std::thread::spawn(move || {
         let mut buf = [0u8; 8192];
@@ -210,9 +251,27 @@ fn has_children(pid: u32) -> Option<bool> {
     }
 }
 
+/// Lista los terminales activos con su identidad y ámbito de host/proyecto/checkout.
+#[tauri::command]
+pub fn pty_scopes(state: State<AppState>) -> CmdResult<Vec<PtyScope>> {
+    state.ptys.list_scopes()
+}
+
 impl Ptys {
     pub fn has_open(&self) -> CmdResult<bool> {
         Ok(!self.open.lock().map_err(err)?.is_empty())
+    }
+
+    pub fn list_scopes(&self) -> CmdResult<Vec<PtyScope>> {
+        let mut scopes: Vec<PtyScope> = self
+            .open
+            .lock()
+            .map_err(err)?
+            .values()
+            .map(|p| p.scope.clone())
+            .collect();
+        scopes.sort_by_key(|s| s.id);
+        Ok(scopes)
     }
 }
 
@@ -255,5 +314,54 @@ mod tests {
         child.wait().unwrap();
         let want = crate::paths::canonical(&dir).unwrap();
         assert_eq!(crate::paths::canonical(std::path::Path::new(out.trim())).unwrap(), want);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_scopes_returns_sorted_metadata_and_clears_on_remove() {
+        let dir = std::env::temp_dir();
+        let dir_str = crate::paths::to_string(&dir);
+        let ptys = Ptys::default();
+
+        for (id, project_id, session_id) in [(2u32, "proj-b", Some(10)), (1u32, "proj-a", None)] {
+            let pair = native_pty_system().openpty(size(80, 24)).unwrap();
+            let mut cmd = CommandBuilder::new("/bin/sh");
+            cmd.args(["-c", "true"]);
+            cmd.cwd(&dir);
+            let child = pair.slave.spawn_command(cmd).unwrap();
+            drop(pair.slave);
+            let writer = pair.master.take_writer().unwrap();
+            ptys.open.lock().unwrap().insert(
+                id,
+                Pty {
+                    master: pair.master,
+                    writer: Arc::new(Mutex::new(writer)),
+                    child,
+                    scope: PtyScope {
+                        id,
+                        host_id: Some("host-1".into()),
+                        project_id: Some(project_id.into()),
+                        cwd: dir_str.clone(),
+                        session_id,
+                        runtime: "host",
+                    },
+                },
+            );
+        }
+
+        let scopes = ptys.list_scopes().unwrap();
+        assert_eq!(scopes.len(), 2);
+        assert_eq!(scopes[0].id, 1);
+        assert_eq!(scopes[0].project_id.as_deref(), Some("proj-a"));
+        assert_eq!(scopes[0].runtime, "host");
+        assert_eq!(scopes[1].id, 2);
+        assert_eq!(scopes[1].session_id, Some(10));
+
+        for id in [1u32, 2u32] {
+            if let Some(mut pty) = ptys.open.lock().unwrap().remove(&id) {
+                let _ = pty.child.wait();
+            }
+        }
+        assert!(ptys.list_scopes().unwrap().is_empty());
     }
 }

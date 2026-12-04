@@ -181,9 +181,9 @@ const projectNames = () => [...new Set(Object.keys(files).map((f) => f.split('/'
 
 function workspace(): Workspace {
   const projects: Project[] = root
-    ? projectNames().map((name) => ({ name, path: `${ROOT}/${name}`, groupId: meta[name]?.groupId ?? null, archived: meta[name]?.archived ?? false }))
+    ? projectNames().map((name, index) => ({ projectId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, name, path: `${ROOT}/${name}`, groupId: meta[name]?.groupId ?? null, archived: meta[name]?.archived ?? false }))
     : [];
-  return { root, groups: [...groups], projects };
+  return { hostId: '00000000-0000-4000-8000-000000000001', root, groups: [...groups], projects };
 }
 
 function listDir(path: string): Entry[] {
@@ -255,6 +255,22 @@ mockIPC(
         void emit('tasks-changed');
         return null;
       }
+      case 'workspace_context_identity': return { status: 'unavailable', reason: 'identity_not_persisted_in_simulation' };
+      case 'scoped_read_text':
+      case 'scoped_write_text':
+        throw new Error('identity_not_persisted_in_simulation');
+      case 'pty_scopes':
+        return [];
+      case 'adapter_capabilities': {
+        const engine = String((args as Record<string, unknown> | undefined)?.engine ?? '');
+        const vision = engine === 'claude' || engine === 'codex';
+        return { vision, interleavedImages: vision, steer: engine === 'codex' };
+      }
+      case 'flow_queue_list':
+        return [];
+      case 'flow_queue_edit':
+      case 'flow_queue_pause':
+        return null;
       case 'get_workspace':
         return workspace();
       case 'automation_status':
@@ -652,6 +668,9 @@ mockIPC(
         pendingApprovals.get(String(a.requestId))?.(a.decision);
         return null;
       case 'codex_pin_model':
+        return { model: typeof a.model === 'string' ? a.model : null, applied: 'immediate' };
+      case 'coordinator_steer':
+        throw new Error('no hay ningún turno en marcha para dirigir');
       case 'coordinator_interrupt':
         return null;
       case 'codex_rate_limits':

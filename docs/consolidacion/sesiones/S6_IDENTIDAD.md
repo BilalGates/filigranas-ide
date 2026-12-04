@@ -1,0 +1,30 @@
+## S6 — identidad lógica compuesta y ruta backend autorizada (parcial)
+
+2026-12-03. Diseño aprobado por el coordinador antes de implementar (`sol-s6-design.md`). Base de integración C0/S1–S5 en el worktree de Sol; S5 queda intacto. Corte verificable backend, sin declarar multiworkspace ni gates.
+
+### Resultado
+
+`projects.project_id TEXT` con índice UNIQUE completo y `work_sessions.project_id TEXT REFERENCES projects(project_id)` son las únicas ampliaciones persistidas. Contexto derivado `(hostId, projectId, general | workId)`; general no crea fila propia y work reutiliza el ID nativo, objetivo, rama, estado y agentes existentes. `work_project_active` no cambia. No hay tabla, motor, scheduler, lease ni verdad de estado nuevos.
+
+`db::open` reserva versión 2 y despacha explícitamente: v0 ejecuta el esquema legacy y el paso de identidad dentro de la misma transacción; v1 ejecuta solo el paso nuevo. Se mantienen preflight/copia SQLite coherente con WAL de C0/integridad/FK/commit de versión único/rechazo de versión futura antes de escribir. UUID no nulo inválido o duplicado, columna parcial sin FK y relación work/path discordante fallan sin reparación silenciosa. Los work históricos sin projects row reciben metadato lógico; no acreditan un repo vivo, no crean carpetas y no cambian IDs, provider_session ni worktrees legacy. La reversión operativa sigue siendo restaurar explícitamente la copia anterior bajo lock; el binario v1 rechaza v2, sin downgrade en caliente.
+
+El descubrimiento existente `workspace::load` registra UUID de todos los repos hallados, incluidos directos sin grupo. Ocurre después de auto_group (conserva clasificación inicial) y antes de exponerlos en get_workspace. Los escritores existentes de metadatos conservan/asignan la misma identidad sin rotar valores no nulos dañados. `work::start` exige identidad registrada y ruta autorizada antes de sus llamadas Git e incluye la FK en su INSERT actual; no cambia lógica Git ni escritores/ejecución/agentes.
+
+`workspace_context_identity` es una API aditiva de lectura a través de background_read y mutex existentes. Resuelve solo desde UUID de host/proyecto y contexto nativo; no acepta rutas del cliente para reasociar registros. Devuelve available con ruta backend o unavailable con causa explícita. No inserta ni siquiera un host ausente. General y work finalizado son identidades válidas, sin activar estados. UUID v4 canónico + variante RFC4122 se valida mediante un único helper puro compartido por host de C0, autorización ACP de S4 y S6; un host v4 variante Microsoft se rechaza sin rotarlo. WorkId debe ser i64 positivo canónico serializado como string, sin precisión JS ni IDs de proveedor/Artifact.
+
+La autorización usa obligatoriamente project_path, igualdad de ruta backend y un predicado en workspace equivalente a scan sobre los ancestros del candidato: máximo tres componentes, exclusiones de nombres, lstat sin symlinks, repos padre, linked worktrees y profundidad. No recorre repos hermanos ni llama al load que escribe. Se probaron equivalencias positivas/negativas con scan. No se afirma latencia, rendimiento de disco ni ausencia de TOCTOU para futuras operaciones: esta lectura no abre recursos/escritores y cada operación futura deberá volver a autorizar.
+
+El único cambio frontend es contrato Project.projectId, tipo/función IPC aditiva y dato del mock. La simulación responde identity_not_persisted_in_simulation al nuevo método; no finge identidad nativa persistida. S5 no consume projectId y sus fuentes/selección/layout/CSS/Artifact no se modificaron.
+
+### Evidencia
+
+- `pnpm install --frozen-lockfile`, `pnpm test` (**121/121**) y `pnpm build`: correctos; aviso Vite preexistente de import dinámico ineficaz.
+- `cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --quiet`: **327 correctas, 20 ignoradas**. Incluye nueva/v0 de C0/v1 con WAL, backup previo legible, backfill histórico, rollback tardío de DDL/datos/versión, UUID inválido/duplicado, columna sin FK, FK inválida y vínculo discordante, reapertura estable y preservación de IDs/provider_session/work_agents/worktree legacy. La única activa por proyecto sigue rechazando duplicado.
+- Nuevos fixtures de lectura comparan total_changes y recursos antes/después, general/work finalizado, mezcla de host/proyecto/work, workId y UUID estrictos, host ausente, archivo, raíz distinta, ruta movida/ausente, carpeta no Git, linked worktree, rutas ocultas/excluidas/profundas, ancestro repo y symlink interno/externo. Registro directo/nested conserva UUID con PM/archivo/metadatos. Preflight de work.start deja HEAD/rama/filas intactos ante corrupción y un inicio autorizado guarda su FK.
+- `cargo clippy --locked --offline --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`: correcto. `git diff --check`: correcto.
+- Browser S5 completo con reload real contra Vite frío: correcto. Una pasada sobre el servidor HMR antiguo cargó dos instancias del modelo por los imports dinámicos del fixture; se reinició solo el Vite propio y se repitió correctamente, sin editar S5.
+- Patch S6 aislado aplicado en directorio temporal sobre snapshots antes-S6, con comprobación byte a byte de los ocho archivos finales: correcto. Patch `/tmp/filigranas-v13-evidence/sol-s6.patch`; logs `/tmp/filigranas-sol-s6-{install,rust-tests,clippy,ts-tests,build,s5-browser}.log`.
+
+### Límites pendientes
+
+UUID identifica registro lógico local, no atesta identidad física Git. Mover/reemplazar un repo no autoriza conservar/reasociar identidad: ruta vieja queda unavailable y otra ruta descubierta recibe registro distinto. Relocate consentido, reemplazo físico, archivo de contextos, ownership/leases, membresía general, recursos PTY/Git y perfiles clonados/Remote siguen pendientes. No se probó la nueva API en webview Tauri real ni se usaron proveedores autenticados, perfil personal, aplicación instalada o multi-escritor. WS-03/WS-05 y E1.1 global siguen parciales; no se certifican gates ni casos T ausentes del documento incompleto.
